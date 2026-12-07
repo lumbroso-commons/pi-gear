@@ -170,7 +170,16 @@ journal:
   path: TEMPLATE-UPDATES.md
   enabled: true
 
-overrides: {}
+overrides:
+  README.md:
+    skip: true
+    reason: "package README replaces template front door"
+  CHANGELOG.md:
+    skip: true
+    reason: "package changelog replaces template release log"
+  QUICK-START.md:
+    skip: true
+    reason: "installation and usage live in README.md"
 # PLACEHOLDER — delete when adapting: an override example, for repos that
 # deliberately divorce an artifact (legible absence over silent divergence):
 #   overrides:

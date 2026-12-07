@@ -1,0 +1,41 @@
+{
+  "name": "pi-gear",
+  "version": "0.1.0",
+  "description": "Universal four-gear inference control (async, slow/flex -50%, normal, fast/priority) and engine-order telegraph verification for the Pi coding-agent harness.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-coding-agent",
+    "pi-extension",
+    "service-tier",
+    "flex",
+    "fast-mode",
+    "openrouter"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jlumbroso/pi-gear"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@types/node": "^22.20.7",
+    "typescript": "^5.8.0",
+    "vitest": "^3.0.0"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  }
+}

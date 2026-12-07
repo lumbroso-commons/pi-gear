@@ -6,27 +6,33 @@
     "adrManager.logging.panelErrors": true,
     "adrManager.logging.tourUnresolvedRefs": true,
     "adrManager.reportButton.enabled": true,
-    "adrManager.humanName": "⟦HUMAN-NAME⟧",
+    "adrManager.humanName": "Jérémie Lumbroso",
+    // Baptized by Graphite 4 (Gemini 4 Carbon), 2026-12-07: CHRONOMETER PINE
+    // (#1E5631) — marine chronometer baize green, paired with brass-escapement
+    // gold (#F4B942) and crisp ivory foregrounds (#e7e7e7), distinct from
+    // Consulate (#3CA7AC), HQ (#704214), ADR Manager (#B45309), and pi-vigil (#2E3A87).
     "workbench.colorCustomizations": {
-        "activityBar.activeBackground": "#57bfc4",
-        "activityBar.background": "#57bfc4",
-        "activityBar.foreground": "#15202b",
-        "activityBar.inactiveForeground": "#15202b99",
-        "activityBarBadge.background": "#bd42b7",
-        "activityBarBadge.foreground": "#e7e7e7",
-        "commandCenter.border": "#15202b99",
-        "sash.hoverBorder": "#57bfc4",
-        "statusBar.background": "#3ca7ac",
-        "statusBar.foreground": "#15202b",
-        "statusBarItem.hoverBackground": "#2f8286",
-        "statusBarItem.remoteBackground": "#3ca7ac",
-        "statusBarItem.remoteForeground": "#15202b",
-        "titleBar.activeBackground": "#3ca7ac",
-        "titleBar.activeForeground": "#15202b",
-        "titleBar.inactiveBackground": "#3ca7ac99",
-        "titleBar.inactiveForeground": "#15202b99"
+        "activityBar.activeBackground": "#2a7544",
+        "activityBar.background": "#2a7544",
+        "activityBar.foreground": "#e7e7e7",
+        "activityBar.inactiveForeground": "#e7e7e799",
+        "activityBarBadge.background": "#f4b942",
+        "activityBarBadge.foreground": "#15202b",
+        "activityBarTop.activeBackground": "#2a7544",
+        "commandCenter.border": "#e7e7e799",
+        "sash.hoverBorder": "#2a7544",
+        "statusBar.background": "#1e5631",
+        "statusBar.inactiveBackground": "#1e5631",
+        "statusBar.foreground": "#e7e7e7",
+        "statusBarItem.hoverBackground": "#2a7544",
+        "statusBarItem.remoteBackground": "#1e5631",
+        "statusBarItem.remoteForeground": "#e7e7e7",
+        "titleBar.activeBackground": "#1e5631",
+        "titleBar.activeForeground": "#e7e7e7",
+        "titleBar.inactiveBackground": "#1e563199",
+        "titleBar.inactiveForeground": "#e7e7e799"
     },
-    "peacock.color": "",
+    "peacock.color": "#1E5631",
     "python.terminal.activateEnvironment": false,
     "terminal.integrated.env.osx": {
         "PATH": "/opt/homebrew/bin:${env:HOME}/.asdf/shims:${env:PATH}"

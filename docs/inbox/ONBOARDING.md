@@ -1,7 +1,6 @@
 # Crew Onboarding — read this first if you've been recruited
 
-Welcome to **⟦PROJECT-NAME⟧** — ⟦PROJECT-ONE-LINER⟧ <!-- one line: what this
-project is and who the human collaborator(s) are -->.
+Welcome to **pi-gear** — a universal four-gear speed & service-tier extension (`async` | `slow` | `normal` | `fast`) and engine-order telegraph for the Pi coding-agent harness, named by Mint 5 (№145) and built by Jérémie Lumbroso and crew.
 
 This document captures **80% of what every seat needs to know** so per-recruit
 briefs can be short deltas (name, color, mission). Fill the bracketed
@@ -74,8 +73,7 @@ always: values in the hive's untracked `.claude/settings.local.json` under
 
 ## 1. What this project is
 
-⟦PROJECT-GOAL⟧ <!-- 1-3 sentences: the goal, the repo's role (product repo?
-coordination layer?), where implementation happens; same token as CLAUDE.md's -->
+A zero-dependency MIT Pi coding-agent extension unifying provider cost/latency tiers behind four universal modes — `async` (batch/deferred, -50%), `slow` (synchronous `flex`, -50%), `normal` (standard), and `fast` (`priority`/`fast`/`:nitro`) — across OpenRouter, Anthropic, OpenAI, Google Gemini, and Vertex AI, with live served-tier verification in the footer.
 
 **Read first**, in order:
 1. `CLAUDE.md` — directives, project context, workflow

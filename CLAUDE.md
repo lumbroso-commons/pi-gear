@@ -1,19 +1,9 @@
 # CLAUDE.md - Project Guidance
 
-> **Instantiating this template?** Placeholders look like ⟦THIS⟧ — fill-and-delete
-> each one (grep-proof on purpose; `just instantiate-check` reports which remain
-> and passes only when none do). Square-bracket text elsewhere is either a
-> per-document mold slot (filled at each mint, not at birth) or the frozen
-> dialogue placeholder `[Fill this in]` — never convert those. *(This note is
-> visible text, not an HTML comment, because the harness strips block comments
-> from the CLAUDE.md it serves at session start — a cold instantiator proved the
-> instructions were sitting exactly where their audience could not see them.
-> Delete this block when instantiation is done.)*
-
-- **Project**: ⟦PROJECT-NAME⟧
-- **Human**: ⟦HUMANS⟧
-- **AI**: ⟦AI-SEATS⟧ <!-- with the crew layer, the roster lives in docs/inbox/agent-sessions.json; name the coordinator seat here -->
-- **Last Updated**: ⟦LAST-UPDATED⟧
+- **Project**: `pi-gear` — Universal four-gear inference control (`async` | `slow` [flex -50%] | `normal` | `fast` [priority]) & engine-order telegraph for the Pi coding-agent harness
+- **Human**: Jérémie Lumbroso
+- **AI**: **Graphite 4** (`openrouter/google/gemini-4-carbon`) — founding seat; full roster in `docs/inbox/agent-sessions.json`
+- **Last Updated**: 2026-12-07 (founding)
 
 ---
 
@@ -98,15 +88,15 @@ Tests should:
 **RUN THIS PROJECT'S VERIFICATION GATE BEFORE EVERY COMMIT**
 
 Before serving any change:
-1. Run the project's verification gate: ⟦VERIFICATION-GATE⟧ <!-- test suite, build, linter, or a combination; e.g. `npm test`, `uv run pytest`, `hugo && bin/check` -->
+1. Run the project's verification gate: `npm test && npm run typecheck`
 2. Fix any failures before committing
 3. Never serve changes with a failing gate
 
-**Why**: ⟦GATE-WHY⟧ <!-- state what this project's gate actually catches — real classes of bug, real numbers if you have them. A directive that names a real gate gets followed; an unfollowable one teaches every seat that directives are decorative, and that lesson generalizes. -->
+**Why**: Service-tier payload mutations touch every outbound LLM API request — a malformed field or wrong provider mapping breaks live turns or silently bills premium rates when economy (`flex`) was requested.
 
 **Process**:
 ```bash
-⟦VERIFICATION-GATE⟧            # Must be green before commit
+npm test && npm run typecheck  # Must be green before commit
 git add <explicit paths>       # never -A: stage by path, commit by pathspec — see CONVENTIONS.md, shared-worktree awareness
 git commit -m "..." -- <paths>
 ```
@@ -256,13 +246,14 @@ If the script was successfully used, append as comments how, and what the outcom
 ## Project Context
 
 ### What we're building:
-⟦PROJECT-GOAL⟧ <!-- 1-3 sentences; same token as ONBOARDING's — one text serves both -->
+A zero-dependency MIT Pi coding-agent extension unifying provider cost/latency tiers behind four universal modes — `async` (batch/deferred, -50%), `slow` (synchronous `flex`, -50%), `normal` (standard), and `fast` (`priority`/`fast`/`:nitro`) — across OpenRouter, Anthropic, OpenAI, Google Gemini, and Vertex AI, with live served-tier verification in the footer.
 
 ### Current focus:
-⟦CURRENT-FOCUS⟧
+1. Dogfood v0.1.0 (`src/index.ts`, named `pi-gear` per Mint 5's Strike №145) across OpenRouter + Gemini 4 Carbon `flex` (-50%) overnight runs (`ADR-0001`).
+2. Incorporate rulings on `QST-ASYNC-BEHAVIOR` and `QST-OVERNIGHT-WINDOW`.
 
 ### Key decisions made:
-*(List ADRs here as they land, e.g. `- Auth approach — see docs/adr/0001-*.md`. Empty at birth is healthy.)*
+- Universal 4-mode taxonomy, OpenRouter/multi-vendor wire mapping, and served-tier verification — see `docs/adr/0001-*.md`.
 
 ### Open questions:
 ```bash
