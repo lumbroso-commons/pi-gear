@@ -31,6 +31,16 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 			service_tier: "flex",
 			max_tokens: 65536,
 		});
+		const normalCapped = applyGearPayloadPatch(
+			{ model: "google/gemini-4-hydrogen", max_tokens: 1048576 },
+			"normal",
+			"openrouter",
+			"google/gemini-4-hydrogen",
+		);
+		expect(normalCapped).toEqual({
+			model: "google/gemini-4-hydrogen",
+			max_tokens: 65536,
+		});
 		expect(buildPayloadPatch("fast", "openrouter", "anthropic/claude-opus-5")).toEqual({ service_tier: "priority" });
 		expect(buildPayloadPatch("normal", "openrouter", "google/gemini-4-carbon")).toBeUndefined();
 	});

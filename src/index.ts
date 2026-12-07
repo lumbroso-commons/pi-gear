@@ -114,32 +114,41 @@ export function applyGearPayloadPatch(
 	modelId: string | undefined,
 ): Record<string, unknown> | undefined {
 	const patch = buildPayloadPatch(gear, provider, modelId);
-	if (!patch) return undefined;
+	const isOpenRouter = provider?.toLowerCase() === "openrouter";
+	if (!patch && !isOpenRouter) return undefined;
 
-	const next: Record<string, unknown> = { ...payload, ...patch };
-	// OpenRouter pre-authorizes `max_tokens * output_price` against daily API-key
-	// credit limits on explicit `service_tier` routes (`flex`, `priority`, `ultrafast`).
-	// Models like `google/gemini-4-carbon` advertise ~938k max output tokens, which
-	// reserves ~$9.38 upfront per turn and triggers HTTP 402 under daily key caps
-	// unless `max_tokens` is bounded to a realistic per-turn ceiling (64k).
-	if (provider?.toLowerCase() === "openrouter" && "service_tier" in patch) {
+	const next: Record<string, unknown> = { ...payload, ...(patch ?? {}) };
+	let mutated = Boolean(patch);
+
+	// OpenRouter pre-authorizes `max_tokens * output_price` against daily anti-theft
+	// API-key credit limits on EVERY request (including `normal` gear on 1M-output
+	// models like `google/gemini-4-hydrogen` and `google/gemini-4-carbon`, which
+	// otherwise reserve $7.50–$9.40 upfront per turn and fail with HTTP 402).
+	// Bounding runaway >64k `max_tokens` keeps the user's daily safety cap working
+	// without false 402 rejections.
+	if (isOpenRouter) {
 		if (typeof next.max_tokens === "number" && next.max_tokens > DEFAULT_TIER_MAX_OUTPUT_TOKENS) {
 			next.max_tokens = DEFAULT_TIER_MAX_OUTPUT_TOKENS;
+			mutated = true;
 		} else if (
+			patch &&
 			next.max_tokens === undefined &&
 			next.max_completion_tokens === undefined &&
 			next.max_output_tokens === undefined
 		) {
 			next.max_tokens = DEFAULT_TIER_MAX_OUTPUT_TOKENS;
+			mutated = true;
 		}
 		if (typeof next.max_completion_tokens === "number" && next.max_completion_tokens > DEFAULT_TIER_MAX_OUTPUT_TOKENS) {
 			next.max_completion_tokens = DEFAULT_TIER_MAX_OUTPUT_TOKENS;
+			mutated = true;
 		}
 		if (typeof next.max_output_tokens === "number" && next.max_output_tokens > DEFAULT_TIER_MAX_OUTPUT_TOKENS) {
 			next.max_output_tokens = DEFAULT_TIER_MAX_OUTPUT_TOKENS;
+			mutated = true;
 		}
 	}
-	return next;
+	return mutated ? next : undefined;
 }
 
 export function buildHeaderPatch(gear: GearMode, provider: string | undefined): Record<string, string> | undefined {
