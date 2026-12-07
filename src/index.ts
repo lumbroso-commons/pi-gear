@@ -3,9 +3,10 @@
  *
  * Named by Mint 5 (Claude Fable 5, Lumbroso HQ ledger №145); built by Graphite 4 (Gemini 4 Carbon).
  *
- * Commands:
- *   /flex                      Toggle 50%-off `slow` (`service_tier: "flex"`) on/off for this session
- *   /fast                      Toggle priority `fast` (`service_tier: "priority"`) on/off for this session
+ * Commands (universal functional taxonomy — vendor-neutral):
+ *   /slow                      Toggle 50%-off `slow` gear on/off for this session
+ *   /fast                      Toggle priority `fast` gear on/off for this session
+ *   /async                     Toggle queued/deferred `async` gear on/off for this session
  *   /gear [gear|status|off]    Shift or inspect gear (`async`, `slow`, `normal`, `fast`, `ultrafast`, `status`)
  *
  * CLI Flag:
@@ -347,10 +348,17 @@ export default function piGearExtension(pi: ExtensionAPI) {
 		}
 	});
 
-	pi.registerCommand("flex", {
-		description: "Toggle 50%-off slow/flex gear on or off for this session",
+	pi.registerCommand("slow", {
+		description: "Toggle 50%-off slow gear on or off for this session",
 		handler: async (_args, ctx) => {
 			shiftGear(activeGear === "slow" ? "normal" : "slow", ctx);
+		},
+	});
+
+	pi.registerCommand("async", {
+		description: "Toggle async (overnight freight -50%) gear on or off for this session",
+		handler: async (_args, ctx) => {
+			shiftGear(activeGear === "async" ? "normal" : "async", ctx);
 		},
 	});
 

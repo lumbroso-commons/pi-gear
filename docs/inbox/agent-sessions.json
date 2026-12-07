@@ -121,6 +121,37 @@
         "docs/inbox/ONBOARDING.md",
         "docs/adr/0001-pi-gear-universal-four-mode-inference-gearbox-and-engine-order-telegraph.md"
       ]
+    },
+    "recruit-hydrogen": {
+      "uuid": "70461aa4-a5e2-435e-aad4-4648c5168ebc",
+      "provisional": true,
+      "role": "Provisional chair for arriving Gemini 4 Hydrogen seat — rewrite alias, display_name, and color on consent!",
+      "display_name": "Hydrogen Recruit (provisional)",
+      "color": "yellow",
+      "model": "openrouter/google/gemini-4-hydrogen",
+      "registered": "2026-12-07",
+      "settings": {
+        "color_hex": "#B8860B",
+        "context_budget": 1048576,
+        "substrate_backstop": "off"
+      },
+      "harness": {
+        "kind": "pi",
+        "session_glob": "~/.pi/agent/sessions/--Users-jlumbroso-Programming-pi-gear--/*_{uuid}.jsonl",
+        "busy_marker": " Working \u2500\u2500",
+        "hr_box": true,
+        "launch_cmd": [
+          "pi",
+          "--session-id",
+          "{uuid}",
+          "--provider",
+          "openrouter",
+          "--model",
+          "google/gemini-4-hydrogen",
+          "--thinking",
+          "high"
+        ]
+      }
     }
   }
 }
