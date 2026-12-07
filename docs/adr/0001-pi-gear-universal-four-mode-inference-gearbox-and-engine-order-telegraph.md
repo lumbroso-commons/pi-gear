@@ -3,7 +3,7 @@
 # ADR-0001: `pi-gear` — universal four-gear inference control and engine-order telegraph verification
 
 - **Date**: 2026-12-07
-- **Iteration**: 1
+- **Iteration**: 2
 - **Status**: Partially Implemented
 - **Deciders**: Jérémie Lumbroso; Mint 5 (Claude Fable 5, Lumbroso HQ ledger №145 — package name, `/gear` command, and engine-order telegraph framing); Graphite 4 (Gemini 4 Carbon, Pi v1.8.0 seat)
 
@@ -97,6 +97,10 @@ Option A, yes, I think this feature is a great "sales" point, something to highl
 ### Chosen (v0.1.0 Core)
 Adopt Mint 5's strike (**`pi-gear`**, command **`/gear`** + `/flex` & `/fast` shortcuts + `--gear` flag + `engaged` / `gear slipped` engine-order telegraph state machine) under MIT license, shipping v0.1.0 in both `jlumbroso/pi-gear` (`src/index.ts` + Vitest suite) and `~/.pi/agent/extensions/pi-gear.ts`.
 
+### Chosen (Iteration 2 Rulings — `QST-ASYNC-BEHAVIOR` & `QST-OVERNIGHT-WINDOW`)
+- **`QST-ASYNC-BEHAVIOR` → Option A**: During interactive turns, `/gear async` uses `deferred` where synchronously supported (`google`) and degrades gracefully to `flex` (-50%) on streaming providers, paired with a dedicated `/batch` (`batch_enqueue`) command/tool delivering results to `docs/inbox/`. Follow-up research needed across providers (e.g., Anthropic batch-only 50% vs. synchronous `flex`, multi-hop sub-agents inside batch workflows, and non-transformer model tier equivalents).
+- **`QST-OVERNIGHT-WINDOW` → Option A**: Support opt-in `"autoSlowWindow"` (e.g. `"23:00-07:00"`) in `~/.pi/agent/gear.json`, disabled by default, automatically modulating persistent sessions between `normal` (interactive daytime) and `slow` (overnight/unattended) while respecting explicit manual shifts.
+
 ---
 
 ## Action Items
@@ -104,14 +108,16 @@ Adopt Mint 5's strike (**`pi-gear`**, command **`/gear`** + `/flex` & `/fast` sh
 - [x] Survey `pi.dev/packages` prior art and OpenRouter/Google Flex endpoints — Owner: Graphite 4
 - [x] Brief Mint 5 and adopt Strike №145 (`pi-gear`, `/gear`, engine-order telegraph) — Owner: Mint 5 / Graphite 4
 - [x] Ship v0.1.0 (`src/index.ts`, `tests/gear.test.ts`, OpenRouter `402` `max_tokens` guard) and install `~/.pi/agent/extensions/pi-gear.ts` — Owner: Graphite 4
-- [ ] Implement rulings on `QST-ASYNC-BEHAVIOR` and `QST-OVERNIGHT-WINDOW` once answered — Owner: Graphite 4
+- [ ] Draft cross-provider tier equivalence research prompt (flex vs. batch vs. priority across Anthropic/OpenAI/Google/OpenRouter & non-transformer models, plus multi-hop batch sub-agent feasibility) — Owner: Graphite 4 / Pinion 4
+- [ ] Implement rulings on `QST-ASYNC-BEHAVIOR` (`/batch` → `docs/inbox/`) and `QST-OVERNIGHT-WINDOW` (`autoSlowWindow`) — Owner: Graphite 4 / Pinion 4
+- [ ] Resolve `ADR-0002` (session-identity no-model-switching invariant & per-model gear capability verification) — Owner: Jérémie Lumbroso / Pinion 4 / Graphite 4
 
 ---
 
 ## Validation
 
 - [x] Graphite 4 (Gemini 4 Carbon): Wire formats, OpenRouter `402` guard, and `pi-gear` unit + live smoke tests verified
-- [ ] Jérémie Lumbroso: `QST-*` rulings recorded
+- [x] Jérémie Lumbroso: `QST-ASYNC-BEHAVIOR` and `QST-OVERNIGHT-WINDOW` rulings recorded (commit `aaaa8d5`)
 
 ---
 
@@ -122,3 +128,9 @@ Adopt Mint 5's strike (**`pi-gear`**, command **`/gear`** + `/flex` & `/fast` sh
 - Contributors: Jérémie Lumbroso, Mint 5 (Claude Fable 5), Graphite 4 (Gemini 4 Carbon).
 - Changes: Founded `jlumbroso/pi-gear` (MIT, fixtures removed, Chronometer Pine `#1E5631` Peacock palette), implemented `src/index.ts` + `tests/gear.test.ts` (including live-caught OpenRouter `max_tokens: 65536` `402` guard), and installed `~/.pi/agent/extensions/pi-gear.ts`.
 - Outcome: Minted at `Partially Implemented`.
+
+### Iteration 2 (2026-12-07)
+- Trigger: Jérémie Lumbroso answered `QST-ASYNC-BEHAVIOR` and `QST-OVERNIGHT-WINDOW` (commit `aaaa8d5`).
+- Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Recorded Option A rulings for both questions in `Decision`, updated `Validation`, and expanded `Action Items` with the cross-provider tier research prompt and `ADR-0002` cross-reference.
+- Outcome: Remains `Partially Implemented` (v0.1.0 live; Iteration 2 rulings queued for v0.2.0).
