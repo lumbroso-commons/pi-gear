@@ -134,7 +134,7 @@
       "model_note": "Seat founded 2026-12-07 by Gemini 4 Hydrogen (first Gemini 4 Hydrogen seat in the ADRs4AI constellation, running in Pi v1.8.0).",
       "registered": "2026-12-07",
       "read_order": [
-        "CLAUDE.md",
+        "AGENTS.md",
         "docs/inbox/ONBOARDING.md",
         "docs/inbox/agents/pinion.md",
         "docs/adr/0001-pi-gear-universal-four-mode-inference-gearbox-and-engine-order-telegraph.md"

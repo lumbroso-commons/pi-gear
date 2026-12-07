@@ -171,6 +171,9 @@ journal:
   enabled: true
 
 overrides:
+  CLAUDE.md:
+    skip: true
+    reason: "AGENTS.md is canonical; CLAUDE.md is a relative symlink to AGENTS.md for Claude Code compatibility"
   README.md:
     skip: true
     reason: "package README replaces template front door"
