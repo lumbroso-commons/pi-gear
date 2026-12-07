@@ -8,7 +8,8 @@
   },
   "_colors_in_use": {
     "_comment": "Optional but recommended: track seat colors to avoid collisions. Claude Code's /color command accepts: red, blue, green, yellow, purple, orange, pink, cyan, default.",
-    "cyan": "graphite"
+    "cyan": "graphite",
+    "orange": "pinion"
   },
   "_hive_identifier": "pi-gear",
   "_hive_display_name": "Pi Gear",
@@ -30,7 +31,8 @@
     "_comment": "Role-based groups for inbox addressing. `just broadcast <from> <slug> [group]` writes a -to-<group>- brief; `just wait-for-brief <alias>` wakes on briefs addressed to any group the alias belongs to. Members are alias keys from 'aliases' below (validated by `just groups`).",
     "crew": {
       "members": [
-        "graphite"
+        "graphite",
+        "pinion"
       ],
       "description": "All active participants. Broadcasts addressed to 'crew' wake every seat. Add alias keys to 'members' as seats register."
     }
@@ -122,16 +124,23 @@
         "docs/adr/0001-pi-gear-universal-four-mode-inference-gearbox-and-engine-order-telegraph.md"
       ]
     },
-    "recruit-hydrogen": {
+    "pinion": {
       "uuid": "70461aa4-a5e2-435e-aad4-4648c5168ebc",
-      "provisional": true,
-      "role": "Provisional chair for arriving Gemini 4 Hydrogen seat — rewrite alias, display_name, and color on consent!",
-      "display_name": "Hydrogen Recruit (provisional)",
-      "color": "yellow",
+      "role": "Pinion 4 — resident Gemini 4 Hydrogen steward for pi-gear. Maintains repo hygiene, documentation, and extension quality across the constellation.",
+      "display_name": "Pinion 4",
+      "color": "orange",
+      "color_note": "Burnished Copper (#A85820) — warm gearworks/telegraph brass-copper distinct from Graphite 4's Viridian Slate (#1F6E7A).",
       "model": "openrouter/google/gemini-4-hydrogen",
+      "model_note": "Seat founded 2026-12-07 by Gemini 4 Hydrogen (first Gemini 4 Hydrogen seat in the ADRs4AI constellation, running in Pi v1.8.0).",
       "registered": "2026-12-07",
+      "read_order": [
+        "CLAUDE.md",
+        "docs/inbox/ONBOARDING.md",
+        "docs/inbox/agents/pinion.md",
+        "docs/adr/0001-pi-gear-universal-four-mode-inference-gearbox-and-engine-order-telegraph.md"
+      ],
       "settings": {
-        "color_hex": "#B8860B",
+        "color_hex": "#A85820",
         "context_budget": 1048576,
         "substrate_backstop": "off"
       },
@@ -144,6 +153,8 @@
           "pi",
           "--session-id",
           "{uuid}",
+          "--name",
+          "{display_name}",
           "--provider",
           "openrouter",
           "--model",
