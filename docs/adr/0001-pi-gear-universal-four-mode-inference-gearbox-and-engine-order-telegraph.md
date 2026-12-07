@@ -56,7 +56,7 @@ Mint 5's decisive ground ("the second-vocabulary test"):
 ## Questions
 
 ### QST-ASYNC-BEHAVIOR: What should `/gear async` ("the overnight freight") do during interactive turns vs. background work?
-- Status: unanswered
+- Status: answered
 - Why asking: Unlike `slow` (`flex`), `normal`, and `fast` (`priority`) — which run over Pi's synchronous streaming loop — true Batch APIs (Anthropic Message Batches, OpenAI Batch, Gemini `deferred` with `background=true`) queue asynchronously up to 24h.
 - Need: pick a letter (or override — any shape answers)
 
@@ -69,13 +69,13 @@ Options:
 
 **A — graceful-flex-on-live-turns-plus-batch-tool.** *Rationale*: Multi-step coding loops (`read` → `edit` → `bash`) stall for hours if every tool step parks on a 24h Batch queue (**B**), whereas synchronous `flex` gives the exact **same 50% discount** in 1–15 minutes while `/batch` (`batch_enqueue` → `docs/inbox/`) unlocks true Batch API queues for fan-out reviews (like `pi-vigil`'s Tier-3 Appellate court!). *Confidence*: 0.88 — verified against OpenRouter and Google's identical 50% discount for `flex` and `batch`. *If wrong*: if providers introduce a deeper discount tier (e.g., 75% off) exclusive to async Batch, add `/gear async --wait` (**B**).
 
-**ANS:** (by )
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+**ANS:** (by Jérémie Lumbroso)
+Yes, Option A. Note that while, currently, Google seems to price batch and flex the same, this is not necessarily the case of all providers, or not all providers may have a discounted synchronous option. This may require more research to understand what the equivalences across providers currently are — Graphite 4 could come up with a research prompt I could run on Perplexity Computer or Claude Web Deep Research (or both!) to learn about these tiers across models/providers (we know they exist for transformers, but I wonder if they also exist for other kinds of models; for instance Suno has a lot of tuning parameters for computational power). I am not sure Anthropic has a flex option, I think they provide a 50% discount only on batch work. So I wonder whether that is something that can be integrated in the harness. I think the design of having queries come back as brief is smart. And yes, it's like the fan-out sub-agent model of Claude Code, but without multiple hops, I guess, or can the batch queries be sub-agents with multiple hops?
 
 ---
 
 ### QST-OVERNIGHT-WINDOW: Should `pi-gear` support an optional automatic overnight downshift to `slow` (`flex`)?
-- Status: unanswered
+- Status: answered
 - Why asking: Jérémie's motivating case is letting persistent `tmux` seats work overnight at 50% off without having to remember to type `/flex` before bed and `/gear normal` every morning.
 - Need: pick a letter (or override — any shape answers)
 
@@ -87,8 +87,8 @@ Options:
 
 **A — opt-in-schedule-window (disabled by default until configured in `~/.pi/agent/gear.json`).** *Rationale*: Default-off guarantees zero surprise for public npm users (**B**), while a 15-line opt-in schedule gives persistent `HSICTA` `tmux` seats automatic 50% overnight torque and snappy morning responsiveness with zero daily human bookkeeping. *Confidence*: 0.90 — zero effect unless opted into. *If wrong*: if wall-clock downshifting surprises late-night interactive work, typing `/gear normal` or `/fast` overrides the window immediately.
 
-**ANS:** (by )
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+**ANS:** (by Jérémie Lumbroso)
+Option A, yes, I think this feature is a great "sales" point, something to highlight to motivate the value of this. As we've noticed from WakaTime's ranking, people have been coding overnight, and so, it's likely they have harnesses running all day long. This would help modulate the speed to whether a human is in front of the machine, very fluently.
 
 ---
 
