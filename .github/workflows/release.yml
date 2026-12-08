@@ -32,8 +32,14 @@ jobs:
       - run: npm test
       - name: Publish to npm with SLSA provenance
         run: npm publish --provenance --access public
-      - name: Create GitHub Release
+      - name: Create GitHub Release from CHANGELOG.md
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${GITHUB_REF_NAME}" --generate-notes
+        run: |
+          NOTES_FILE="$(mktemp)"
+          if node scripts/release-notes.mjs "${GITHUB_REF_NAME}" > "${NOTES_FILE}"; then
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file "${NOTES_FILE}"
+          else
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes
+          fi
