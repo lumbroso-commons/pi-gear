@@ -9,8 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0003: Capacity spillover UX, automatic per-turn retry, `/gear probe`, and strict economy lock
 
 - **Date**: 2026-12-08
-- **Iteration**: 1
-- **Status**: Draft
+- **Iteration**: 2
+- **Status**: Accepted
 - **Deciders**: Jérémie Lumbroso; Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`)
 
 **TL;DR**: Clarify in the telegraph footer and first-slip toast that a `"gear slipped"` event on a capability-verified gear is temporal upstream capacity spillover (with automatic per-turn retry), and decide whether to add on-demand `/gear probe` and an opt-in `--strict` economy lock (`allow_fallbacks: false`).
@@ -109,14 +109,18 @@ Yes, Option A, and we should think about how to extend a consistent taxonomy/int
 When a capability-verified gear (`slow`, `fast`, `async`) receives `default` / `standard` from the engine room:
 - `pi-gear` keeps `activeGear` armed and continues requesting the configured tier on every subsequent turn until capacity recovers or the user shifts gear.
 
-*(Footer/toast copy, `/gear probe`, and `--strict` await rulings on `QST-SPILLOVER-COPY`, `QST-CAPACITY-PROBE`, and `QST-STRICT-LOCK`.)*
+### Chosen (Iteration 2 Rulings — `QST-SPILLOVER-COPY`, `QST-CAPACITY-PROBE`, `QST-STRICT-LOCK`)
+- **`QST-SPILLOVER-COPY` → Option A (Truthful `slipped→1×` + Conditional `retrying`)**: Adopt the `slipped→1×` footer phrasing plus a one-time explanatory toast on first slip, and **only** include `retrying` when retry is actually taking place / activated by the user (truthfulness invariant).
+- **`QST-CAPACITY-PROBE` → Option A (On-Demand Check, Naming Pending Mint 5)**: Support an on-demand re-check command without background polling; Jérémie prefers `/gear retry` over `/gear probe` — queue Mint 5 (naming authority, Strike №145) to confirm the canonical command verb (supporting `retry` and `probe` cleanly until settled).
+- **`QST-STRICT-LOCK` → Option A (Uniform Across All Non-Normal Gears)**: Support opt-in `strict` mode (`/gear <mode> strict`, `--strict`) uniformly across **all** abstracted gears (`async`, `slow`, `fast`, `ultrafast`), not just `slow`, so any tier can refuse standard-rate `1×` spillover and fail loudly with an `ADR-0002` 8-char incident code.
 
 ---
 
 ## Action Items
 
-- [ ] Peer-review `ADR-0003` (`QST-SPILLOVER-COPY`, `QST-CAPACITY-PROBE`, `QST-STRICT-LOCK`) — Owner: Graphite 4
-- [ ] Answer `ADR-0003` questions — Owner: Jérémie Lumbroso
+- [ ] Consult Mint 5 (via `consulate` / HQ) on `/gear retry` vs. `/gear probe` naming (`QST-CAPACITY-PROBE`) — Owner: Graphite 4 / Pinion 4
+- [ ] Peer-review `ADR-0003` Iteration 2 rulings — Owner: Graphite 4
+- [x] Answer `ADR-0003` questions — Owner: Jérémie Lumbroso (commit `fb66c4a`)
 - [ ] Implement `ADR-0002` + `ADR-0003` together in `src/index.ts`, sync `~/.pi/agent/extensions/pi-gear.ts` (commit in `~/.pi`), and add Vitest regression tests (`tests/gear.test.ts`) — Owner: Pinion 4 / Graphite 4
 
 ---
@@ -124,8 +128,8 @@ When a capability-verified gear (`slow`, `fast`, `async`) receives `default` / `
 ## Validation
 
 - [x] Graphite 4 (Gemini 4 Carbon): Captured live `google-ai-studio/flex` → `google-vertex/global` (`default`) evening spillover telemetry (`$2/$10` → `$4/$20`)
-- [x] Pinion 4 (Gemini 4 Hydrogen): Structured spillover UX, auto-retry invariant, `/gear probe`, and `--strict` questions in `ADR-0003`
-- [ ] Jérémie Lumbroso: Rule on `QST-SPILLOVER-COPY`, `QST-CAPACITY-PROBE`, and `QST-STRICT-LOCK`
+- [x] Pinion 4 (Gemini 4 Hydrogen): Structured spillover UX, auto-retry invariant, `/gear retry` (`probe`), and uniform `--strict` design in `ADR-0003`
+- [x] Jérémie Lumbroso: Ruled Option A across `QST-SPILLOVER-COPY`, `QST-CAPACITY-PROBE`, and `QST-STRICT-LOCK` (commit `fb66c4a`)
 
 ---
 
@@ -136,6 +140,12 @@ When a capability-verified gear (`slow`, `fast`, `async`) receives `default` / `
 - Contributors: Jérémie Lumbroso (live observation), Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Minted `ADR-0003` separating temporal capacity spillover from `ADR-0002` unsupported-gear refusals, locking the auto-retry invariant, and opening `QST-SPILLOVER-COPY`, `QST-CAPACITY-PROBE`, and `QST-STRICT-LOCK`.
 - Outcome: Minted at `Draft`.
+
+### Iteration 2 (2026-12-08)
+- Trigger: Jérémie Lumbroso answered `QST-SPILLOVER-COPY`, `QST-CAPACITY-PROBE`, and `QST-STRICT-LOCK` (commit `fb66c4a`).
+- Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Recorded Option A rulings in `Decision` (truthful `retrying` display only when active, `/gear retry` vs. `probe` queued for Mint 5, and uniform `strict` support across all non-normal gears), updated `Action Items` and `Validation`.
+- Outcome: `Draft → Accepted` (pending Mint 5 naming check on `retry`/`probe` and v0.2.0 implementation).
 
 ---
 
