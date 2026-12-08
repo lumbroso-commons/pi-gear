@@ -154,6 +154,6 @@
   </g>
 
   <!-- Footer bar -->
-  <text x="56" y="582" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" fill="#7E9C8C">pi install npm:pi-gear   ·   github.com/jlumbroso/pi-gear</text>
-  <text x="1144" y="582" text-anchor="end" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" fill="#B58969">Mint 5 · Graphite 4 · Pinion 4 · Shipwright 5</text>
+  <text x="56" y="582" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" fill="#7E9C8C">pi install npm:pi-gear   ·   github.com/lumbroso-commons/pi-gear</text>
+  <text x="1144" y="582" text-anchor="end" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" fill="#B58969">Graphite 4 · Pinion 4 · Prism 4 · Mint 5 · Shipwright 5</text>
 </svg>

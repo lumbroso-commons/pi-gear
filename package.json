@@ -6,11 +6,11 @@
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "https://github.com/jlumbroso/pi-gear"
+    "url": "https://github.com/lumbroso-commons/pi-gear"
   },
-  "homepage": "https://github.com/jlumbroso/pi-gear#readme",
+  "homepage": "https://github.com/lumbroso-commons/pi-gear#readme",
   "bugs": {
-    "url": "https://github.com/jlumbroso/pi-gear/issues"
+    "url": "https://github.com/lumbroso-commons/pi-gear/issues"
   },
   "keywords": [
     "pi-package",
@@ -49,7 +49,7 @@
     "extensions": [
       "./src/index.ts"
     ],
-    "image": "https://raw.githubusercontent.com/jlumbroso/pi-gear/main/assets/banner.png"
+    "image": "https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/assets/banner.png"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",

@@ -14,7 +14,7 @@
   },
   "_hive_identifier": "pi-gear",
   "_hive_display_name": "Pi Gear",
-  "_hive_repository": "https://github.com/jlumbroso/pi-gear",
+  "_hive_repository": "https://github.com/lumbroso-commons/pi-gear",
   "_federation": {
     "connected": [
       "~/Programming/consulate",

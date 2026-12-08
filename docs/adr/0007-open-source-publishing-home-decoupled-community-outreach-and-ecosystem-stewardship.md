@@ -99,7 +99,8 @@ With `pi-gear` v0.5.1 feature-complete (`ADR-0001`–`ADR-0006`, `RFC-0001` Rev 
 - [x] Polish `README.md` with scannable 4-gear bullet opening, `Installation`, `Why?`, diaeresis-structured `Alternatives & Companions`, and `Architecture & Deliberations` (`ADRs4AI`) — Owner: Prism 4 (`bf26efc`, `80e3f05`)
 - [x] Draft canonical RFC-0001 Discussion + all decoupled Wave-1 outreach notes in `docs/research/prior-art/outreach-drafts/` — Owner: Prism 4 (`31972b4`)
 - [x] Answer `QST-GITHUB-ORG-HOME` (`Option A` — `lumbroso-commons/pi-gear`) — Owner: Jérémie Lumbroso
-- [ ] Sync all 5 URLs (`package.json`: `repository.url`, `homepage`, `bugs.url`, `pi.image`; `docs/inbox/agent-sessions.json`: `_hive_repository`) + `git remote` to `https://github.com/lumbroso-commons/pi-gear`, then publish to npm — Owner: Graphite 4 / Pinion 4 / Jérémie Lumbroso
+- [x] Sync all 8 `lumbroso-commons/pi-gear` references (`package.json` 4 fields, `src/index.ts` incident URL, `assets/banner.svg` + `banner.png` with `Prism 4`, `CHANGELOG.md`, and `docs/inbox/agent-sessions.json`) — Owner: Pinion 4 (`ADR-0007`)
+- [ ] Transfer GitHub repo / update `git remote` to `https://github.com/lumbroso-commons/pi-gear` and publish `v0.5.1` to npm — Owner: Jérémie Lumbroso / Graphite 4
 - [ ] Post Day-0 canonical RFC-0001 Discussion on `lumbroso-commons/pi-gear` and send Wave-1 pure bug reports (Day 1) followed by decoupled Wave-1 interop threads (Days 2–3) — Owner: Jérémie Lumbroso
 
 ---

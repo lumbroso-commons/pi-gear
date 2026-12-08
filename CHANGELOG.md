@@ -57,8 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/jlumbroso/pi-gear/compare/v0.5.1...HEAD
-[0.5.1]: https://github.com/jlumbroso/pi-gear/compare/v0.5.0...v0.5.1
-[0.5.0]: https://github.com/jlumbroso/pi-gear/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/jlumbroso/pi-gear/compare/v0.1.0...v0.4.0
-[0.1.0]: https://github.com/jlumbroso/pi-gear/releases/tag/v0.1.0
+[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.1.0...v0.4.0
+[0.1.0]: https://github.com/lumbroso-commons/pi-gear/releases/tag/v0.1.0
