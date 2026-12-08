@@ -182,7 +182,13 @@ export interface GearCacheFile {
 export interface GearIncidentRecord {
 	ts: string;
 	code: string;
-	kind: "unsupported_gear" | "strict_slip" | "strict_zdr_blocked" | "strict_capacity_blocked" | "model_drift";
+	kind:
+		| "unsupported_gear"
+		| "strict_slip"
+		| "strict_zdr_blocked"
+		| "strict_encrypted_payload_pinned"
+		| "strict_capacity_blocked"
+		| "model_drift";
 	provider: string;
 	surface?: SurfaceId;
 	modelId: string;
@@ -1706,9 +1712,10 @@ function fmtPerMillion(perToken: string | undefined): string {
 
 export interface ParsedOpenRouterError {
 	status?: number;
-	kind: "zdr" | "guardrail" | "capacity";
+	kind: "zdr" | "encrypted_payload_pinned" | "guardrail" | "capacity";
 	message: string;
 	configureUrl?: string;
+	pinnedProviderSlug?: string;
 	reasons: string[];
 }
 
@@ -1771,6 +1778,21 @@ export function parseOpenRouterErrorMessage(raw: string | undefined): ParsedOpen
 		};
 	}
 
+	if (
+		meta?.failed_routing_step === "Filter by Encrypted Payload Endpoint" ||
+		/encrypted reasoning or compaction content/i.test(msg)
+	) {
+		const pinnedProviderSlug =
+			typeof meta?.pinned_provider_slug === "string" ? meta.pinned_provider_slug : undefined;
+		return {
+			status: code,
+			kind: "encrypted_payload_pinned",
+			message: msg || "Session history contains encrypted reasoning pinned to an earlier endpoint.",
+			pinnedProviderSlug,
+			reasons,
+		};
+	}
+
 	if (code === 404 && (reasons.length > 0 || meta?.failed_routing_step || /guardrail|endpoint/i.test(msg))) {
 		return {
 			status: code,
@@ -1817,6 +1839,17 @@ export function formatFriendlyOpenRouterError(
 			`  1. Open ${url} (note: "Allow Safety Retention" inside Google ZDR STILL disables AI Studio — turn the Google ZDR toggle itself OFF; Guardrails can re-enforce ZDR on sensitive keys at https://openrouter.ai/settings/guardrails)`,
 			`  2. Keep "Train on inputs / Data collection" OFF — Paid AI Studio retains abuse logs up to 55d with NO training, and pi-gear enforces data_collection: "deny" (blockHumanReview: true)`,
 			`Or keep strict ZDR and return to standard: ${relaxCmd}`,
+			`Incident ${incidentCode} logged.`,
+		].join("\n");
+	}
+
+	if (parsed.kind === "encrypted_payload_pinned") {
+		const pinned = parsed.pinnedProviderSlug ?? "the initial provider";
+		return [
+			`⚠︎ ${gearLabel} blocked: This conversation already contains encrypted reasoning blocks bound to ${pinned}, so it cannot switch mid-session to ${target}'s ${gear} endpoint${endpointHint}.`,
+			`Next steps:`,
+			`  • Start a fresh session directly in ${gear} from turn 1: pi --gear ${gear}${strict ? " --strict" : ""} (or run /${gear} before sending your first message)`,
+			`  • Or continue this session on ${pinned}: ${relaxCmd}`,
 			`Incident ${incidentCode} logged.`,
 		].join("\n");
 	}
@@ -2371,7 +2404,12 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		const tierTags = cachedEps ? getTierEndpointTags(activeGear, cachedEps) : undefined;
 		const code = logGearIncident(
 			{
-				kind: parsed.kind === "zdr" ? "strict_zdr_blocked" : "strict_capacity_blocked",
+				kind:
+					parsed.kind === "zdr"
+						? "strict_zdr_blocked"
+						: parsed.kind === "encrypted_payload_pinned"
+							? "strict_encrypted_payload_pinned"
+							: "strict_capacity_blocked",
 				provider: currentModel.provider ?? "openrouter",
 				surface,
 				modelId: currentModel.id ?? "?",

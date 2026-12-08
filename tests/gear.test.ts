@@ -480,6 +480,24 @@ describe("Regression tests", () => {
 		expect(notifications.some((n) => n.msg.includes("https://openrouter.ai/settings/privacy"))).toBe(true);
 	});
 
+	it("explains OpenRouter 400 Filter by Encrypted Payload Endpoint when encrypted reasoning pins an earlier session to google-vertex/global", () => {
+		const rawEncryptedPin =
+			'400: {"message":"Your request contains encrypted reasoning or compaction content that can only be processed by the provider that created it (google-vertex/global), but your request\'s provider.only preference excludes that provider.","code":400,"metadata":{"pinned_provider_slug":"google-vertex/global","accepting_provider_slugs":"google-vertex/global","excluding_preferences":["request_only"],"failed_routing_step":"Filter by Encrypted Payload Endpoint"}}';
+
+		const friendly = formatFriendlyOpenRouterError(
+			rawEncryptedPin,
+			"slow",
+			true,
+			"google/gemini-4-hydrogen",
+			"ENCR1234",
+			["google-ai-studio/flex"],
+		);
+		expect(friendly).toContain("encrypted reasoning blocks bound to google-vertex/global");
+		expect(friendly).toContain("pi --gear slow --strict");
+		expect(friendly).toContain("/slow nostrict or /gear normal");
+		expect(friendly).toContain("Incident ENCR1234");
+	});
+
 	it("pins OpenRouter provider.only alongside allow_fallbacks: false in strict mode (fixes X5BWFDEX)", () => {
 		// Bug (live incident X5BWFDEX, 2026-12-08): allow_fallbacks:false alone still let OpenRouter
 		// fall back from google-ai-studio/flex (excluded by account ZDR) to google-vertex/global (default, 1x).

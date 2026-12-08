@@ -9,7 +9,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0004: Provider-surface wire accuracy, Pi SDK mappings, distribution invariance, and cache partitioning
 
 - **Date**: 2026-12-08
-- **Iteration**: 6
+- **Iteration**: 7
 - **Status**: Partially Implemented
 **Scope Remaining**: 1-hop `/batch` (`docs/inbox/`) tool and cache-TTL-guarded `async.deferred` (`QST-ASYNC-SPLIT-SCOPE`) queued after v0.3.0 wire/policy core.
 - **Deciders**: Jérémie Lumbroso; Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Shipwright 5 (Claude Fable 5, `shipwright@adrs4ai-hq`, Fable-class RFC)
@@ -312,6 +312,12 @@ export interface SurfaceGearPolicy {
 - Contributors: Jérémie Lumbroso, Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Recorded verified privacy distinction: Paid `google-ai-studio/flex` does **not** train on prompts (fails OpenRouter ZDR due to mandatory abuse logging + Oct 26, 2026 55-day default retention, whereas `google-vertex/global` qualifies under non-enterprise `Safety Retention`); separate 50%-off Google **Contributor Tier** (Argon/Hydrogen) *does* train + uses human reviewers and must never be conflated with `Flex`. Implemented JIT `/api/v1/endpoints/zdr` caching, `[ZDR]` / `[non-ZDR]` status tags, ZDR-aware spillover toast, `provider.data_collection: "deny"` default on OpenRouter, and crisp text glyphs (`⚙︎`, `⚡︎`, `☾`, `⚠︎`) across `src/index.ts` and `~/.pi/agent/extensions/pi-gear.ts`.
 - Outcome: Remains `Partially Implemented` (wire/policy/ZDR telemetry complete; 1-hop `/batch` queued next).
+
+### Iteration 7 (2026-12-08)
+- Trigger: Live `/slow strict` test after Jérémie disabled Google ZDR (`400 Filter by Encrypted Payload Endpoint`, pinned to `google-vertex/global`).
+- Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Documented live discovery that encrypted reasoning (`thinkingSignature`) blobs pin an existing OpenRouter conversation to the upstream endpoint that generated them (`google-vertex/global`), preventing mid-session migration onto `google-ai-studio/flex` once turn 1 runs on Vertex; added `encrypted_payload_pinned` formatting (`formatFriendlyOpenRouterError` + `message_end`), updated `README.md` (`pi --gear slow` before turn 1), and added regression test in `tests/gear.test.ts`.
+- Outcome: Remains `Partially Implemented` (next: 1-hop `/batch` + `autoSlowWindow`, noting `autoSlowWindow` must engage prior to turn 1 on reasoning sessions).
 
 ---
 
