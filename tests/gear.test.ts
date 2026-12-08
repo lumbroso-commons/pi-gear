@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -344,7 +344,16 @@ describe("Regression tests", () => {
 			appendEntry() {},
 		};
 
-		piGearExtension(piStub as any);
+		const dir = makeTempDir();
+		const testCachePath = join(dir, "gear-cache.json");
+		const testErrorsPath = join(dir, "gear-errors.jsonl");
+		const testConfigPath = join(dir, "gear.json");
+
+		piGearExtension(piStub as any, {
+			cachePath: testCachePath,
+			errorsPath: testErrorsPath,
+			configPath: testConfigPath,
+		});
 
 		const ctx = {
 			hasUI: true,
@@ -422,6 +431,9 @@ describe("Regression tests", () => {
 			);
 			expect(notifications.some((n) => n.msg.includes("modelVersion"))).toBe(true);
 			expect(notifications.some((n) => n.msg.includes("Strict gear:fast slipped"))).toBe(true);
+			expect(existsSync(testErrorsPath)).toBe(true);
+			expect(readFileSync(testErrorsPath, "utf8")).toContain("model_drift");
+			expect(existsSync(testCachePath)).toBe(true);
 		} finally {
 			globalThis.fetch = origFetch;
 		}

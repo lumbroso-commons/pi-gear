@@ -1591,8 +1591,12 @@ function fmtPerMillion(perToken: string | undefined): string {
 	return `$${(val * 1_000_000).toFixed(2)}`;
 }
 
-async function describeOpenRouterTiers(modelId: string, forceRefresh = false): Promise<string> {
-	const cache = readGearCache();
+async function describeOpenRouterTiers(
+	modelId: string,
+	forceRefresh = false,
+	cachePath = DEFAULT_GEAR_CACHE_PATH,
+): Promise<string> {
+	const cache = readGearCache(cachePath);
 	const cached = cache.models[modelId];
 	let eps: OpenRouterEndpoint[] | undefined;
 	let sourceLabel = "live";
@@ -1604,7 +1608,7 @@ async function describeOpenRouterTiers(modelId: string, forceRefresh = false): P
 		eps = await fetchOpenRouterEndpoints(modelId);
 		if (eps) {
 			cache.models[modelId] = { fetchedAt: Date.now(), endpoints: eps };
-			writeGearCache(cache);
+			writeGearCache(cache, cachePath);
 		} else if (cached) {
 			eps = cached.endpoints;
 			sourceLabel = "stale cache";
@@ -1627,7 +1631,16 @@ async function describeOpenRouterTiers(modelId: string, forceRefresh = false): P
 	return `(${sourceLabel})\n${lines.join("\n")}`;
 }
 
-export default function piGearExtension(pi: ExtensionAPI) {
+export interface PiGearExtensionOptions {
+	cachePath?: string;
+	errorsPath?: string;
+	configPath?: string;
+}
+
+export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExtensionOptions) {
+	const cachePath = extOptions?.cachePath ?? DEFAULT_GEAR_CACHE_PATH;
+	const errorsPath = extOptions?.errorsPath ?? DEFAULT_GEAR_ERRORS_PATH;
+	const configPath = extOptions?.configPath ?? DEFAULT_GEAR_CONFIG_PATH;
 	let activeGear: GearMode = "normal";
 	let strictMode = false;
 	let autoRetryMode = false;
@@ -1684,7 +1697,7 @@ export default function piGearExtension(pi: ExtensionAPI) {
 
 	function restoreBranchGear(ctx: ExtensionContext): void {
 		syncModelContext(ctx);
-		const config = readGearConfig();
+		const config = readGearConfig(configPath);
 		const flagRaw = pi.getFlag("gear");
 		const fromFlag = typeof flagRaw === "string" ? parseGearMode(flagRaw) : undefined;
 		const strictFlag = pi.getFlag("strict") === true;
@@ -1720,15 +1733,18 @@ export default function piGearExtension(pi: ExtensionAPI) {
 				config,
 			});
 			if (staticCheck.support === "unsupported") {
-				const code = logGearIncident({
-					kind: "unsupported_gear",
-					provider: currentModel.provider ?? "?",
-					surface: staticCheck.surface,
-					modelId: currentModel.id ?? "?",
-					requestedGear: activeGear,
-					strict: strictMode,
-					detail: staticCheck.reason,
-				});
+				const code = logGearIncident(
+					{
+						kind: "unsupported_gear",
+						provider: currentModel.provider ?? "?",
+						surface: staticCheck.surface,
+						modelId: currentModel.id ?? "?",
+						requestedGear: activeGear,
+						strict: strictMode,
+						detail: staticCheck.reason,
+					},
+					errorsPath,
+				);
 				const refusedGear = activeGear;
 				activeGear = "normal";
 				strictMode = false;
@@ -1754,7 +1770,7 @@ export default function piGearExtension(pi: ExtensionAPI) {
 
 	async function shiftGear(next: GearMode, nextStrict: boolean, ctx: ExtensionContext): Promise<void> {
 		syncModelContext(ctx);
-		const config = readGearConfig();
+		const config = readGearConfig(configPath);
 		const prevSurface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
 		const prevPolicy = findSurfaceGearPolicy(prevSurface, activeGear);
 
@@ -1766,17 +1782,21 @@ export default function piGearExtension(pi: ExtensionAPI) {
 				api: currentModel.api,
 				baseUrl: currentModel.baseUrl,
 				config,
+				cachePath,
 			});
 			if (assessment.support === "unsupported") {
-				const code = logGearIncident({
-					kind: "unsupported_gear",
-					provider: currentModel.provider ?? "?",
-					surface: assessment.surface,
-					modelId: currentModel.id ?? "?",
-					requestedGear: next,
-					strict: nextStrict,
-					detail: assessment.reason,
-				});
+				const code = logGearIncident(
+					{
+						kind: "unsupported_gear",
+						provider: currentModel.provider ?? "?",
+						surface: assessment.surface,
+						modelId: currentModel.id ?? "?",
+						requestedGear: next,
+						strict: nextStrict,
+						detail: assessment.reason,
+					},
+					errorsPath,
+				);
 				if (ctx.hasUI) {
 					ctx.ui.notify(
 						formatUnsupportedGearMessage(
@@ -1846,16 +1866,19 @@ export default function piGearExtension(pi: ExtensionAPI) {
 		if (outcome === "slipped") {
 			// Shipwright 5 Missed Mode 2: strict ALWAYS overrides spillover
 			if (strictMode && changed) {
-				const code = logGearIncident({
-					kind: "strict_slip",
-					provider: currentModel.provider ?? "?",
-					surface,
-					modelId: currentModel.id ?? "?",
-					requestedGear: activeGear,
-					servedTier: tier,
-					strict: true,
-					detail: `Strict gear:${activeGear} received served tier "${tier}"`,
-				});
+				const code = logGearIncident(
+					{
+						kind: "strict_slip",
+						provider: currentModel.provider ?? "?",
+						surface,
+						modelId: currentModel.id ?? "?",
+						requestedGear: activeGear,
+						servedTier: tier,
+						strict: true,
+						detail: `Strict gear:${activeGear} received served tier "${tier}"`,
+					},
+					errorsPath,
+				);
 				if (ctx.hasUI) {
 					ctx.ui.notify(
 						`⛔ Strict gear:${activeGear} slipped to ${tier} on ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"}. Incident ${code} logged.`,
@@ -1883,15 +1906,18 @@ export default function piGearExtension(pi: ExtensionAPI) {
 		if (isModelVersionDrift(expected, observed)) {
 			shownDriftToast = true;
 			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
-			const code = logGearIncident({
-				kind: "model_drift",
-				provider: currentModel.provider ?? "?",
-				surface,
-				modelId: currentModel.id,
-				requestedGear: activeGear,
-				strict: strictMode,
-				detail: `Expected model matching ${expected}, observed modelVersion "${observed}"`,
-			});
+			const code = logGearIncident(
+				{
+					kind: "model_drift",
+					provider: currentModel.provider ?? "?",
+					surface,
+					modelId: currentModel.id,
+					requestedGear: activeGear,
+					strict: strictMode,
+					detail: `Expected model matching ${expected}, observed modelVersion "${observed}"`,
+				},
+				errorsPath,
+			);
 			if (ctx.hasUI) {
 				ctx.ui.notify(
 					`⚠️ Upstream response reported modelVersion "${observed}" for ${currentModel.id} (incident ${code}).`,
@@ -1924,22 +1950,25 @@ export default function piGearExtension(pi: ExtensionAPI) {
 		shownDriftToast = false;
 
 		if (activeGear !== "normal") {
-			const config = readGearConfig();
+			const config = readGearConfig(configPath);
 			const staticCheck = assessStaticGearCapability(activeGear, currentModel.provider, currentModel.id, {
 				api: currentModel.api,
 				baseUrl: currentModel.baseUrl,
 				config,
 			});
 			if (staticCheck.support === "unsupported") {
-				const code = logGearIncident({
-					kind: "unsupported_gear",
-					provider: currentModel.provider ?? "?",
-					surface: staticCheck.surface,
-					modelId: currentModel.id ?? "?",
-					requestedGear: activeGear,
-					strict: strictMode,
-					detail: staticCheck.reason,
-				});
+				const code = logGearIncident(
+					{
+						kind: "unsupported_gear",
+						provider: currentModel.provider ?? "?",
+						surface: staticCheck.surface,
+						modelId: currentModel.id ?? "?",
+						requestedGear: activeGear,
+						strict: strictMode,
+						detail: staticCheck.reason,
+					},
+					errorsPath,
+				);
 				const refusedGear = activeGear;
 				activeGear = "normal";
 				strictMode = false;
@@ -1968,7 +1997,7 @@ export default function piGearExtension(pi: ExtensionAPI) {
 		if (!event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
 			return undefined;
 		}
-		const config = readGearConfig();
+		const config = readGearConfig(configPath);
 		return applyGearPayloadPatch(
 			event.payload as Record<string, unknown>,
 			activeGear,
@@ -1985,7 +2014,7 @@ export default function piGearExtension(pi: ExtensionAPI) {
 
 	pi.on("before_provider_headers", (event, ctx) => {
 		syncModelContext(ctx);
-		const config = readGearConfig();
+		const config = readGearConfig(configPath);
 		const hdrs = buildHeaderPatch(activeGear, currentModel.provider, currentModel.id, {
 			api: currentModel.api,
 			baseUrl: currentModel.baseUrl,
@@ -2061,7 +2090,7 @@ export default function piGearExtension(pi: ExtensionAPI) {
 			syncModelContext(ctx);
 			const parsed = parseGearCommandArgs(args);
 			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
-			const config = readGearConfig();
+			const config = readGearConfig(configPath);
 
 			if (parsed.action === "status") {
 				const telegraph =
@@ -2074,7 +2103,7 @@ export default function piGearExtension(pi: ExtensionAPI) {
 							}) ?? activeGear);
 				let msg = `Telegraph: ${telegraph}\nActive model: ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} [surface: ${surface ?? "generic"}]`;
 				if (surface === "openrouter" && currentModel.id) {
-					const tiers = await describeOpenRouterTiers(currentModel.id, false);
+					const tiers = await describeOpenRouterTiers(currentModel.id, false, cachePath);
 					msg += `\nOpenRouter endpoints for ${currentModel.id} ${tiers}`;
 				} else {
 					const cap = assessStaticGearCapability(activeGear, currentModel.provider, currentModel.id, {
@@ -2100,6 +2129,7 @@ export default function piGearExtension(pi: ExtensionAPI) {
 					api: currentModel.api,
 					baseUrl: currentModel.baseUrl,
 					config,
+					cachePath,
 					forceRefresh: true,
 				});
 				updateUi(ctx);
