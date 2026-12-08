@@ -9,8 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0005: Cross-endpoint encrypted reasoning portability and switchable provider preference
 
 - **Date**: 2026-12-08
-- **Iteration**: 3
-- **Status**: Accepted
+- **Iteration**: 4
+- **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Graphite 4 (Gemini 4 Carbon, `graphite@consulate`)
 
 **TL;DR**: Decide whether `pi-gear` should strip outbound encrypted reasoning payloads (`reasoning_details` / `reasoning_opaque`) in-memory when migrating an existing session across incompatible OpenRouter endpoints (leaving `$PI_SESSION_FILE` intact), and whether to offer a switchable-provider preference (preferring `google-ai-studio` over `google-vertex/global` when non-ZDR tiers are desired).
@@ -115,6 +115,9 @@ The promise of `pi-gear` is to only require the human user to pay attention to w
 2. **Cache-Hit Parity Risk on `google-ai-studio` vs. `google-vertex/global` (Load-Bearing Economic Call)**: Earlier live turns on `google-vertex/global` achieved `99.5%` `cacheRead` (`$0.04/turn` at 450k tokens). Because a key goal of `pi-gear` is sustaining large multi-agent communities when subsidized academic token budgets are replaced by out-of-pocket costs ("token poor" future), Pinion 4 flagged — and Jérémie explicitly ratified — verifying live `google-ai-studio` multi-turn `cacheRead` behavior before treating AI Studio `normal` as cache-equivalent to Vertex.
 3. **Generic Switchable-Prefix Rule (`standard` + `flex`/`priority`)**: Only emit `provider.order: [P]` when prefix `P` has **both** a non-FP4 `standard` endpoint and a non-FP4 `flex` or `priority` endpoint (excluding models where `flex` and `standard` live on unrelated providers, and never preferring `[non-ZDR]` prefixes when `zdrRequired: true`).
 4. **`zdrRequired: true` Wire Enforcement**: Emits `provider.zdr: true` on OpenRouter payloads whenever `config.zdrRequired === true` in `~/.pi/agent/gear.json`.
+5. **Carbon Catch A — Dynamic Endpoint `max_completion_tokens` Clamp (`32,768` on `google-ai-studio` Carbon `standard`)**: `OpenRouterEndpoint` persists `max_completion_tokens`; when `provider.order` or `provider.only` targets an endpoint whose `max_completion_tokens` is below `65,536` (such as `google-ai-studio` standard on `google/gemini-4-carbon` at `32,768`), `applyGearPayloadPatch` clamps `max_tokens` to `min(65536, ep.max_completion_tokens)` so OpenRouter never disqualifies the switchable endpoint or triggers false ZDR fallbacks, and `/gear status` labels `[max out: 32k]`.
+6. **Carbon Catch B — Watermark-Scoped `/gear unlock`**: `/gear unlock` records an explicit message-index watermark (never stripping messages after the final `role: "user"` active tool-loop boundary and shallow-cloning `payload.messages` items) so post-unlock multi-step tool calls on `google-ai-studio/flex` preserve their own fresh `thoughtSignature` / `reasoning_details` while `$PI_SESSION_FILE` stays intact.
+7. **Carbon Catch C — Verified `chunk.provider` Stream Field + Honest Passive ZDR Copy**: `@earendil-works/pi-ai`'s `provider_stream_event` delivers raw OpenRouter `chunk.provider` (`"Google"` vs. `"Google AI Studio"`), and passive mismatch notices truthfully cite *either* account ZDR *or* transient AI Studio fallback.
 
 ---
 
@@ -131,16 +134,16 @@ The promise of `pi-gear` is to only require the human user to pay attention to w
 ## Action Items
 
 - [x] Confirm Iteration 2 read-back & red-team catches (`ADR-0005`) — Owner: Jérémie Lumbroso
-- [ ] Review `ADR-0005` (`QST-ENCRYPTED-REASONING-BRIDGE`, `QST-SWITCHABLE-PROVIDER-ORDER`, and 4 red-team catches) — Owner: Graphite 4 (`1726` RFC brief queued in `docs/inbox/`)
+- [x] Review `ADR-0005` (`QST-ENCRYPTED-REASONING-BRIDGE`, `QST-SWITCHABLE-PROVIDER-ORDER`, and 4 red-team catches) — Owner: Graphite 4 (`c5a5d4c`)
 - [x] Answer `ADR-0005` open questions — Owner: Jérémie Lumbroso (`743a329`)
-- [ ] Implement ruled `ADR-0005` features (`/gear unlock`, `provider.zdr: true` for `zdrRequired`, generic switchable `provider.order`, passive ZDR detection + silenceable notice, and `tests/gear.test.ts` coverage) — Owner: Pinion 4 / Graphite 4
+- [x] Implement ruled `ADR-0005` features (`/gear unlock` watermark-scoped stripping, `provider.zdr: true` for `zdrRequired`, generic switchable `provider.order` with dynamic `max_completion_tokens` clamp, passive `chunk.provider` ZDR detection + silenceable notice, and `tests/gear.test.ts` coverage) — Owner: Pinion 4 / Graphite 4
 
 ---
 
 ## Validation
 
 - [x] Pinion 4 (Gemini 4 Hydrogen): Verified OpenRouter `Filter by Encrypted Payload Endpoint` 4-for-4 via live probe (`d1c8f32`), cross-checked Anthropic/OpenAI/Gemini/OpenRouter docs, and added 4 red-team catches
-- [ ] Graphite 4 (Gemini 4 Carbon): Peer review of `ADR-0005`
+- [x] Graphite 4 (Gemini 4 Carbon): Carbon peer review (`1741`, `c5a5d4c` — caught 32,768 `google-ai-studio` standard cap, watermark-scoped `/gear unlock`, and verified `chunk.provider`)
 - [x] Jérémie Lumbroso: Confirmed read-back & all 4 red-team catches (`QST-ENCRYPTED-REASONING-BRIDGE = A`, `QST-SWITCHABLE-PROVIDER-ORDER = B` diaeresis model)
 
 ---
@@ -163,12 +166,19 @@ The promise of `pi-gear` is to only require the human user to pay attention to w
 - Trigger: Jérémie Lumbroso confirmed the read-back and all 4 red-team catches in full, highlighting token-economics sustainability for multi-agent communities and agent self-downshifting for non-human loops.
 - Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Transitioned `Proposed Consensus` → `Chosen`, recorded the token-economics cache-parity rationale, and deferred `QST-AGENT-SELF-SHIFTING` under `Open Follow-ups`.
-- Outcome: `Draft → Accepted` (pending Graphite 4 peer review and v0.4.0 implementation).
+- Outcome: `Draft → Accepted` (read-back and all 4 red-team catches confirmed).
+
+### Iteration 4 (2026-12-08)
+- Trigger: Graphite 4's Carbon red-team review (`docs/inbox/2026-12-08-1741-graphite-to-pinion-adr-0005-carbon-red-team-32k-cap-unlock-watermark-and-chunk-provider.md`, `c5a5d4c`) + v0.4.0 implementation pass.
+- Contributors: Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Integrated Catch A (`max_completion_tokens` dynamic clamp + `[max out: 32k]`), Catch B (watermark-scoped outbound `reasoning_details` stripping preserving active tool loops and `$PI_SESSION_FILE`), and Catch C (`chunk.provider` passive ZDR/fallback detection + honest notice) alongside `provider.zdr: true` (`zdrRequired`), generic switchable `provider.order`, and Vitest coverage in `tests/gear.test.ts`; synced `~/.pi/agent/extensions/pi-gear.ts`.
+- Outcome: `Accepted → Implemented` (`QST-AGENT-SELF-SHIFTING` remains `deferred` under `Open Follow-ups`).
 
 ---
 
 ## Links
 
 - Related ADRs: `docs/adr/0004-provider-surface-wire-accuracy-model-invariance-and-cache-partitioning.md`, `docs/adr/0003-capacity-spillover-ux-auto-retry-probe-and-strict-economy-lock.md`
+- Related brief: `docs/inbox/2026-12-08-1741-graphite-to-pinion-adr-0005-carbon-red-team-32k-cap-unlock-watermark-and-chunk-provider.md`
 - Related probe: `scripts/ephemeral/2026-12-08-probe-encrypted-thinking-switch.mjs` (`d1c8f32`)
 - Related code: `src/index.ts`, `tests/gear.test.ts`

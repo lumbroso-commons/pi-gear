@@ -33,14 +33,14 @@ Rather than exposing vendor marketing names (`flex`, `nitro`, `priority`, `turbo
 
 ## Commands & CLI Flags
 
-- **`/slow [strict]`** — Toggle **`slow` (50% off)** on or off for this session
-- **`/fast [strict]`** — Toggle **`fast` (priority)** on or off for this session
-- **`/async [strict]`** — Toggle **`async` (overnight freight)** on or off for this session
-- **`/gear [async | slow | normal | fast | ultrafast | strict | nostrict | retry | status | off]`** — Shift gear, toggle `strict` mode (`allow_fallbacks: false` on OpenRouter across any non-normal gear), run `/gear retry` to re-check capacity on demand, or run `/gear status` to inspect live OpenRouter tier endpoints and per-million-token pricing for your active model
+- **`/slow [strict] [unlock]`** — Toggle **`slow` (50% off)** on or off for this session
+- **`/fast [strict] [unlock]`** — Toggle **`fast` (priority)** on or off for this session
+- **`/async [strict] [unlock]`** — Toggle **`async` (overnight freight)** on or off for this session
+- **`/gear [async | slow | normal | fast | ultrafast | strict | nostrict | unlock | retry | status | off]`** — Shift gear, toggle `strict` mode (`allow_fallbacks: false` + `provider.only` tier slugs on OpenRouter), pass `unlock` to strip pre-unlock outbound encrypted reasoning when migrating an existing session across OpenRouter endpoints (leaving saved session logs intact), run `/gear retry` to re-check capacity on demand, or run `/gear status` to inspect live OpenRouter tier endpoints and pricing
 - **`pi --gear slow [--strict] [--auto-retry]`** — Start a Pi process directly in a chosen gear (with optional strict lock and active-retrying footer indicator)
 
 ### Built-in Safeguards
-- **FP4 Quantization Ban (`BAN FP4`) & `blockHumanReview` Default**: Automatically filters out `fp4`, `mxfp4`, `nvfp4`, and `int4` endpoints on OpenRouter (`provider.quantizations` allowlist + endpoint inspection), enforces `provider.data_collection: "deny"` by default (`blockHumanReview: true` in `~/.pi/agent/gear.json`, blocking training & human-review endpoints such as Google's `Contributor Tier`), and pins `service_tier: "default"` on `normal` gear. `/gear status` labels each endpoint `[ZDR]` / `[non-ZDR]` and `[fp4 BANNED]` / `[quantization unverified]`.
+- **FP4 Quantization Ban (`BAN FP4`), `blockHumanReview`, & Switchable-Family Diaeresis**: Automatically filters out `fp4`, `mxfp4`, `nvfp4`, and `int4` endpoints on OpenRouter (`provider.quantizations` allowlist + endpoint inspection), enforces `provider.data_collection: "deny"` by default (`blockHumanReview: true` in `~/.pi/agent/gear.json`), enforces `provider.zdr: true` when `zdrRequired: true`, and when `zdrRequired` is false softly prefers a switchable provider family (e.g., `google-ai-studio`, clamping dynamically to its `max_completion_tokens` ceiling) so sessions stay switchable from turn 1. `/gear status` labels each endpoint `[ZDR]` / `[non-ZDR]`, `[fp4 BANNED]` / `[quantization unverified]`, and `[max out: 32k]`.
 - **OpenRouter daily-cap pre-authorization guard**: Large-window models (e.g., `google/gemini-4-carbon` with a ~938k max output ceiling) can fail OpenRouter's upfront `max_tokens × rate` balance check on `flex`/`priority`/`ultrafast` routes with HTTP `402` unless bounded; `pi-gear` automatically caps unbounded `max_tokens` to a generous `65,536` per-turn ceiling when a non-normal gear is engaged.
 - **Branch-aware persistence & cache-pool notice**: Gear changes persist in Pi's `CustomEntry` session tree across `/resume`, `/tree`, and `/fork` without entering LLM context, and mid-session shifts that cross prompt-cache pools warn when estimated rebuild cost exceeds `$0.50` (configurable in `~/.pi/agent/gear.json`).
 

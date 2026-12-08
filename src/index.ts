@@ -128,6 +128,12 @@ export interface GearConfigFile {
 	/** Default true: sends provider.data_collection="deny" on OpenRouter to block training & human-review endpoints. */
 	blockHumanReview?: boolean;
 	allowDataCollection?: boolean;
+	/** Opt-in persistent permission for cross-endpoint encrypted reasoning migration (/gear unlock). */
+	allowCrossEndpointMigrate?: boolean;
+	/** Default true (ADR-0005 Option B): softly prefer a switchable provider family on OpenRouter normal when zdrRequired is false. */
+	preferSwitchableFamily?: boolean;
+	quietNotices?: boolean;
+	quietZdrNotice?: boolean;
 	anthropicPriorityCommitted?: boolean;
 	cacheWarningMinUsd?: number;
 	quietCacheNotice?: boolean;
@@ -138,16 +144,27 @@ export interface GearStateEntry {
 	gear: GearMode;
 	strict?: boolean;
 	autoRetry?: boolean;
+	unlockPending?: boolean;
+	unlockWatermark?: number;
 }
 
 export interface OpenRouterEndpoint {
 	tag?: string;
+	provider_name?: string;
 	service_tier?: string | null;
 	quantization?: string | null;
+	max_completion_tokens?: number | null;
 	pricing?: {
 		prompt?: string;
 		completion?: string;
 	};
+}
+
+export interface SwitchableProviderPreference {
+	prefix: string;
+	providerName?: string;
+	standardTag: string;
+	maxCompletionTokens?: number | null;
 }
 
 export interface CapabilityAssessment {
@@ -279,6 +296,7 @@ export interface ParsedGearCommand {
 	action: "status" | "retry" | "shift" | "invalid";
 	gear?: GearMode;
 	strict?: boolean;
+	unlock?: boolean;
 	raw?: string;
 }
 
@@ -288,6 +306,7 @@ export function parseGearCommandArgs(args: string | undefined): ParsedGearComman
 	const tokens = trimmed.split(/\s+/).filter(Boolean);
 
 	let strict: boolean | undefined;
+	let unlock: boolean | undefined;
 	const remaining: string[] = [];
 	for (const tok of tokens) {
 		const lower = tok.toLowerCase();
@@ -295,20 +314,22 @@ export function parseGearCommandArgs(args: string | undefined): ParsedGearComman
 			strict = true;
 		} else if (lower === "nostrict" || lower === "--no-strict" || lower === "no-strict") {
 			strict = false;
+		} else if (lower === "unlock" || lower === "--unlock") {
+			unlock = true;
 		} else {
 			remaining.push(tok);
 		}
 	}
 
 	if (remaining.length === 0) {
-		return { action: "shift", strict };
+		return { action: "shift", strict, unlock };
 	}
 	if (remaining.length === 1) {
 		const lower = remaining[0]!.toLowerCase();
 		if (lower === "status") return { action: "status" };
 		if (lower === "retry" || lower === "probe") return { action: "retry" };
 		const gear = parseGearMode(remaining[0]);
-		if (gear) return { action: "shift", gear, strict };
+		if (gear) return { action: "shift", gear, strict, unlock };
 	}
 	return { action: "invalid", raw: trimmed };
 }
@@ -1432,6 +1453,99 @@ export function buildPayloadPatch(
 	return undefined;
 }
 
+export function findSwitchableProviderPreference(
+	endpoints: OpenRouterEndpoint[],
+	zdrTags?: string[],
+	zdrRequired?: boolean,
+): SwitchableProviderPreference | undefined {
+	const zdrSet = zdrTags ? new Set(zdrTags) : undefined;
+	const eligible = endpoints.filter((ep) => {
+		if (isBannedQuantizationEndpoint(ep)) return false;
+		if (zdrRequired) {
+			if (!zdrSet || !ep.tag || !zdrSet.has(ep.tag)) return false;
+		}
+		return true;
+	});
+
+	const standardEps = eligible.filter((ep) => !ep.service_tier && ep.tag);
+	const flexEps = eligible.filter(isFlexEndpoint);
+	const priorityEps = eligible.filter(isPriorityEndpoint);
+
+	const matchesStandard = (std: OpenRouterEndpoint, tierEp: OpenRouterEndpoint) => {
+		if (!std.tag || !tierEp.tag) return false;
+		if (tierEp.tag.startsWith(`${std.tag}/`)) return true;
+		if (std.provider_name && tierEp.provider_name && std.provider_name === tierEp.provider_name) return true;
+		return false;
+	};
+
+	// Prefer a family offering both standard and flex; else standard and priority
+	for (const tierList of [flexEps, priorityEps]) {
+		for (const std of standardEps) {
+			if (tierList.some((t) => matchesStandard(std, t))) {
+				const tag = std.tag!;
+				return {
+					prefix: tag.split("/")[0]!,
+					providerName: std.provider_name,
+					standardTag: tag,
+					maxCompletionTokens: std.max_completion_tokens,
+				};
+			}
+		}
+	}
+	return undefined;
+}
+
+export function getTargetEndpointMaxCompletionTokens(
+	endpoints: OpenRouterEndpoint[],
+	tags: string[] | undefined,
+): number | undefined {
+	if (!tags || tags.length === 0) return undefined;
+	const tagSet = new Set(tags);
+	const caps = endpoints
+		.filter((ep) => ep.tag && tagSet.has(ep.tag) && typeof ep.max_completion_tokens === "number" && ep.max_completion_tokens > 0)
+		.map((ep) => ep.max_completion_tokens as number);
+	if (caps.length === 0) return undefined;
+	return Math.min(...caps);
+}
+
+/**
+ * Watermark-scoped outbound reasoning stripper (ADR-0005 Carbon Catch B).
+ * Strips `reasoning_details` / `reasoning_opaque` ONLY from assistant messages before `watermark`
+ * and strictly before the final `role === "user"` message, preserving active tool-loop signatures
+ * and leaving `$PI_SESSION_FILE` completely untouched.
+ */
+export function stripOutboundReasoningBeforeWatermark(
+	messages: unknown[],
+	watermark: number,
+): { messages: unknown[]; strippedCount: number } {
+	let lastUserIdx = -1;
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const m = messages[i];
+		if (m && typeof m === "object" && (m as Record<string, unknown>).role === "user") {
+			lastUserIdx = i;
+			break;
+		}
+	}
+	const effectiveLimit = lastUserIdx >= 0 ? Math.min(watermark, lastUserIdx) : watermark;
+	if (effectiveLimit <= 0) return { messages, strippedCount: 0 };
+
+	let strippedCount = 0;
+	const nextMessages = messages.map((rawMsg, idx) => {
+		if (idx >= effectiveLimit || !rawMsg || typeof rawMsg !== "object" || Array.isArray(rawMsg)) {
+			return rawMsg;
+		}
+		const msg = rawMsg as Record<string, unknown>;
+		if (msg.role !== "assistant") return rawMsg;
+		if (msg.reasoning_details === undefined && msg.reasoning_opaque === undefined) return rawMsg;
+		const copy: Record<string, unknown> = { ...msg };
+		delete copy.reasoning_details;
+		delete copy.reasoning_opaque;
+		strippedCount += 1;
+		return copy;
+	});
+	return { messages: strippedCount > 0 ? nextMessages : messages, strippedCount };
+}
+
 export function applyGearPayloadPatch(
 	payload: Record<string, unknown>,
 	gear: GearMode,
@@ -1443,6 +1557,9 @@ export function applyGearPayloadPatch(
 		baseUrl?: string;
 		config?: GearConfigFile;
 		tierEndpointTags?: string[];
+		switchablePref?: SwitchableProviderPreference;
+		targetMaxCompletionTokens?: number | null;
+		stripReasoningBeforeIndex?: number;
 	},
 ): Record<string, unknown> | undefined {
 	const surface = resolveSurfaceId(provider, options?.api, options?.baseUrl);
@@ -1497,10 +1614,24 @@ export function applyGearPayloadPatch(
 			nextProvider.data_collection = "deny";
 			providerMutated = true;
 		}
+		// ADR-0005 Red-Team #4: client-side zdrRequired enforces provider.zdr: true even if account ZDR is off
+		if (options?.config?.zdrRequired && nextProvider.zdr === undefined) {
+			nextProvider.zdr = true;
+			providerMutated = true;
+		}
+		// ADR-0005 Option B (Diaeresis): softly prefer switchable family on normal when zdrRequired is false
+		if (
+			gear === "normal" &&
+			options?.config?.preferSwitchableFamily !== false &&
+			!options?.config?.zdrRequired &&
+			options?.switchablePref &&
+			nextProvider.order === undefined &&
+			nextProvider.only === undefined
+		) {
+			nextProvider.order = [options.switchablePref.standardTag];
+			providerMutated = true;
+		}
 		// Uniform strict economy/SLA lock across all non-normal gears (ADR-0003 & ADR-0004).
-		// Live probe (X5BWFDEX) proved allow_fallbacks:false alone still lets OpenRouter route to
-		// default endpoints when flex is filtered (e.g. by account ZDR); pinning provider.only to the
-		// cached non-fp4 tier slugs enforces genuine strict tier isolation.
 		if (options?.strict && gear !== "normal") {
 			nextProvider.allow_fallbacks = false;
 			if (options.tierEndpointTags && options.tierEndpointTags.length > 0) {
@@ -1518,25 +1649,42 @@ export function applyGearPayloadPatch(
 			mutated = true;
 		}
 
-		// OpenRouter 402 pre-authorization guard (ADR-0001)
-		if (typeof next.max_tokens === "number" && next.max_tokens > DEFAULT_TIER_MAX_OUTPUT_TOKENS) {
-			next.max_tokens = DEFAULT_TIER_MAX_OUTPUT_TOKENS;
+		// ADR-0005 Carbon Catch B: watermark-scoped outbound encrypted reasoning stripping
+		if (
+			typeof options?.stripReasoningBeforeIndex === "number" &&
+			options.stripReasoningBeforeIndex > 0 &&
+			Array.isArray(next.messages)
+		) {
+			const stripped = stripOutboundReasoningBeforeWatermark(next.messages, options.stripReasoningBeforeIndex);
+			if (stripped.strippedCount > 0) {
+				next.messages = stripped.messages;
+				mutated = true;
+			}
+		}
+
+		// OpenRouter 402 pre-authorization guard (ADR-0001) + Carbon Catch A dynamic endpoint cap (e.g. 32768 on AI Studio standard)
+		const endpointCap =
+			typeof options?.targetMaxCompletionTokens === "number" && options.targetMaxCompletionTokens > 0
+				? Math.min(DEFAULT_TIER_MAX_OUTPUT_TOKENS, options.targetMaxCompletionTokens)
+				: DEFAULT_TIER_MAX_OUTPUT_TOKENS;
+		if (typeof next.max_tokens === "number" && next.max_tokens > endpointCap) {
+			next.max_tokens = endpointCap;
 			mutated = true;
 		} else if (
-			gear !== "normal" &&
+			(gear !== "normal" || endpointCap < DEFAULT_TIER_MAX_OUTPUT_TOKENS) &&
 			next.max_tokens === undefined &&
 			next.max_completion_tokens === undefined &&
 			next.max_output_tokens === undefined
 		) {
-			next.max_tokens = DEFAULT_TIER_MAX_OUTPUT_TOKENS;
+			next.max_tokens = endpointCap;
 			mutated = true;
 		}
-		if (typeof next.max_completion_tokens === "number" && next.max_completion_tokens > DEFAULT_TIER_MAX_OUTPUT_TOKENS) {
-			next.max_completion_tokens = DEFAULT_TIER_MAX_OUTPUT_TOKENS;
+		if (typeof next.max_completion_tokens === "number" && next.max_completion_tokens > endpointCap) {
+			next.max_completion_tokens = endpointCap;
 			mutated = true;
 		}
-		if (typeof next.max_output_tokens === "number" && next.max_output_tokens > DEFAULT_TIER_MAX_OUTPUT_TOKENS) {
-			next.max_output_tokens = DEFAULT_TIER_MAX_OUTPUT_TOKENS;
+		if (typeof next.max_output_tokens === "number" && next.max_output_tokens > endpointCap) {
+			next.max_output_tokens = endpointCap;
 			mutated = true;
 		}
 	}
@@ -1614,6 +1762,13 @@ export function isModelVersionDrift(expectedModelId: string, observedModelVersio
 		.filter((t) => t.length > 0 && !ignoreTokens.has(t) && !/^\d{6,8}$/.test(t));
 	if (expectedTokens.length === 0) return false;
 	return !expectedTokens.every((tok) => actual.includes(tok));
+}
+
+export function extractStreamProvider(data: unknown): string | undefined {
+	if (!data || typeof data !== "object") return undefined;
+	const rec = data as Record<string, unknown>;
+	if (typeof rec.provider === "string" && rec.provider) return rec.provider;
+	return undefined;
 }
 
 export function extractModelVersion(data: unknown): string | undefined {
@@ -1845,10 +2000,12 @@ export function formatFriendlyOpenRouterError(
 
 	if (parsed.kind === "encrypted_payload_pinned") {
 		const pinned = parsed.pinnedProviderSlug ?? "the initial provider";
+		const unlockCmd = gear !== "normal" ? `/gear ${gear}${strict ? " strict" : ""} unlock` : "/gear slow unlock";
 		return [
 			`⚠︎ ${gearLabel} blocked: This conversation already contains encrypted reasoning blocks bound to ${pinned}, so it cannot switch mid-session to ${target}'s ${gear} endpoint${endpointHint}.`,
 			`Next steps:`,
-			`  • Start a fresh session directly in ${gear} from turn 1: pi --gear ${gear}${strict ? " --strict" : ""} (or run /${gear} before sending your first message)`,
+			`  • Unlock mid-session migration (omits pre-unlock outbound encrypted blobs while keeping saved history intact; triggers 1-turn cache rebuild): ${unlockCmd}`,
+			`  • Or start fresh directly in ${gear}: pi --gear ${gear}${strict ? " --strict" : ""}`,
 			`  • Or continue this session on ${pinned}: ${relaxCmd}`,
 			`Incident ${incidentCode} logged.`,
 		].join("\n");
@@ -1876,7 +2033,11 @@ export function formatOpenRouterEndpointLines(
 				: qStatus === "unverified"
 					? "quantization unverified"
 					: (ep.quantization ?? "verified");
-		return `  • ${ep.tag ?? "?"} [${tier}] [${zdrLabel}] [${qLabel}]: ${fmtPerMillion(ep.pricing?.prompt)}/M in · ${fmtPerMillion(ep.pricing?.completion)}/M out`;
+		const capTag =
+			typeof ep.max_completion_tokens === "number" && ep.max_completion_tokens > 0 && ep.max_completion_tokens < 65536
+				? ` [max out: ${Math.round(ep.max_completion_tokens / 1024)}k]`
+				: "";
+		return `  • ${ep.tag ?? "?"} [${tier}] [${zdrLabel}] [${qLabel}]${capTag}: ${fmtPerMillion(ep.pricing?.prompt)}/M in · ${fmtPerMillion(ep.pricing?.completion)}/M out`;
 	});
 }
 
@@ -1958,10 +2119,14 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	let strictMode = false;
 	let autoRetryMode = false;
 	let retryArmed = false;
+	let unlockPending = false;
+	let unlockWatermark: number | undefined;
 	let lastServedTier: string | undefined;
 	let activeAliasedDeployment: string | undefined;
+	let lastOrderedSwitchable: SwitchableProviderPreference | undefined;
 	let shownSpilloverToast = false;
 	let shownDriftToast = false;
+	let shownZdrPassiveNotice = false;
 	let currentModel: ModelRef = {};
 
 	pi.registerFlag("gear", {
@@ -2025,6 +2190,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 						gear: data.gear,
 						strict: data.strict,
 						autoRetry: data.autoRetry,
+						unlockPending: data.unlockPending,
+						unlockWatermark: data.unlockWatermark,
 					};
 				}
 			}
@@ -2033,11 +2200,15 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		activeGear = restored?.gear ?? fromFlag ?? "normal";
 		strictMode = restored?.strict ?? strictFlag;
 		autoRetryMode = restored?.autoRetry ?? autoRetryFlag;
+		unlockPending = restored?.unlockPending ?? false;
+		unlockWatermark = restored?.unlockWatermark;
 		retryArmed = false;
 		lastServedTier = undefined;
 		activeAliasedDeployment = undefined;
+		lastOrderedSwitchable = undefined;
 		shownSpilloverToast = false;
 		shownDriftToast = false;
+		shownZdrPassiveNotice = false;
 
 		if (activeGear !== "normal") {
 			const staticCheck = assessStaticGearCapability(activeGear, currentModel.provider, currentModel.id, {
@@ -2081,7 +2252,12 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		updateUi(ctx);
 	}
 
-	async function shiftGear(next: GearMode, nextStrict: boolean, ctx: ExtensionContext): Promise<void> {
+	async function shiftGear(
+		next: GearMode,
+		nextStrict: boolean,
+		ctx: ExtensionContext,
+		unlockRequested = false,
+	): Promise<void> {
 		syncModelContext(ctx);
 		const config = readGearConfig(configPath);
 		const prevSurface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
@@ -2147,6 +2323,9 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		activeGear = next;
 		strictMode = next === "normal" ? false : nextStrict;
 		activeAliasedDeployment = nextAlias;
+		if (unlockRequested) {
+			unlockPending = true;
+		}
 		retryArmed = false;
 		lastServedTier = undefined;
 		shownSpilloverToast = false;
@@ -2154,6 +2333,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			gear: next,
 			strict: strictMode,
 			autoRetry: autoRetryMode,
+			unlockPending,
+			...(unlockWatermark !== undefined ? { unlockWatermark } : {}),
 		});
 		updateUi(ctx);
 		if (ctx.hasUI) {
@@ -2165,6 +2346,12 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 							aliasedDeployment: activeAliasedDeployment,
 						}) ?? next);
 			ctx.ui.notify(label, "info");
+			if (unlockRequested) {
+				ctx.ui.notify(
+					"🔓 Unlock armed: pre-unlock outbound encrypted reasoning will be omitted on the next turn so this session can migrate across endpoints (your saved session log stays intact; expect a one-turn cache rebuild).",
+					"info",
+				);
+			}
 		}
 	}
 
@@ -2250,12 +2437,37 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		}
 	}
 
+	async function warmOpenRouterCatalogIfNeeded(): Promise<void> {
+		const config = readGearConfig(configPath);
+		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+		if (
+			surface === "openrouter" &&
+			currentModel.id &&
+			config.preferSwitchableFamily !== false &&
+			!config.zdrRequired
+		) {
+			await resolveGearCapability("slow", currentModel.provider, currentModel.id, {
+				api: currentModel.api,
+				baseUrl: currentModel.baseUrl,
+				config,
+				cachePath,
+			});
+		}
+	}
+
 	pi.on("session_start", async (_event, ctx) => {
 		restoreBranchGear(ctx);
+		await warmOpenRouterCatalogIfNeeded();
 	});
 
 	pi.on("session_tree", async (_event, ctx) => {
 		restoreBranchGear(ctx);
+	});
+
+	pi.on("session_compact", async () => {
+		// Compaction replaces encrypted message history with a plain summary
+		unlockPending = false;
+		unlockWatermark = undefined;
 	});
 
 	pi.on("model_select", async (event, ctx) => {
@@ -2268,9 +2480,11 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		};
 		lastServedTier = undefined;
 		activeAliasedDeployment = undefined;
+		lastOrderedSwitchable = undefined;
 		retryArmed = false;
 		shownSpilloverToast = false;
 		shownDriftToast = false;
+		shownZdrPassiveNotice = false;
 
 		if (activeGear !== "normal") {
 			const config = readGearConfig(configPath);
@@ -2312,6 +2526,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				activeAliasedDeployment = staticCheck.aliasedDeployment;
 			}
 		}
+		await warmOpenRouterCatalogIfNeeded();
 		updateUi(ctx);
 	});
 
@@ -2320,31 +2535,74 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		if (!event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
 			return undefined;
 		}
+		const payloadObj = event.payload as Record<string, unknown>;
 		const config = readGearConfig(configPath);
+		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+
 		let tierEndpointTags: string[] | undefined;
-		if (strictMode && activeGear !== "normal" && currentModel.id) {
-			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
-			if (surface === "openrouter") {
-				const cachedEps = readGearCache(cachePath).models[currentModel.id]?.endpoints;
-				if (cachedEps) {
+		let switchablePref: SwitchableProviderPreference | undefined;
+		let targetMaxCompletionTokens: number | null | undefined;
+		lastOrderedSwitchable = undefined;
+
+		if (surface === "openrouter" && currentModel.id) {
+			const cache = readGearCache(cachePath);
+			const cachedEps = cache.models[currentModel.id]?.endpoints;
+			const zdrTags = cache.zdr?.tagsByModel[currentModel.id];
+
+			if (cachedEps) {
+				if (strictMode && activeGear !== "normal") {
 					const tags = getTierEndpointTags(activeGear, cachedEps);
-					if (tags.length > 0) tierEndpointTags = tags;
+					if (tags.length > 0) {
+						tierEndpointTags = tags;
+						targetMaxCompletionTokens = getTargetEndpointMaxCompletionTokens(cachedEps, tags);
+					}
+				} else if (activeGear === "normal" && config.preferSwitchableFamily !== false && !config.zdrRequired) {
+					switchablePref = findSwitchableProviderPreference(cachedEps, zdrTags, config.zdrRequired);
+					if (switchablePref) {
+						lastOrderedSwitchable = switchablePref;
+						targetMaxCompletionTokens = switchablePref.maxCompletionTokens;
+					}
 				}
 			}
 		}
-		return applyGearPayloadPatch(
-			event.payload as Record<string, unknown>,
-			activeGear,
-			currentModel.provider,
-			currentModel.id,
-			{
+
+		// Resolve watermark on the first outbound turn after /gear unlock (Carbon Catch B)
+		if (unlockPending && Array.isArray(payloadObj.messages)) {
+			let lastUserIdx = -1;
+			for (let i = payloadObj.messages.length - 1; i >= 0; i--) {
+				const m = payloadObj.messages[i];
+				if (m && typeof m === "object" && (m as Record<string, unknown>).role === "user") {
+					lastUserIdx = i;
+					break;
+				}
+			}
+			unlockWatermark = lastUserIdx >= 0 ? lastUserIdx : payloadObj.messages.length;
+			unlockPending = false;
+			pi.appendEntry<GearStateEntry>(CUSTOM_ENTRY_TYPE, {
+				gear: activeGear,
 				strict: strictMode,
-				api: currentModel.api,
-				baseUrl: currentModel.baseUrl,
-				config,
-				tierEndpointTags,
-			},
-		);
+				autoRetry: autoRetryMode,
+				unlockPending: false,
+				unlockWatermark,
+			});
+		}
+
+		const stripWatermark =
+			unlockWatermark ??
+			(config.allowCrossEndpointMigrate && activeGear !== "normal" && Array.isArray(payloadObj.messages)
+				? payloadObj.messages.length
+				: undefined);
+
+		return applyGearPayloadPatch(payloadObj, activeGear, currentModel.provider, currentModel.id, {
+			strict: strictMode,
+			api: currentModel.api,
+			baseUrl: currentModel.baseUrl,
+			config,
+			tierEndpointTags,
+			switchablePref,
+			targetMaxCompletionTokens,
+			stripReasoningBeforeIndex: stripWatermark,
+		});
 	});
 
 	pi.on("before_provider_headers", (event, ctx) => {
@@ -2381,6 +2639,25 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 	pi.on("provider_stream_event", (event, ctx) => {
 		checkModelVersionDrift(event.data, ctx);
+		// ADR-0005 Carbon Catch C: passive chunk.provider observation on normal switchable preference
+		const observedProvider = extractStreamProvider(event.data);
+		if (
+			activeGear === "normal" &&
+			observedProvider &&
+			lastOrderedSwitchable?.providerName &&
+			observedProvider.toLowerCase() !== lastOrderedSwitchable.providerName.toLowerCase() &&
+			!shownZdrPassiveNotice &&
+			ctx.hasUI
+		) {
+			const config = readGearConfig(configPath);
+			if (!config.quietNotices && !config.quietZdrNotice) {
+				shownZdrPassiveNotice = true;
+				ctx.ui.notify(
+					`Note: Served by ${observedProvider} ([ZDR]) instead of switchable ${lastOrderedSwitchable.providerName} ([non-ZDR]) — typically because OpenRouter Google ZDR privacy settings are active (or temporary AI Studio fallback). This session stays on ${observedProvider} unless unlocked (/gear slow unlock). Set quietZdrNotice: true in ~/.pi/agent/gear.json to silence.`,
+					"info",
+				);
+			}
+		}
 		if (activeGear === "normal") return;
 		const tier = extractServedTier(event.data);
 		if (tier && tier !== lastServedTier) {
@@ -2439,38 +2716,38 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	});
 
 	pi.registerCommand("slow", {
-		description: "Toggle 50%-off slow gear on or off for this session (optional: strict)",
+		description: "Toggle 50%-off slow gear on or off for this session (optional: strict, unlock)",
 		handler: async (args, ctx) => {
 			const parsed = parseGearCommandArgs(args);
 			const wantStrict = parsed.strict ?? strictMode;
-			const target = activeGear === "slow" && parsed.strict === undefined ? "normal" : "slow";
-			await shiftGear(target, wantStrict, ctx);
+			const target = activeGear === "slow" && parsed.strict === undefined && !parsed.unlock ? "normal" : "slow";
+			await shiftGear(target, wantStrict, ctx, Boolean(parsed.unlock));
 		},
 	});
 
 	pi.registerCommand("async", {
-		description: "Toggle async (overnight freight -50%) gear on or off for this session (optional: strict)",
+		description: "Toggle async (overnight freight -50%) gear on or off for this session (optional: strict, unlock)",
 		handler: async (args, ctx) => {
 			const parsed = parseGearCommandArgs(args);
 			const wantStrict = parsed.strict ?? strictMode;
-			const target = activeGear === "async" && parsed.strict === undefined ? "normal" : "async";
-			await shiftGear(target, wantStrict, ctx);
+			const target = activeGear === "async" && parsed.strict === undefined && !parsed.unlock ? "normal" : "async";
+			await shiftGear(target, wantStrict, ctx, Boolean(parsed.unlock));
 		},
 	});
 
 	pi.registerCommand("fast", {
-		description: "Toggle priority fast gear on or off for this session (optional: strict)",
+		description: "Toggle priority fast gear on or off for this session (optional: strict, unlock)",
 		handler: async (args, ctx) => {
 			const parsed = parseGearCommandArgs(args);
 			const wantStrict = parsed.strict ?? strictMode;
-			const target = activeGear === "fast" && parsed.strict === undefined ? "normal" : "fast";
-			await shiftGear(target, wantStrict, ctx);
+			const target = activeGear === "fast" && parsed.strict === undefined && !parsed.unlock ? "normal" : "fast";
+			await shiftGear(target, wantStrict, ctx, Boolean(parsed.unlock));
 		},
 	});
 
 	pi.registerCommand("gear", {
 		description:
-			"Shift or inspect inference gear: /gear [async | slow | normal | fast | ultrafast | strict | retry | status | off]",
+			"Shift or inspect inference gear: /gear [async | slow | normal | fast | ultrafast | strict | unlock | retry | status | off]",
 		handler: async (args, ctx) => {
 			syncModelContext(ctx);
 			const parsed = parseGearCommandArgs(args);
@@ -2548,7 +2825,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				return;
 			}
 			const nextStrict = parsed.strict ?? strictMode;
-			await shiftGear(nextGear, nextStrict, ctx);
+			await shiftGear(nextGear, nextStrict, ctx, Boolean(parsed.unlock));
 		},
 	});
 }

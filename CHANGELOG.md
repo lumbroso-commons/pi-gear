@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Cross-endpoint encrypted reasoning bridge & Diaeresis routing (`ADR-0005`)**:
+  - Added `/gear unlock` (and `allowCrossEndpointMigrate` in `~/.pi/agent/gear.json`) with watermark-scoped outbound `reasoning_details` / `reasoning_opaque` stripping — preserving `$PI_SESSION_FILE` intact and keeping post-unlock multi-step tool signatures untouched while unblocking Vertex → AI Studio `flex` mid-session migration.
+  - Added switchable-provider diaeresis preference (`preferSwitchableFamily: true` default on OpenRouter `normal` when `zdrRequired` is false), dynamically clamping `max_tokens` to endpoint `max_completion_tokens` (fixing `google-ai-studio` Carbon standard's `32,768` ceiling) and labeling `[max out: 32k]` in `/gear status`.
+  - Enforced `provider.zdr: true` on OpenRouter whenever `zdrRequired: true` in `~/.pi/agent/gear.json`, and added passive zero-cost `chunk.provider` ZDR/fallback observation with silenceable `quietZdrNotice` / `quietNotices` config.
 - **Declarative `SurfaceId × GearMode` policy engine & Pi-SDK wire accuracy (`ADR-0004`)**:
   - Keys capability resolution on `(provider, api, baseUrl)` (`resolveSurfaceId`), separating `google-dev`, `google-vertex`, `openai-direct`, `azure-openai`, `aws-bedrock`, `claude-platform-aws`, `openrouter`, `anthropic-direct`, `groq`, `fireworks`, `xai`, `mistral`, `together`, and `cohere`.
   - **OpenRouter `[ZDR]` / `[non-ZDR]` tagging & `data_collection: "deny"`**: Lazily caches `/api/v1/endpoints/zdr` (6h TTL), labels every endpoint `[ZDR]` vs. `[non-ZDR]` in `/gear status`, emits a ZDR-aware spillover toast when all eligible tier endpoints are `[non-ZDR]`, and sets `provider.data_collection: "deny"` when unset (`allowDataCollection` opt-out in `~/.pi/agent/gear.json`).

@@ -15,13 +15,16 @@ import piGearExtension, {
 	evaluateRuleEligibility,
 	extractModelVersion,
 	extractServedTier,
+	extractStreamProvider,
 	findSurfaceGearPolicy,
+	findSwitchableProviderPreference,
 	formatFriendlyOpenRouterError,
 	formatOpenRouterEndpointLines,
 	formatTelegraphBadge,
 	formatUnsupportedGearMessage,
 	generateIncidentCode,
 	getEndpointQuantizationStatus,
+	getTargetEndpointMaxCompletionTokens,
 	getTierEndpointTags,
 	isModelVersionDrift,
 	parseGearCommandArgs,
@@ -29,6 +32,7 @@ import piGearExtension, {
 	resolveGearCapability,
 	resolveOpenRouterZdrTags,
 	resolveSurfaceId,
+	stripOutboundReasoningBeforeWatermark,
 	writeGearCache,
 } from "../src/index.ts";
 
@@ -58,6 +62,13 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 		expect(parseGearMode("bogus")).toBeUndefined();
 
 		expect(parseGearCommandArgs("slow strict")).toEqual({ action: "shift", gear: "slow", strict: true });
+		expect(parseGearCommandArgs("slow strict unlock")).toEqual({
+			action: "shift",
+			gear: "slow",
+			strict: true,
+			unlock: true,
+		});
+		expect(parseGearCommandArgs("unlock")).toEqual({ action: "shift", unlock: true });
 		expect(parseGearCommandArgs("--strict fast")).toEqual({ action: "shift", gear: "fast", strict: true });
 		expect(parseGearCommandArgs("nostrict")).toEqual({ action: "shift", strict: false });
 		expect(parseGearCommandArgs("retry")).toEqual({ action: "retry" });
@@ -389,6 +400,232 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 });
 
 describe("Regression tests", () => {
+	it("clamps max_tokens to 32,768 on google-ai-studio standard so OpenRouter never disqualifies switchable normal (Carbon Catch A)", () => {
+		// Bug (ADR-0005 Catch A): google/gemini-4-carbon's google-ai-studio standard endpoint has
+		// max_completion_tokens=32768. Sending max_tokens=65536 alongside provider.order=["google-ai-studio"]
+		// disqualified AI Studio and silently routed to google-vertex/global, falsely triggering ZDR warnings.
+		const eps = [
+			{
+				tag: "google-ai-studio",
+				provider_name: "Google AI Studio",
+				service_tier: null,
+				quantization: "unknown",
+				max_completion_tokens: 32768,
+			},
+			{
+				tag: "google-ai-studio/flex",
+				provider_name: "Google AI Studio",
+				service_tier: "flex",
+				quantization: "unknown",
+				max_completion_tokens: 943718,
+			},
+			{
+				tag: "google-vertex/global",
+				provider_name: "Google",
+				service_tier: null,
+				quantization: "unknown",
+				max_completion_tokens: 943718,
+			},
+		];
+		const zdrTags = ["google-vertex/global"];
+		const pref = findSwitchableProviderPreference(eps, zdrTags, false);
+		expect(pref).toEqual({
+			prefix: "google-ai-studio",
+			providerName: "Google AI Studio",
+			standardTag: "google-ai-studio",
+			maxCompletionTokens: 32768,
+		});
+
+		const patched = applyGearPayloadPatch(
+			{ model: "google/gemini-4-carbon", max_tokens: 65536 },
+			"normal",
+			"openrouter",
+			"google/gemini-4-carbon",
+			{
+				switchablePref: pref,
+				targetMaxCompletionTokens: getTargetEndpointMaxCompletionTokens(eps, [pref!.standardTag]),
+			},
+		);
+		expect(patched?.provider).toEqual({
+			quantizations: ALLOWED_NON_FP4_QUANTIZATIONS,
+			data_collection: "deny",
+			order: ["google-ai-studio"],
+		});
+		expect(patched?.max_tokens).toBe(32768);
+
+		// When zdrRequired is true, enforces provider.zdr: true and skips [non-ZDR] AI Studio
+		const zdrPref = findSwitchableProviderPreference(eps, zdrTags, true);
+		expect(zdrPref).toBeUndefined();
+		const zdrPatched = applyGearPayloadPatch(
+			{ model: "google/gemini-4-carbon" },
+			"normal",
+			"openrouter",
+			"google/gemini-4-carbon",
+			{ config: { zdrRequired: true } },
+		);
+		expect(zdrPatched?.provider).toEqual({
+			quantizations: ALLOWED_NON_FP4_QUANTIZATIONS,
+			data_collection: "deny",
+			zdr: true,
+		});
+	});
+
+	it("watermark-strips pre-unlock encrypted reasoning without stripping post-unlock active tool loops or mutating input (Carbon Catch B & C)", async () => {
+		const originalVertexMsg = {
+			role: "assistant",
+			content: "Checking",
+			reasoning_details: [{ type: "reasoning.encrypted", data: "vertex-secret" }],
+		};
+		const freshAiStudioToolMsg = {
+			role: "assistant",
+			tool_calls: [{ id: "tc1", type: "function", function: { name: "read", arguments: "{}" } }],
+			reasoning_details: [{ type: "reasoning.encrypted", data: "aistudio-fresh" }],
+		};
+		const msgs = [
+			{ role: "user", content: "Turn 1" },
+			originalVertexMsg,
+			{ role: "user", content: "Turn 2" },
+			freshAiStudioToolMsg,
+			{ role: "tool", tool_call_id: "tc1", content: "ok" },
+		];
+
+		// Watermark=2 strips index 1 (Vertex) while preserving index 3 (post-final-user AI Studio tool loop)
+		const stripped = stripOutboundReasoningBeforeWatermark(msgs, 2);
+		expect(stripped.strippedCount).toBe(1);
+		expect((stripped.messages[1] as Record<string, unknown>).reasoning_details).toBeUndefined();
+		expect((stripped.messages[3] as Record<string, unknown>).reasoning_details).toEqual([
+			{ type: "reasoning.encrypted", data: "aistudio-fresh" },
+		]);
+		// Never mutates persisted/caller objects
+		expect(originalVertexMsg.reasoning_details).toHaveLength(1);
+
+		// Verify end-to-end passive chunk.provider notice + watermark resolution in extension
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const notifications: Array<{ msg: string; level: string }> = [];
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-hydrogen": {
+						fetchedAt: Date.now(),
+						endpoints: [
+							{
+								tag: "google-ai-studio",
+								provider_name: "Google AI Studio",
+								service_tier: null,
+								quantization: "unknown",
+								max_completion_tokens: 65536,
+							},
+							{
+								tag: "google-ai-studio/flex",
+								provider_name: "Google AI Studio",
+								service_tier: "flex",
+								quantization: "unknown",
+								max_completion_tokens: 943718,
+							},
+							{
+								tag: "google-vertex/global",
+								provider_name: "Google",
+								service_tier: null,
+								quantization: "unknown",
+								max_completion_tokens: 943718,
+							},
+						],
+					},
+				},
+				zdr: {
+					fetchedAt: Date.now(),
+					tagsByModel: { "google/gemini-4-hydrogen": ["google-vertex/global"] },
+				},
+			},
+			cachePath,
+		);
+
+		piGearExtension(
+			{
+				registerFlag() {},
+				getFlag() {
+					return undefined;
+				},
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				appendEntry() {},
+			} as any,
+			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath: join(dir, "gear.json") },
+		);
+
+		const ctx = {
+			hasUI: true,
+			model: {
+				provider: "openrouter",
+				id: "google/gemini-4-hydrogen",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+			},
+			sessionManager: { getBranch: () => [] },
+			getContextUsage: () => ({ tokens: 1000, contextWindow: 1_048_576, percent: 0.1 }),
+			ui: {
+				setStatus() {},
+				notify(msg: string, level: string) {
+					notifications.push({ msg, level });
+				},
+			},
+		};
+
+		await handlers.get("session_start")![0]({}, ctx);
+		// Turn 1 in normal: orders google-ai-studio, receives chunk.provider="Google" -> honest passive notice
+		const req1 = handlers.get("before_provider_request")![0](
+			{ payload: { model: "google/gemini-4-hydrogen", messages: [{ role: "user", content: "hi" }] } },
+			ctx,
+		);
+		expect(req1?.provider?.order).toEqual(["google-ai-studio"]);
+		expect(extractStreamProvider({ provider: "Google" })).toBe("Google");
+		handlers.get("provider_stream_event")![0]({ data: { provider: "Google" } }, ctx);
+		expect(notifications.some((n) => n.msg.includes("Served by Google ([ZDR])"))).toBe(true);
+
+		// User runs /gear slow strict unlock -> Turn 2 strips Turn 1 Vertex reasoning, keeps Turn 2 AI Studio tool loop
+		await commands.get("gear")!("slow strict unlock", ctx);
+		const req2 = handlers.get("before_provider_request")![0](
+			{
+				payload: {
+					model: "google/gemini-4-hydrogen",
+					messages: [{ role: "user", content: "hi" }, originalVertexMsg, { role: "user", content: "go slow" }],
+				},
+			},
+			ctx,
+		);
+		expect((req2?.messages?.[1] as Record<string, unknown>).reasoning_details).toBeUndefined();
+
+		const req2Step2 = handlers.get("before_provider_request")![0](
+			{
+				payload: {
+					model: "google/gemini-4-hydrogen",
+					messages: [
+						{ role: "user", content: "hi" },
+						originalVertexMsg,
+						{ role: "user", content: "go slow" },
+						freshAiStudioToolMsg,
+						{ role: "tool", tool_call_id: "tc1", content: "ok" },
+					],
+				},
+			},
+			ctx,
+		);
+		expect((req2Step2?.messages?.[1] as Record<string, unknown>).reasoning_details).toBeUndefined();
+		expect((req2Step2?.messages?.[3] as Record<string, unknown>).reasoning_details).toEqual([
+			{ type: "reasoning.encrypted", data: "aistudio-fresh" },
+		]);
+	});
+
 	it("rewrites raw OpenRouter 404 ZDR JSON into a user-friendly message preserving the privacy settings link", async () => {
 		const rawError =
 			'404: {"message":"0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy. We removed them for the following reasons (an endpoint may have matched multiple reasons):\\nZDR violation (account settings): 1 endpoint excluded; configurable at https://openrouter.ai/settings/privacy","code":404,"metadata":{"input_endpoint_count":1,"ineligibility_reasons":[{"reason":"zdr-violation-by-account","endpoint_count":1,"configure_url":"https://openrouter.ai/settings/privacy"}],"failed_routing_step":"Filter by Guardrails"}}';
