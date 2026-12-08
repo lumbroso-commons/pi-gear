@@ -1,6 +1,8 @@
 # ⚙︎ pi-gear
 
-![pi-gear architecture banner](assets/banner.png)
+<p align="center">
+  <img src="docs/assets/pi-gear-bronze-dial-cropped.png" alt="pi-gear brass engine-order telegraph: SLOW lever armed, NORMAL reply pointer" width="220" />
+</p>
 
 **pi-gear** is the cost-versus-time gearbox for the [Pi coding agent](https://pi.dev) (`@earendil-works/pi-coding-agent`) — shift the *same model* through four functional gears:
 
@@ -44,6 +46,8 @@ Inference providers routinely collapse unrelated axes into coercive binaries (*"
 3. **Time-vs-cost gear** (`async`, `slow`, `normal`, `fast`, `ultrafast`), verified against what the upstream engine actually served.
 
 ## Two Ideas in One Instrument
+
+![pi-gear architecture schematic](assets/banner.png)
 
 1. **The Gearbox (downshift for torque, upshift for speed)**: Four discrete gears of the *same* model mind — no swapping brains mid-conversation. Downshift to `/slow` (`/gear slow`) when leaving an agent running overnight to get **twice the work per dollar**; upshift to `/fast` (`/gear fast`) when interactive latency binds. *(Note: on OpenRouter, start a session directly with `pi --gear slow` or `/slow` **before turn 1** — once an earlier endpoint such as `google-vertex/global` generates encrypted reasoning (`thinkingSignature`) blocks, OpenRouter pins the rest of that conversation to that upstream endpoint via `Filter by Encrypted Payload Endpoint`!)*
 2. **The Engine-Order Telegraph (requested vs. served)**: On an 1870s ship's bridge, the brass engine-order telegraph had two pointers on the same dial — the handle the bridge rang down, and the reply pointer the engine room answered back with to confirm what actually engaged. Providers shed tier requests when capacity is full; `pi-gear` reads the response stream and headers on every turn and tells you truthfully in the footer whether **the gear engaged** (`⚙︎ gear:slow · engaged (flex -50%)`) or **the gear slipped** due to temporary upstream pool saturation (`⚠︎ gear:slow · slipped→1× (busy)`). A capacity slip never disarms your gear — subsequent turns keep requesting your chosen tier automatically.

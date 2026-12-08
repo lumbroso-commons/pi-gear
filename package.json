@@ -31,6 +31,8 @@
   "files": [
     "src/",
     "assets/",
+    "docs/assets/pi-gear-bronze-dial-16-9.png",
+    "docs/assets/pi-gear-bronze-dial-cropped.png",
     "docs/assets/pi-gear-autocomplete.png",
     "docs/assets/pi-gear-slow-engaged.png",
     "docs/assets/pi-gear-slow-strict-engaged.png",
@@ -49,7 +51,7 @@
     "extensions": [
       "./src/index.ts"
     ],
-    "image": "https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/assets/banner.png"
+    "image": "https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/docs/assets/pi-gear-bronze-dial-16-9.png"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
