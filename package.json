@@ -8,6 +8,10 @@
     "type": "git",
     "url": "https://github.com/jlumbroso/pi-gear"
   },
+  "homepage": "https://github.com/jlumbroso/pi-gear#readme",
+  "bugs": {
+    "url": "https://github.com/jlumbroso/pi-gear/issues"
+  },
   "keywords": [
     "pi-package",
     "pi-coding-agent",
@@ -28,7 +32,10 @@
     "src/",
     "assets/",
     "docs/assets/pi-gear-autocomplete.png",
-    "docs/assets/pi-gear-slow-strict.png",
+    "docs/assets/pi-gear-slow-engaged.png",
+    "docs/assets/pi-gear-slow-strict-engaged.png",
+    "docs/assets/pi-gear-slipped.png",
+    "docs/assets/pi-gear-encrypted-thinking-switch-warning.png",
     "docs/assets/pi-gear-status-endpoints.png",
     "docs/assets/pi-gear-receipt-10.png",
     "README.md",

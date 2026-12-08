@@ -49,10 +49,16 @@ Rather than exposing vendor marketing names (`flex`, `nitro`, `priority`, `turbo
 
 ## Live Screenshots
 
-**`/gear` Command Autocomplete & Strict Footer Telegraph**
+**`/gear` Command Autocomplete & Engine-Order Telegraph (`engaged` vs. `slipped`)**
 
 ![pi-gear command autocomplete](docs/assets/pi-gear-autocomplete.png)
-![pi-gear slow strict footer](docs/assets/pi-gear-slow-strict.png)
+![pi-gear slow engaged footer](docs/assets/pi-gear-slow-engaged.png)
+![pi-gear slow strict engaged footer](docs/assets/pi-gear-slow-strict-engaged.png)
+![pi-gear slipped footer](docs/assets/pi-gear-slipped.png)
+
+**Encrypted-Reasoning Pin Detection & Session Migration (`/gear unlock`)** — explains mid-session cross-endpoint pins clearly instead of misdiagnosing them as ZDR:
+
+![pi-gear encrypted reasoning pin notice](docs/assets/pi-gear-encrypted-thinking-switch-warning.png)
 
 **Live Endpoint Inspection (`/gear status`)** — `[ZDR]` vs. `[non-ZDR]` and quantization diaeresis with exact `$ / 1M` pricing:
 
