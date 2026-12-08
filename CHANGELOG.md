@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
+### Added
+- **Zero-dependency dual-channel `pi.events` interoperability (`ADR-0006`, `RFC-0001` Rev 3)**:
+  - Emits shared `pi:service-tier:state` and `pi:service-tier:turn` (`protocol: 1`) plus responds to `pi:service-tier:query`, enabling passive speedometers (`pi-token-speed`, `pi-gauge`) and cache monitors (`pi-cache-graph`) to segment metrics by `(requestedTier, verification)` with `sessionId`, `turnSeq`, `responseId`, `messageTimestamp`, and `billedMultiplier`.
+  - Emits `pi-gear`-specific Layer-2 telemetry (`pi-gear:cache-pool-shift`, `pi-gear:privacy-observation`, `pi-gear:unlock`).
+  - Adopts `pi-fancy-footer:widget` (`pi-gear.telegraph`, `protocol: 1`) and `pi-agents:hooks:discover` (`pi-gear`, `protocol: 1`) with `dependencies: {}`.
+  - Hardens multi-controller coexistence with OpenRouter `normal` peer-yielding (`yieldNormalPin`), `before_provider_request` two-controller conflict detection, `inAgentTurn` background `cacheWarmer` isolation, and `event.model` sidecar filtering.
+
 ## [0.4.0] - 2026-12-08
 
 ### Changed
@@ -43,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/jlumbroso/pi-gear/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/jlumbroso/pi-gear/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/jlumbroso/pi-gear/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jlumbroso/pi-gear/compare/v0.1.0...v0.4.0
 [0.1.0]: https://github.com/jlumbroso/pi-gear/releases/tag/v0.1.0

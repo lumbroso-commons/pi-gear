@@ -977,4 +977,254 @@ describe("Regression tests", () => {
 			globalThis.fetch = origFetch;
 		}
 	});
+
+	it("emits RFC-0001 Rev 3 dual-channel pi.events, isolates cacheWarmer/sidecar turns, yields on normal to peers, and integrates pi-fancy-footer & pi-agents", async () => {
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const eventListeners = new Map<string, Array<(data: any) => void>>();
+		const emittedEvents: Array<{ channel: string; data: any }> = [];
+		const notifications: Array<{ msg: string; level: string }> = [];
+
+		const bus = {
+			emit(channel: string, data: any) {
+				emittedEvents.push({ channel, data });
+				for (const fn of eventListeners.get(channel) ?? []) {
+					fn(data);
+				}
+			},
+			on(channel: string, fn: (data: any) => void) {
+				const arr = eventListeners.get(channel) ?? [];
+				arr.push(fn);
+				eventListeners.set(channel, arr);
+				return () => {
+					const cur = eventListeners.get(channel) ?? [];
+					eventListeners.set(
+						channel,
+						cur.filter((f) => f !== fn),
+					);
+				};
+			},
+		};
+
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-hydrogen": {
+						fetchedAt: Date.now(),
+						endpoints: [
+							{ tag: "google-ai-studio", provider_name: "Google AI Studio", service_tier: null, quantization: "unknown" },
+							{ tag: "google-ai-studio/flex", provider_name: "Google AI Studio", service_tier: "flex", quantization: "unknown" },
+						],
+					},
+				},
+			},
+			cachePath,
+		);
+
+		piGearExtension(
+			{
+				events: bus,
+				registerFlag() {},
+				getFlag() {
+					return undefined;
+				},
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				appendEntry() {},
+			} as any,
+			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath: join(dir, "gear.json") },
+		);
+
+		const ctx = {
+			hasUI: true,
+			model: {
+				provider: "openrouter",
+				id: "google/gemini-4-hydrogen",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+				cost: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0.15 },
+			},
+			sessionManager: {
+				getBranch: () => [],
+				getSessionId: () => "sess-hydrogen-1",
+			},
+			getContextUsage: () => ({ tokens: 200_000, contextWindow: 1_048_576, percent: 19 }),
+			ui: {
+				setStatus() {},
+				notify(msg: string, level: string) {
+					notifications.push({ msg, level });
+				},
+			},
+		};
+
+		await handlers.get("session_start")![0]({}, ctx);
+
+		// 1. Peer-yield rule in normal gear: when pi-faster is active, pi-gear yields instead of pinning default
+		bus.emit("pi:service-tier:state", {
+			protocol: 1,
+			source: "pi-faster",
+			requestedTier: "priority",
+			verification: "unverified",
+			timestamp: Date.now(),
+		});
+		const yielded = await handlers.get("before_provider_request")![0](
+			{ payload: { model: "google/gemini-4-hydrogen" } },
+			ctx,
+		);
+		expect(yielded).toBeUndefined();
+
+		// Clear peer and shift into slow unlock -> emits state + cache-pool-shift + unlock(armed) + fancy-footer widget
+		bus.emit("pi:service-tier:state", {
+			protocol: 1,
+			source: "pi-faster",
+			requestedTier: "standard",
+			verification: "idle",
+			timestamp: Date.now(),
+		});
+		await commands.get("gear")!("slow strict unlock", ctx);
+		expect(emittedEvents.some((e) => e.channel === "pi-gear:cache-pool-shift")).toBe(true);
+		expect(emittedEvents.some((e) => e.channel === "pi-gear:unlock" && e.data.phase === "armed")).toBe(true);
+		expect(
+			emittedEvents.some(
+				(e) =>
+					e.channel === "pi:service-tier:state" &&
+					e.data.requestedTier === "flex" &&
+					e.data.displayLabel === "slow" &&
+					e.data.sessionId === "sess-hydrogen-1",
+			),
+		).toBe(true);
+		expect(
+			emittedEvents.some(
+				(e) => e.channel === "pi-fancy-footer:widget" && e.data.widget?.id === "pi-gear.telegraph",
+			),
+		).toBe(true);
+
+		// Query replay & pi-fancy-footer:ready replay
+		const prevLen = emittedEvents.length;
+		bus.emit("pi:service-tier:query", { protocol: 1, requester: "pi-token-speed" });
+		bus.emit("pi-fancy-footer:ready", { protocol: 1 });
+		expect(emittedEvents.slice(prevLen).some((e) => e.channel === "pi:service-tier:state")).toBe(true);
+		expect(emittedEvents.slice(prevLen).some((e) => e.channel === "pi-fancy-footer:widget")).toBe(true);
+
+		// 2. Background cacheWarmer event (inAgentTurn=false) & sidecar event.model mismatch do NOT pollute Turn 1
+		handlers.get("provider_stream_event")![0](
+			{ model: "google/gemini-4-hydrogen", data: { service_tier: "default" } },
+			ctx,
+		);
+
+		// Real Turn 1 starts: detects conflicting service_tier already set by another controller
+		await handlers.get("turn_start")![0]({}, ctx);
+		const req1 = await handlers.get("before_provider_request")![0](
+			{
+				payload: {
+					model: "google/gemini-4-hydrogen",
+					service_tier: "priority",
+					messages: [
+						{ role: "user", content: "hi" },
+						{ role: "assistant", content: "ok", reasoning_details: [{ type: "reasoning.encrypted", data: "x" }] },
+						{ role: "user", content: "slow" },
+					],
+				},
+			},
+			ctx,
+		);
+		expect(req1).toBeDefined();
+		expect(notifications.some((n) => n.msg.includes('already set "priority"'))).toBe(true);
+		expect(emittedEvents.some((e) => e.channel === "pi-gear:unlock" && e.data.phase === "bound")).toBe(true);
+
+		// Sidecar model ("claude-haiku-4-5") chunk is ignored; real model chunk updates state immediately BEFORE message_end
+		handlers.get("provider_stream_event")![0](
+			{ model: "claude-haiku-4-5", data: { service_tier: "default" } },
+			ctx,
+		);
+		handlers.get("provider_stream_event")![0](
+			{ model: "google/gemini-4-hydrogen", data: { usage: { service_tier: "flex" } } },
+			ctx,
+		);
+		expect(
+			emittedEvents.some(
+				(e) =>
+					e.channel === "pi:service-tier:state" &&
+					e.data.verification === "engaged" &&
+					e.data.servedTier === "flex",
+			),
+		).toBe(true);
+
+		await handlers.get("message_end")![0](
+			{
+				type: "message_end",
+				message: {
+					role: "assistant",
+					stopReason: "stop",
+					responseId: "resp_001",
+					timestamp: 1796700000123,
+					usage: {
+						cost: { input: 0.004, output: 0.004, cacheRead: 0.04, cacheWrite: 0, total: 0.024, totalFromProvider: true },
+					},
+				},
+			},
+			ctx,
+		);
+		const turn1 = emittedEvents.find((e) => e.channel === "pi:service-tier:turn")?.data;
+		expect(turn1).toMatchObject({
+			protocol: 1,
+			source: "pi-gear",
+			sessionId: "sess-hydrogen-1",
+			turnSeq: 1,
+			responseId: "resp_001",
+			messageTimestamp: 1796700000123,
+			requestedTier: "flex",
+			servedTier: "flex",
+			verification: "engaged",
+		});
+		expect(turn1.billedMultiplier).toBeCloseTo(0.5, 4);
+
+		// Turn 2 receives NO tier echo -> emits "unverified" (never leaks Turn 1's "engaged")
+		await handlers.get("turn_start")![0]({}, ctx);
+		await handlers.get("before_provider_request")![0]({ payload: { model: "google/gemini-4-hydrogen" } }, ctx);
+		await handlers.get("message_end")![0](
+			{ type: "message_end", message: { role: "assistant", stopReason: "stop", timestamp: 1796700000999 } },
+			ctx,
+		);
+		const turns = emittedEvents.filter((e) => e.channel === "pi:service-tier:turn").map((e) => e.data);
+		expect(turns[1]?.verification).toBe("unverified");
+		expect(turns[1]?.turnSeq).toBe(2);
+
+		// 3. pi-agents:hooks:discover inherits parent gear and patches child request
+		let registeredHooks: any;
+		bus.emit("pi-agents:hooks:discover", {
+			protocol: 1,
+			register(h: any) {
+				registeredHooks = h;
+			},
+		});
+		expect(registeredHooks?.namespace).toBe("pi-gear");
+		const childState = registeredHooks.onAgentCreate({
+			parent: { branch: [{ type: "custom", customType: "pi-gear.state", data: { gear: "slow", strict: true } }] },
+		});
+		expect(childState).toMatchObject({ version: 1, gear: "slow", strict: true });
+		const childReq = registeredHooks.onAgentRequest(
+			{ state: childState, model: ctx.model },
+			{ model: "google/gemini-4-hydrogen" },
+		);
+		expect(childReq?.service_tier).toBe("flex");
+
+		// 4. session_shutdown cleans up fancy-footer widget
+		await handlers.get("session_shutdown")![0]({}, ctx);
+		expect(
+			emittedEvents.at(-1),
+		).toEqual({
+			channel: "pi-fancy-footer:widget",
+			data: { protocol: 1, type: "remove", id: "pi-gear.telegraph" },
+		});
+	});
 });

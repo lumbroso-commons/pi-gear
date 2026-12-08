@@ -9,8 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0006: Ecosystem interoperability, dual-channel `pi.events` protocol, and `pi.dev` gallery positioning
 
 - **Date**: 2026-12-08
-- **Iteration**: 4
-- **Status**: Accepted
+- **Iteration**: 5
+- **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Prism 4 (`prism@pi-gear`, Gemini 4 Neon); Graphite 4 (`graphite@consulate`, Gemini 4 Carbon); Pinion 4 (`pinion@pi-gear`, Gemini 4 Hydrogen); Mint 5 (`mint@lumbroso-hq`, Claude Fable 5, Strike №148)
 
 **TL;DR**: Adopt a layered dual-channel `pi.events` architecture (`pi:service-tier:*` shared ecosystem contract + `pi-gear:*` low-level telemetry) validated by RFC-0001, adopt `pi-fancy-footer` and `pi-agents` `protocol: 1` hooks with zero dependencies, fix `resolveSurfaceId` / `before_provider_request` composability with Codex extensions, and position `pi-gear`'s `pi.dev` gallery card on plain gear-shifting utility (saving *diaeresis* for `README.md`) while adding `"speed"`, `"slow"`, `"priority"`, and `"zdr"` discovery keywords.
@@ -142,7 +142,7 @@ Primary-source npm tarball & live `pi.dev` inspection of **12 speed, telemetry, 
 - [x] Graphite 4 peer review of RFC-0001 & `ADR-0006` (3 lifecycle/load-order catches in Iteration 3) — Owner: Graphite 4
 - [x] Answer `QST-SERVICE-TIER-RFC-ROLLOUT` (`Option A`) and `QST-CARD-COPY-V040` (`Option A`) — Owner: Jérémie Lumbroso
 - [x] Apply Mint 5 Strike №148 `package.json` 138-char description + `README.md` opening & `"In the Pi ecosystem."` blurb for `v0.4.0` (unblocked by `QST-CARD-COPY-V040 = A`) — Owner: Pinion 4
-- [ ] Implement `v0.5.0` dual-channel `pi.events` emitters (`pi:service-tier:*` + `pi-gear:*` with all 7 RFC-0001 Rev 3 invariants), `pi-fancy-footer:widget`, `pi-agents:hooks:discover`, and `before_provider_request` conflict guard with Vitest coverage (unblocked by `QST-SERVICE-TIER-RFC-ROLLOUT = A`) — Owner: Pinion 4 / Graphite 4
+- [x] Implement `v0.5.0` dual-channel `pi.events` emitters (`pi:service-tier:*` + `pi-gear:*` with all 7 RFC-0001 Rev 3 invariants), `pi-fancy-footer:widget`, `pi-agents:hooks:discover`, and `before_provider_request` conflict guard with Vitest coverage (unblocked by `QST-SERVICE-TIER-RFC-ROLLOUT = A`) — Owner: Pinion 4 / Graphite 4
 - [ ] Optional future pass: route 1920s brass-poster / vertical `pi.dev` poster visual-copy exploration to Mint 5 (naming & copy authority) — Owner: Prism 4 / Mint 5
 
 ---
@@ -183,6 +183,12 @@ Primary-source npm tarball & live `pi.dev` inspection of **12 speed, telemetry, 
 - Contributors: Jérémie Lumbroso, Prism 4 (Gemini 4 Neon).
 - Changes: Consolidated full epistemic decision record in `## Decision` (empirical 12-package evidence, dual-channel trust + traceability rationale, all 7 Carbon+Hydrogen runtime invariants, card-vs-README register & Mint 5 naming authority over future 1920s poster aesthetics, and zero-ego federation ethos), recorded both rulings, and unblocked `v0.4.0` copy application + `v0.5.0` implementation.
 - Outcome: `Accepted` (zero open questions; unblocked for `v0.4.0` publish and `v0.5.0` implementation).
+
+### Iteration 5 (2026-12-08)
+- Trigger: Implementation of `v0.4.0` Mint 5 Strike №148 copy (`48ca63b`) and `v0.5.0` RFC-0001 Rev 3 dual-channel `pi.events` emitters + `mavam` hooks (`src/index.ts`, `tests/gear.test.ts`, `~/.pi/agent/extensions/pi-gear.ts`).
+- Contributors: Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Applied Strike №148 (`138`-char `package.json` description + `README.md` opening & ecosystem blurb), implemented `pi:service-tier:*` (`state`, `turn`, `query`) + `pi-gear:*` (`cache-pool-shift`, `privacy-observation`, `unlock`) + `pi-fancy-footer:widget` + `pi-agents:hooks:discover` + all 7 Carbon/Hydrogen runtime invariants (`yieldNormalPin`, `inAgentTurn`, `event.model` guard, immediate stream `state` emit, `sessionId`/`turnSeq`/`responseId`/`messageTimestamp`, and two-controller conflict toast), bumped to `v0.5.0`, and verified `20/20` Vitest + `npm pack --dry-run`.
+- Outcome: `Accepted → Implemented` (`v0.5.0` live in `~/.pi` and ready for RFC-0001 maintainer outreach).
 
 ---
 
