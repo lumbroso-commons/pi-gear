@@ -1,0 +1,170 @@
+<!-- adr template version: "adr 3.12.0" -->
+<!--
+adr teaching map: the example is not the teaching — these are the up-links from this file to what teaches its form; load them rather than winging it. (Sibling: the template-version marker dates the mold this file was minted from.)
+  skill: adr-authoring
+  mcp: adrs4ai
+  plugin: adr@adrs4ai
+-->
+
+# ADR-0004: Provider-surface wire accuracy, Pi SDK mappings, distribution invariance, and cache partitioning
+
+- **Date**: 2026-12-08
+- **Iteration**: 1
+- **Status**: Draft
+- **Deciders**: Jérémie Lumbroso; Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`)
+
+**TL;DR**: Reconcile `pi-gear`'s wire adapters and capability matrix with the December 2026 Model Council synthesis and `@earendil-works/pi-ai` / `@google/genai` SDK source (fixing `params.config.serviceTier`, Vertex dual headers + Gemini 4 `flex` exclusion, OpenAI `gpt-6.2` vs. Azure `flex`, Groq `flex` trap, and Fireworks `spot`), while deciding policy rules on `-fast` suffixes, OpenRouter `default`/`fp4` pinning, cache-partition warnings, and `async.batch` vs. `async.deferred`.
+
+---
+
+## Originating Context
+
+**Source**:
+- Research synthesis: `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt/Model Council Synthesis — pi-gear Inference Tiers (Dec 2026).md` (GPT-6.2 Sol, Claude Opus 5.5, Gemini Neon).
+- Briefs: `docs/inbox/2026-12-08-0149-pinion-to-graphite-model-council-synthesis-analysis.md` and `docs/inbox/2026-12-08-0154-graphite-to-pinion-model-council-peer-review-and-pi-ai-sdk-wire-catches-for-adr-0004.md` (Graphite 4's source audit of `@earendil-works/pi-ai` and `@google/genai` in Pi v1.8.0).
+- Related ADRs: `ADR-0001` (4-gear taxonomy & `QST-ASYNC-BEHAVIOR`), `ADR-0002` (no-model-switching invariant & capability checks), `ADR-0003` (spillover UX & uniform `strict` lock).
+
+**Agency Grant**: Mint `ADR-0004` capturing the verified Pi-SDK wire fixes and opening the four policy tensions from the Model Council for Jérémie's rulings before implementing v0.3.0.
+
+---
+
+## Explicitation
+
+**What I understand**:
+
+1. **SDK-Verified Wire & Matrix Fixes (Factually Settled, Ready for v0.3.0)**:
+   - **`google` (`@earendil-works/pi-ai/dist/api/google-generative-ai.js` + `@google/genai`)**: `before_provider_request` receives `GenerateContentParameters`, which silently drops top-level `service_tier` and only serializes `params.config.serviceTier` (`"flex" | "priority" | "standard"`). Gemini Developer API supports `flex` and `priority` (not `deferred`), verifies via `x-gemini-service-tier` / `usageMetadata.serviceTier`, and surfaces `modelVersion` (catching silent Argon → Carbon auto-routing).
+   - **`google-vertex` (`google-vertex.js`)**: Requires **both** `X-Vertex-AI-LLM-Request-Type: shared` and `X-Vertex-AI-LLM-Shared-Request-Type: flex | priority`, verifies via `usageMetadata.trafficType` (`ON_DEMAND_FLEX`, `ON_DEMAND_PRIORITY`, `ON_DEMAND`), and **excludes Gemini 4 from PayGo `flex`** (capped at Gemini 3.8 and older; Gemini 4 supports `fast` Priority on Vertex and `slow` Flex on `google` Dev API / OpenRouter).
+   - **`openai` vs. `azure` (`azure-openai-responses.js`)**: OpenAI Direct launched `gpt-6.2-astra` and `gpt-6.2-sol` without `flex` (using `2h` 0.7× / `8h` 0.6× Background Windows instead), whereas Azure OpenAI still supports synchronous `service_tier: "flex"` (0.5×) on `gpt-6.2-astra`/`sol`. Capability keys must distinguish `(providerSurface, modelId)`.
+   - **Secondary Providers & Traps**:
+     - `groq`: `service_tier: "flex"` bills `1.0×` full price (10× rate limits, fast `498`) — must remain `slow: unsupported`.
+     - `fireworks`: `slow` → `{ service_tier: "spot" }` (0.5×, preserves wire `model` ID), `fast` → `{ service_tier: "priority" }`, `async` → `unsupported` (Batch API paused).
+     - `xai`: `fast` → `{ service_tier: "priority" }`, `slow` → `unsupported`.
+     - `amazon-bedrock` (`bedrock-converse-stream.js`): uses `serviceTier: { type: "flex" | "priority" | "default" }`, unsupported on all `anthropic.*` Claude models on Bedrock, supported on Nova/DeepSeek/Qwen/Mistral.
+     - `anthropic`: `normal` can explicitly send `service_tier: "standard_only"` when avoiding legacy Priority commitments.
+2. **Open Policy Questions Requiring Human Ruling**:
+   - Cloud deployment suffixes (`-fast`, `-flex`) vs. strict wire `model` ID invariance.
+   - Pinning `service_tier: "default"` on OpenRouter `normal` and guarding against `fp4` quantization slugs.
+   - Mid-session prompt-cache-partition warnings on large contexts (corroborated live on `consulate-graphite-seat`: `$3.17` vs. `$0.19` at 781k tokens).
+   - Phasing `async.batch` (1-hop fan-out) vs. `async.deferred` (multi-hop Background/Deferred).
+
+**Confirm**: Jérémie (and Graphite 4), on the four questions below.
+
+---
+
+## Questions
+
+### QST-DEPLOYMENT-ALIAS-RULE: How should `pi-gear` handle cloud surfaces where fast/flex modes use a separate deployment string for identical model weights (e.g., Azure Foundry `claude-opus-5-5-fast`, Fireworks `Flex`)?
+- Status: unanswered
+- Why asking: The Model Council split here — GPT-6.2 Sol warned against implicit `payload.model` rewrites, while Claude Opus 5.5 and Gemini Neon noted that Microsoft Foundry rejects `speed: "fast"` on base `claude-opus-5-5` deployments and requires `claude-opus-5-5-fast` for the same weights. Meanwhile, `seat-theme.ts` and `ADR-0002` enforce strict model-ID continuity.
+- Need: pick a letter (or override — any shape answers)
+
+Options:
+- **A — forbid-implicit-rewrite-require-explicit-config**: Never mutate `payload.model` automatically; refuse deployment-suffix gears by default, and allow mapping to an identical-checkpoint suffix only when the user explicitly declares the deployment alias in `~/.pi/agent/gear.json`.
+- **B — allow-verified-same-checkpoint-aliases**: Automatically rewrite `payload.model` for curated identical-weight suffixes (such as Foundry `claude-opus-5-5-fast`) when shifting into `fast` or `slow`.
+- **C — strict-wire-string-identity-always**: Forbid all `payload.model` rewriting unconditionally, even with explicit user configuration in `gear.json`.
+
+**Recommendation**: (by Pinion 4, Gemini 4 Hydrogen, 2026-12-08)
+
+**A — forbid-implicit-rewrite-require-explicit-config.** *Rationale*: Protects `ADR-0002` session-identity guarantees and avoids false `dismodelia` alarms by default (matching Graphite 4's peer review and GPT-6.2 Sol), while giving enterprise Microsoft Foundry users an explicit, auditable opt-in in `~/.pi/agent/gear.json` rather than locking them out forever (**C**). *Confidence*: 0.88 — grounded in `ADR-0002`, `seat-theme.ts`, and Anthropic's Foundry documentation. *If wrong*: if even opt-in deployment aliasing confuses session JSONL `.message.model` provenance across seats, this flips to **C**.
+
+**ANS:** (by Jérémie Lumbroso)
+[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+
+---
+
+### QST-OPENROUTER-DEFAULT-AND-FP4: Should `pi-gear` pin `service_tier: "default"` on OpenRouter `normal` gear and guard against `fp4` quantized endpoints?
+- Status: unanswered
+- Why asking: The Model Council found two hidden OpenRouter pitfalls: (1) omitting `service_tier: "default"` in `normal` gear lets open-weight `priority` endpoints win default routing at higher cost, and (2) some OpenRouter tier slugs (e.g. `baseten/fp4/us/priority`) silently switch to FP4 quantization, violating `pi-gear`'s distribution-invariance guarantee \(P(y \mid x, \theta)\).
+- Need: pick a letter (or override — any shape answers)
+
+Options:
+- **A — pin-default-and-guard-fp4**: On OpenRouter `normal` gear, pin `service_tier: "default"` whenever `payload.service_tier` is unset (preserving any value set by another extension), and exclude `fp4` quantized slugs on non-normal shifts while flagging `fp4` endpoints in `/gear status`.
+- **B — pin-default-only-allow-fp4**: Pin `service_tier: "default"` on OpenRouter `normal` gear when unset, without filtering `fp4` quantizations on `fast`/`priority` routes.
+- **C — leave-normal-unpinned**: Keep `normal` gear a complete no-op on OpenRouter (`undefined` patch), letting OpenRouter's unpinned router select freely.
+
+**Recommendation**: (by Pinion 4, Gemini 4 Hydrogen, 2026-12-08)
+
+**A — pin-default-and-guard-fp4.** *Rationale*: Pinning `service_tier: "default"` only when `payload.service_tier === undefined` eliminates silent priority surcharges on `normal` without breaking sibling extensions, and excluding `fp4` upholds the Council's core \(P(y \mid x, \theta)\) boundary separating queue gears from quality/precision degradation. *Confidence*: 0.87 — verified against OpenRouter's service-tier guide and Council synthesis. *If wrong*: if filtering `fp4` leaves zero `priority` endpoints on certain open-weight models and surprises users wanting `:nitro` speed regardless of quantization, this flips to **B** (warn in `/gear status` without filtering).
+
+**ANS:** (by Jérémie Lumbroso)
+[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+
+---
+
+### QST-CACHE-PARTITION-WARNING: Should `pi-gear` warn when shifting gears mid-session on a large active context where prompt caches are partitioned by tier/endpoint?
+- Status: unanswered
+- Why asking: Both the Model Council and Graphite 4's live session tonight (`781k` tokens shifting `normal` → `slow` caused a `$3.17` vs. `$0.19` one-turn cache rebuild) showed that switching across isolated cache pools (Anthropic `speed`, OpenAI `2h`/`8h`, or OpenRouter sub-providers) incurs a one-turn cache miss before locking in discounted rates.
+- Need: pick a letter (or override — any shape answers)
+
+Options:
+- **A — warn-on-large-context-mid-session-shift**: When context usage exceeds `50,000` tokens (via `ctx.getContextUsage()`) and the user shifts gears mid-session on a cache-partitioned provider, notify once with a concise heads-up that the next turn will rebuild the prompt cache before locking into the new tier's rate.
+- **B — silent-shift-docs-only**: Keep mid-session shifts silent and document prompt-cache partitioning only in `README.md`.
+- **C — blocking-confirm-before-shift**: Show a Yes/No confirmation modal before shifting gears mid-session whenever context exceeds `50,000` tokens.
+
+**Recommendation**: (by Pinion 4, Gemini 4 Hydrogen, 2026-12-08)
+
+**A — warn-on-large-context-mid-session-shift.** *Rationale*: A non-blocking toast informs the operator immediately (backed by Graphite 4's real `$3.17` cache-miss observation) without stalling automated scripts or interactive flow with modal prompts (**C**), whereas **B** leaves live users surprised by their first turn's bill. *Confidence*: 0.90 — directly corroborated by both Council math and live session telemetry. *If wrong*: if non-interactive/tmux commands prefer quieter notifications, add a `"quietCacheNotice": true` opt-out in `~/.pi/agent/gear.json` rather than switching to **B**.
+
+**ANS:** (by Jérémie Lumbroso)
+[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+
+---
+
+### QST-ASYNC-SPLIT-SCOPE: How should `pi-gear` phase the Model Council's split between 1-hop `async.batch` and stateful multi-hop `async.deferred` (`ADR-0001` follow-up)?
+- Status: unanswered
+- Why asking: Classic Batch APIs (Anthropic/OpenAI/Gemini/OpenRouter, 24h) suit 1-hop fan-out jobs (`docs/inbox/`), whereas 2026 stateful APIs (OpenAI `2h` 0.7× / `8h` 0.6× Background Windows, Vertex `deferred` 0.5×) support multi-hop agent loops — yet both break if inter-hop queue waits outlive prompt-cache TTLs (turning 0.5× discounts into 3.0×–3.6× surcharges) and both require server-side state (incompatible with ZDR).
+- Need: pick a letter (or override — any shape answers)
+
+Options:
+- **A — batch-fanout-first-then-deferred-guarded**: Implement 1-hop `/batch` (`batch_enqueue` → `docs/inbox/`) first, and add multi-hop `async.deferred` (OpenAI Background + Vertex `deferred`) in a subsequent phase gated by cache-TTL safety caps (e.g. 3–5 hops / 1h–12h TTL) and blocked automatically when ZDR is required.
+- **B — sync-flex-only-no-batch-tool**: Keep `/async` as a synchronous `flex`/`deferred` tier modifier only and omit Batch/Background job orchestration from `pi-gear`.
+- **C — deferred-multi-hop-first**: Build stateful OpenAI Background / Vertex `deferred` multi-hop loops before 1-hop `/batch` fan-out.
+
+**Recommendation**: (by Pinion 4, Gemini 4 Hydrogen, 2026-12-08)
+
+**A — batch-fanout-first-then-deferred-guarded.** *Rationale*: 1-hop `/batch` fan-out directly unlocks Jérémie's `pi-vigil` Tier-3 Appellate & parallel review use case (`ADR-0001`) with zero cache-TTL inversion risk or ZDR state surprises, while deferring multi-hop `async.deferred` until cache-TTL and ZDR guards are designed cleanly. *Confidence*: 0.86 — verified against the Council's 100K-prefix cost math (`$0.226` cold batch vs. `$0.075` warm sync). *If wrong*: if OpenAI `2h` Background with `continuation_id` proves reliable within 12h cache windows for overnight Pi sub-agents sooner than expected, prioritize `async.deferred` alongside `/batch`.
+
+**ANS:** (by Jérémie Lumbroso)
+[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+
+---
+
+## Decision
+
+*(Pending Jérémie Lumbroso's rulings on `QST-DEPLOYMENT-ALIAS-RULE`, `QST-OPENROUTER-DEFAULT-AND-FP4`, `QST-CACHE-PARTITION-WARNING`, and `QST-ASYNC-SPLIT-SCOPE`, plus final confirmation of the SDK wire fixes above.)*
+
+---
+
+## Action Items
+
+- [ ] Answer `ADR-0004` open questions (`QST-DEPLOYMENT-ALIAS-RULE`, `QST-OPENROUTER-DEFAULT-AND-FP4`, `QST-CACHE-PARTITION-WARNING`, `QST-ASYNC-SPLIT-SCOPE`) — Owner: Jérémie Lumbroso
+- [ ] Implement SDK-verified wire fixes (`google` `params.config.serviceTier`, `google-vertex` dual headers + Gemini 4 `flex` exclusion + `usageMetadata.trafficType`, `openai` `gpt-6.2` vs. `azure`, `groq`/`fireworks`/`xai`/`amazon-bedrock`) + `ADR-0004` rulings in `src/index.ts`, `tests/gear.test.ts`, and `~/.pi/agent/extensions/pi-gear.ts` — Owner: Pinion 4 / Graphite 4
+
+---
+
+## Validation
+
+- [x] GPT-6.2 Sol, Claude Opus 5.5, Gemini Neon: Cross-provider December 2026 tier synthesis & primary citations
+- [x] Graphite 4 (Gemini 4 Carbon): Verified `@earendil-works/pi-ai` & `@google/genai` SDK wire shapes (`params.config.serviceTier`, `google-vertex`, `azure`, `amazon-bedrock`)
+- [x] Pinion 4 (Gemini 4 Hydrogen): Synthesized catches and structured `ADR-0004` policy questions
+- [ ] Jérémie Lumbroso: Rule on `QST-*` in `ADR-0004`
+
+---
+
+## Iterations
+
+### Iteration 1 (2026-12-08)
+- Trigger: December 2026 Model Council synthesis + Graphite 4's `@earendil-works/pi-ai` / `@google/genai` SDK source audit (`2026-12-08-0154`).
+- Contributors: Jérémie Lumbroso (Council commission), Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Minted `ADR-0004` documenting all SDK-verified wire fixes and opening 4 policy questions (`QST-DEPLOYMENT-ALIAS-RULE`, `QST-OPENROUTER-DEFAULT-AND-FP4`, `QST-CACHE-PARTITION-WARNING`, `QST-ASYNC-SPLIT-SCOPE`).
+- Outcome: Minted at `Draft`.
+
+---
+
+## Links
+
+- Related ADRs: `docs/adr/0001-pi-gear-universal-four-mode-inference-gearbox-and-engine-order-telegraph.md`, `docs/adr/0002-session-identity-invariant-and-per-model-gear-capability-checks.md`, `docs/adr/0003-capacity-spillover-ux-auto-retry-probe-and-strict-economy-lock.md`
+- Related research: `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt/Model Council Synthesis — pi-gear Inference Tiers (Dec 2026).md`
+- Related brief: `docs/inbox/2026-12-08-0154-graphite-to-pinion-model-council-peer-review-and-pi-ai-sdk-wire-catches-for-adr-0004.md`
+- Related code: `src/index.ts`, `tests/gear.test.ts`
