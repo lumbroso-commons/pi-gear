@@ -17,6 +17,7 @@
   "_federation": {
     "connected": [
       "~/Programming/consulate",
+      "~/Programming/pi-tribune",
       "~/Programming/adrs4ai/initial-meta-repository/subprojects/pneumatic"
     ]
   },
