@@ -1,0 +1,19 @@
+These look like prior art:
+https://pi.dev/packages/pi-openai-codex-compat?name=speed
+https://pi.dev/packages/pi-faster?name=speed
+https://pi.dev/packages/@richardgill/pi-speed?name=speed
+https://pi.dev/packages/pi-llm-speed?name=speed
+https://pi.dev/packages/pi-fast-lane?name=speed
+https://pi.dev/packages/@zgltyq/pi-provider-kimi-code?name=speed
+https://pi.dev/packages/pi-wallaby-provider?name=speed
+
+We're the "universal" speed navigator. Mint 5 should help find convincing copy after someone researches and creates a report on these.
+
+Also, this seems interesting:
+https://pi.dev/packages/pi-token-speed?name=speed
+
+
+This is an interesting illustration:
+https://raw.githubusercontent.com/championswimmer/pi-faster/main/assets/banner.png
+
+See: pi-package-display.png for how it is displayed.

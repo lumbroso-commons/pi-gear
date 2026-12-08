@@ -164,6 +164,37 @@
           "high"
         ]
       }
+    },
+    "recruit-neon": {
+      "uuid": "c91b4515-3e6c-47ac-8abd-4a9d2b240716",
+      "provisional": true,
+      "role": "Provisional chair for arriving Gemini 4 Neon ecosystem positioning & federation strategist — rewrite alias, display_name, and color on consent!",
+      "display_name": "Neon Recruit (provisional)",
+      "color": "purple",
+      "model": "openrouter/google/gemini-4-neon",
+      "registered": "2026-12-08",
+      "settings": {
+        "color_hex": "#5E3A87",
+        "context_budget": 1048576,
+        "substrate_backstop": "off"
+      },
+      "harness": {
+        "kind": "pi",
+        "session_glob": "~/.pi/agent/sessions/--Users-jlumbroso-Programming-pi-gear--/*_{uuid}.jsonl",
+        "busy_marker": " Working \u2500\u2500",
+        "hr_box": true,
+        "launch_cmd": [
+          "pi",
+          "--session-id",
+          "{uuid}",
+          "--provider",
+          "openrouter",
+          "--model",
+          "google/gemini-4-neon",
+          "--thinking",
+          "high"
+        ]
+      }
     }
   }
 }
