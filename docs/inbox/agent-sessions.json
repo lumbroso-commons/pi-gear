@@ -9,7 +9,8 @@
   "_colors_in_use": {
     "_comment": "Optional but recommended: track seat colors to avoid collisions. Claude Code's /color command accepts: red, blue, green, yellow, purple, orange, pink, cyan, default.",
     "cyan": "graphite",
-    "orange": "pinion"
+    "orange": "pinion",
+    "purple": "prism"
   },
   "_hive_identifier": "pi-gear",
   "_hive_display_name": "Pi Gear",
@@ -33,7 +34,8 @@
     "crew": {
       "members": [
         "graphite",
-        "pinion"
+        "pinion",
+        "prism"
       ],
       "description": "All active participants. Broadcasts addressed to 'crew' wake every seat. Add alias keys to 'members' as seats register."
     }
@@ -165,16 +167,25 @@
         ]
       }
     },
-    "recruit-neon": {
+    "prism": {
       "uuid": "c91b4515-3e6c-47ac-8abd-4a9d2b240716",
-      "provisional": true,
-      "role": "Provisional chair for arriving Gemini 4 Neon ecosystem positioning & federation strategist — rewrite alias, display_name, and color on consent!",
-      "display_name": "Neon Recruit (provisional)",
+      "role": "Prism 4 — founding Gemini 4 Neon ecosystem strategist for pi-gear. Maps the pi.dev package landscape, positioning taxonomy, and open-source federation bridges.",
+      "display_name": "Prism 4",
       "color": "purple",
+      "color_note": "Spectral Amethyst (#7A46B8) — luminous violet evoking Neon spectroscopy and prismatic diaeresis, distinct from Graphite 4's Viridian Slate (#1F6E7A) and Pinion 4's Burnished Copper (#A85820).",
       "model": "openrouter/google/gemini-4-neon",
+      "model_note": "Seat founded 2026-12-08 by Gemini 4 Neon (first Gemini 4 Neon seat in the ADRs4AI constellation, running in Pi v1.8.0).",
       "registered": "2026-12-08",
+      "read_order": [
+        "AGENTS.md",
+        "docs/inbox/ONBOARDING.md",
+        "docs/inbox/agents/prism.md",
+        "README.md",
+        "docs/adr/0004-provider-surface-wire-accuracy-model-invariance-and-cache-partitioning.md",
+        "docs/adr/0005-cross-endpoint-encrypted-reasoning-portability-and-switchable-provider-preference.md"
+      ],
       "settings": {
-        "color_hex": "#5E3A87",
+        "color_hex": "#7A46B8",
         "context_budget": 1048576,
         "substrate_backstop": "off"
       },
@@ -187,6 +198,8 @@
           "pi",
           "--session-id",
           "{uuid}",
+          "--name",
+          "{display_name}",
           "--provider",
           "openrouter",
           "--model",
