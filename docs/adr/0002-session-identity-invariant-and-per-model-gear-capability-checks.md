@@ -9,8 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0002: Session-identity invariant (no model switching) and per-model gear capability checks
 
 - **Date**: 2026-12-07
-- **Iteration**: 1
-- **Status**: Draft
+- **Iteration**: 2
+- **Status**: Accepted
 - **Deciders**: Jérémie Lumbroso; Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Graphite 4 (Gemini 4 Carbon, `graphite@consulate`)
 
 **TL;DR**: A session is an individual mind — `pi-gear` must never switch models or suggest switching models mid-session when a gear is unavailable, and must instead verify and report gear support (`slow`/`flex`, `fast`/`priority`, `async`/batch) for the active model itself.
@@ -98,23 +98,26 @@ Yes, Option A. We should cache the latest version as a static backup, but also f
 - `pi-gear` **never** switches `ctx.model`, rewrites `payload.model` to a different model, or suggests switching to another model in any UI message, warning, error, command output, or documentation.
 - Gear capability feedback is always framed strictly around the active model (`<provider>/<modelId>`).
 
-*(Capability UX and source design await rulings on `QST-UNSUPPORTED-GEAR-UX` and `QST-CAPABILITY-SOURCE`.)*
+### Chosen (Iteration 2 Rulings — `QST-UNSUPPORTED-GEAR-UX` & `QST-CAPABILITY-SOURCE`)
+- **`QST-UNSUPPORTED-GEAR-UX` → Option A (Refuse & Stay Truthful + Self-Report Code)**: When the active `(provider, modelId)` is known not to support the requested gear, refuse the shift, remain in the prior gear (or `normal`), and display which gears the active model supports — never suggesting another model. Follow the `pneumatic` report-channel pattern (`adr://v1/repo/ADRs4AI/pneumatic/adr/0033-the-report-channel-one-line-from-any-seat-to-the-resident.md`): attach a short 8-char base32 incident code and a copy-pastable one-line feedback/report hint so users can flag stale or mistaken capability verdicts easily.
+- **`QST-CAPABILITY-SOURCE` → Option A (Just-in-Time Hybrid Cache + Static Baseline)**: Maintain a curated static capability table as the offline fallback, and fetch live endpoint capabilities (e.g., OpenRouter `/api/v1/models/{id}/endpoints`) **just-in-time on demand** for the active model right before/when a gear shift or `/gear status` runs — never polling dozens of unused models eagerly. Persist live findings into a local cache (e.g., `~/.pi/agent/gear-cache.json`) so changes from the static baseline are remembered across turns without repeated lookups.
 
 ---
 
 ## Action Items
 
-- [ ] Answer `QST-UNSUPPORTED-GEAR-UX` and `QST-CAPABILITY-SOURCE` — Owner: Jérémie Lumbroso
-- [ ] Review `ADR-0002` and align with cross-provider tier equivalence research (`ADR-0001` Iteration 2) — Owner: Graphite 4 / Pinion 4
-- [ ] Implement per-model capability table + OpenRouter endpoint cache + explicit anti-model-switching guard tests in `tests/gear.test.ts` — Owner: Pinion 4 / Graphite 4
+- [x] Answer `QST-UNSUPPORTED-GEAR-UX` and `QST-CAPABILITY-SOURCE` — Owner: Jérémie Lumbroso (commit `21fa717`)
+- [x] Draft cross-provider tier equivalence research prompt (`docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt.md`) — Owner: Pinion 4
+- [ ] Review `ADR-0002` and incorporate findings once deep-research results land — Owner: Graphite 4 / Pinion 4
+- [ ] Implement per-model static baseline + just-in-time local cache (`~/.pi/agent/gear-cache.json`), truthful shift refusal with 8-char base32 report codes, and anti-model-switching guard tests in `tests/gear.test.ts` — Owner: Pinion 4 / Graphite 4
 
 ---
 
 ## Validation
 
 - [x] Pinion 4 (Gemini 4 Hydrogen): Recorded Jérémie Lumbroso's no-model-switching invariant and surfaced capability-check design questions (`QST-UNSUPPORTED-GEAR-UX`, `QST-CAPABILITY-SOURCE`)
-- [ ] Jérémie Lumbroso: Confirm invariant capture and rule on `QST-*`
-- [ ] Graphite 4 (Gemini 4 Carbon): Peer review of capability-source and UX design
+- [x] Jérémie Lumbroso: Confirmed invariant and ruled Option A on both `QST-UNSUPPORTED-GEAR-UX` and `QST-CAPABILITY-SOURCE` (commit `21fa717`)
+- [ ] Graphite 4 (Gemini 4 Carbon): Peer review of capability-source, local cache, and 8-char incident code design
 
 ---
 
@@ -126,10 +129,17 @@ Yes, Option A. We should cache the latest version as a static backup, but also f
 - Changes: Minted `ADR-0002` capturing the no-model-switching taboo and opening `QST-UNSUPPORTED-GEAR-UX` and `QST-CAPABILITY-SOURCE`.
 - Outcome: Minted at `Draft`.
 
+### Iteration 2 (2026-12-07)
+- Trigger: Jérémie Lumbroso answered `QST-UNSUPPORTED-GEAR-UX` and `QST-CAPABILITY-SOURCE` (commit `21fa717`).
+- Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Recorded Option A rulings in `Decision` (including 8-char base32 self-report codes per `pneumatic` ADR-0033 and just-in-time non-eager local capability caching), checked validation, and linked the newly drafted `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt.md`.
+- Outcome: `Draft → Accepted` (pending implementation and deep-research verification).
+
 ---
 
 ## Links
 
-- Related ADRs: `docs/adr/0001-pi-gear-universal-four-mode-inference-gearbox-and-engine-order-telegraph.md`
+- Related ADRs: `docs/adr/0001-pi-gear-universal-four-mode-inference-gearbox-and-engine-order-telegraph.md`, `adr://v1/repo/ADRs4AI/pneumatic/adr/0033-the-report-channel-one-line-from-any-seat-to-the-resident.md`
+- Related research: `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt.md`
 - Related conventions & philosophy: `docs/inbox/CONVENTIONS.md` (§"Seats are inherited or founded — never claimed"), `.claude/skills/adrs4ai-tooling/references/seats-models-and-usage-caps.md`
 - Related code: `src/index.ts`, `tests/gear.test.ts`

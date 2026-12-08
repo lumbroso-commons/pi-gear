@@ -108,7 +108,7 @@ Adopt Mint 5's strike (**`pi-gear`**, command **`/gear`** + `/flex` & `/fast` sh
 - [x] Survey `pi.dev/packages` prior art and OpenRouter/Google Flex endpoints — Owner: Graphite 4
 - [x] Brief Mint 5 and adopt Strike №145 (`pi-gear`, `/gear`, engine-order telegraph) — Owner: Mint 5 / Graphite 4
 - [x] Ship v0.1.0 (`src/index.ts`, `tests/gear.test.ts`, OpenRouter `402` `max_tokens` guard) and install `~/.pi/agent/extensions/pi-gear.ts` — Owner: Graphite 4
-- [ ] Draft cross-provider tier equivalence research prompt (flex vs. batch vs. priority across Anthropic/OpenAI/Google/OpenRouter & non-transformer models, plus multi-hop batch sub-agent feasibility) — Owner: Graphite 4 / Pinion 4
+- [x] Draft cross-provider tier equivalence research prompt (`docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt.md`) — Owner: Pinion 4
 - [ ] Implement rulings on `QST-ASYNC-BEHAVIOR` (`/batch` → `docs/inbox/`) and `QST-OVERNIGHT-WINDOW` (`autoSlowWindow`) — Owner: Graphite 4 / Pinion 4
 - [ ] Resolve `ADR-0002` (session-identity no-model-switching invariant & per-model gear capability verification) — Owner: Jérémie Lumbroso / Pinion 4 / Graphite 4
 
