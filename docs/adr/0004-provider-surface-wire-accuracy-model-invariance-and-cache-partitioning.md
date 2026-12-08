@@ -55,7 +55,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 ## Questions
 
 ### QST-DEPLOYMENT-ALIAS-RULE: How should `pi-gear` handle cloud surfaces where fast/flex modes use a separate deployment string for identical model weights (e.g., Azure Foundry `claude-opus-5-5-fast`, Fireworks `Flex`)?
-- Status: unanswered
+- Status: answered
 - Why asking: The Model Council split here — GPT-6.2 Sol warned against implicit `payload.model` rewrites, while Claude Opus 5.5 and Gemini Neon noted that Microsoft Foundry rejects `speed: "fast"` on base `claude-opus-5-5` deployments and requires `claude-opus-5-5-fast` for the same weights. Meanwhile, `seat-theme.ts` and `ADR-0002` enforce strict model-ID continuity.
 - Need: pick a letter (or override — any shape answers)
 
@@ -69,12 +69,17 @@ Options:
 **A — forbid-implicit-rewrite-require-explicit-config.** *Rationale*: Protects `ADR-0002` session-identity guarantees and avoids false `dismodelia` alarms by default (matching Graphite 4's peer review and GPT-6.2 Sol), while giving enterprise Microsoft Foundry users an explicit, auditable opt-in in `~/.pi/agent/gear.json` rather than locking them out forever (**C**). *Confidence*: 0.88 — grounded in `ADR-0002`, `seat-theme.ts`, and Anthropic's Foundry documentation. *If wrong*: if even opt-in deployment aliasing confuses session JSONL `.message.model` provenance across seats, this flips to **C**.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+No, I think Option B is a better compromise. The point of `pi-gear` is to reduce the friction to these model choices. As an example, in Claude Code, humans can switch to a faster version of a model, when it exists, by calling `/fast`. Having to tweak endpoints manually in a file, and manually make these changes by hand, is counter to what we are trying to do. But I agree that:
+- these changes must only be made after there is extensive validation that the change is for the same weights;
+- these changes must be made transparently to the user;
+- these changes must be encoded in some table for this exact person, so it's not ad-hoc translations, but a central location.
+
+What ADR 0002 prevents is the substitution of one model for another, on the account that one supports speed whereas the other doesn't. (For instance, switching from Fable 5 to Opus 5.5, because the latter supports the fast mode, but the former does not.) It is not preventing us from the Foundry scenario: What's happening there is not that there is a model change, but the Foundry's API is inflexible and so rather than providing the expressive power to specify a fast mode or not, they have encoded the change as a different model. This could also have other reasons: For instance, maybe this is the most convenient way of billing this mode separately; or to bill it at a separate rate. But as far as we are concerned, this is not a change of model. That's why it is important to ensure there is epistemic continuity of our reasons for doing things: In this case, we don't swap model slugs because as session should have continuity per the `D ∩ PS` argument; but this isn't compromised with the way Foundry uses endpoints to smuggle metadata configuration, so we should bridge the gap rather than prevent it.
 
 ---
 
 ### QST-OPENROUTER-DEFAULT-AND-FP4: Should `pi-gear` pin `service_tier: "default"` on OpenRouter `normal` gear and guard against `fp4` quantized endpoints?
-- Status: unanswered
+- Status: answered
 - Why asking: The Model Council found two hidden OpenRouter pitfalls: (1) omitting `service_tier: "default"` in `normal` gear lets open-weight `priority` endpoints win default routing at higher cost, and (2) some OpenRouter tier slugs (e.g. `baseten/fp4/us/priority`) silently switch to FP4 quantization, violating `pi-gear`'s distribution-invariance guarantee \(P(y \mid x, \theta)\).
 - Need: pick a letter (or override — any shape answers)
 
@@ -88,12 +93,12 @@ Options:
 **A — pin-default-and-guard-fp4.** *Rationale*: Pinning `service_tier: "default"` only when `payload.service_tier === undefined` eliminates silent priority surcharges on `normal` without breaking sibling extensions, and excluding `fp4` upholds the Council's core \(P(y \mid x, \theta)\) boundary separating queue gears from quality/precision degradation. *Confidence*: 0.87 — verified against OpenRouter's service-tier guide and Council synthesis. *If wrong*: if filtering `fp4` leaves zero `priority` endpoints on certain open-weight models and surprises users wanting `:nitro` speed regardless of quantization, this flips to **B** (warn in `/gear status` without filtering).
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Option A sounds good, though I'll admit I don't understand the implications of allowing or not `fp4` quantized endpoints. (I know what they are but I am not sure I have an understanding of what this affects aside from what hardware the model can run on.)
 
 ---
 
 ### QST-CACHE-PARTITION-WARNING: Should `pi-gear` warn when shifting gears mid-session on a large active context where prompt caches are partitioned by tier/endpoint?
-- Status: unanswered
+- Status: answered
 - Why asking: Both the Model Council and Graphite 4's live session tonight (`781k` tokens shifting `normal` → `slow` caused a `$3.17` vs. `$0.19` one-turn cache rebuild) showed that switching across isolated cache pools (Anthropic `speed`, OpenAI `2h`/`8h`, or OpenRouter sub-providers) incurs a one-turn cache miss before locking in discounted rates.
 - Need: pick a letter (or override — any shape answers)
 
@@ -107,12 +112,12 @@ Options:
 **A — warn-on-large-context-mid-session-shift.** *Rationale*: A non-blocking toast informs the operator immediately (backed by Graphite 4's real `$3.17` cache-miss observation) without stalling automated scripts or interactive flow with modal prompts (**C**), whereas **B** leaves live users surprised by their first turn's bill. *Confidence*: 0.90 — directly corroborated by both Council math and live session telemetry. *If wrong*: if non-interactive/tmux commands prefer quieter notifications, add a `"quietCacheNotice": true` opt-out in `~/.pi/agent/gear.json` rather than switching to **B**.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, Option A.
 
 ---
 
 ### QST-ASYNC-SPLIT-SCOPE: How should `pi-gear` phase the Model Council's split between 1-hop `async.batch` and stateful multi-hop `async.deferred` (`ADR-0001` follow-up)?
-- Status: unanswered
+- Status: answered
 - Why asking: Classic Batch APIs (Anthropic/OpenAI/Gemini/OpenRouter, 24h) suit 1-hop fan-out jobs (`docs/inbox/`), whereas 2026 stateful APIs (OpenAI `2h` 0.7× / `8h` 0.6× Background Windows, Vertex `deferred` 0.5×) support multi-hop agent loops — yet both break if inter-hop queue waits outlive prompt-cache TTLs (turning 0.5× discounts into 3.0×–3.6× surcharges) and both require server-side state (incompatible with ZDR).
 - Need: pick a letter (or override — any shape answers)
 
@@ -126,7 +131,7 @@ Options:
 **A — batch-fanout-first-then-deferred-guarded.** *Rationale*: 1-hop `/batch` fan-out directly unlocks Jérémie's `pi-vigil` Tier-3 Appellate & parallel review use case (`ADR-0001`) with zero cache-TTL inversion risk or ZDR state surprises, while deferring multi-hop `async.deferred` until cache-TTL and ZDR guards are designed cleanly. *Confidence*: 0.86 — verified against the Council's 100K-prefix cost math (`$0.226` cold batch vs. `$0.075` warm sync). *If wrong*: if OpenAI `2h` Background with `continuation_id` proves reliable within 12h cache windows for overnight Pi sub-agents sooner than expected, prioritize `async.deferred` alongside `/batch`.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, Option A sounds great.
 
 ---
 
