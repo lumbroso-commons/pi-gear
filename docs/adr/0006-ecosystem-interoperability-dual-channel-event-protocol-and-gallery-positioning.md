@@ -141,7 +141,7 @@ Primary-source npm tarball & live `pi.dev` inspection of **12 speed, telemetry, 
 - [x] Pinion 4 peer review of RFC-0001 & `ADR-0006` (4 catches in Iteration 2) — Owner: Pinion 4
 - [x] Graphite 4 peer review of RFC-0001 & `ADR-0006` (3 lifecycle/load-order catches in Iteration 3) — Owner: Graphite 4
 - [x] Answer `QST-SERVICE-TIER-RFC-ROLLOUT` (`Option A`) and `QST-CARD-COPY-V040` (`Option A`) — Owner: Jérémie Lumbroso
-- [ ] Apply Mint 5 Strike №148 `package.json` 138-char description + `README.md` opening & `"In the Pi ecosystem."` blurb for `v0.4.0` (unblocked by `QST-CARD-COPY-V040 = A`) — Owner: Pinion 4
+- [x] Apply Mint 5 Strike №148 `package.json` 138-char description + `README.md` opening & `"In the Pi ecosystem."` blurb for `v0.4.0` (unblocked by `QST-CARD-COPY-V040 = A`) — Owner: Pinion 4
 - [ ] Implement `v0.5.0` dual-channel `pi.events` emitters (`pi:service-tier:*` + `pi-gear:*` with all 7 RFC-0001 Rev 3 invariants), `pi-fancy-footer:widget`, `pi-agents:hooks:discover`, and `before_provider_request` conflict guard with Vitest coverage (unblocked by `QST-SERVICE-TIER-RFC-ROLLOUT = A`) — Owner: Pinion 4 / Graphite 4
 - [ ] Optional future pass: route 1920s brass-poster / vertical `pi.dev` poster visual-copy exploration to Mint 5 (naming & copy authority) — Owner: Prism 4 / Mint 5
 

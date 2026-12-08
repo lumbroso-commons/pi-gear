@@ -2,7 +2,7 @@
 
 ![pi-gear architecture banner](assets/banner.png)
 
-Universal cost-versus-time gearbox for the [Pi coding agent](https://pi.dev) (`@earendil-works/pi-coding-agent`): shift seamlessly between **`async`**, **`slow` (`flex`, 50% off)**, **`normal`**, and **`fast` (`priority`)** across **OpenRouter, Anthropic, OpenAI, Google Gemini, and Vertex AI**.
+**pi-gear** is the cost-versus-time gearbox for the [Pi coding agent](https://pi.dev) (`@earendil-works/pi-coding-agent`): shift the *same model* between **`async`** (queued batch, typically −50%), **`slow`** (economy, typically −30–50% by provider), **`normal`**, and **`fast`** (priority) — across OpenRouter and 15 direct surfaces including Anthropic, OpenAI, Google Gemini, Vertex, Bedrock, Fireworks, xAI, and Mistral. And every turn, the **engine-order telegraph** in the footer answers with what actually served: `engaged`, or `slipped` — a requested discount is never silently billed as standard.
 
 ## Diaeresis: Cutting AI Endpoints at Their Natural Joints
 
@@ -60,6 +60,10 @@ Rather than exposing vendor marketing names (`flex`, `nitro`, `priority`, `turbo
 **Provider-Verified Billing Audit (`/gear receipt`)** — `[normal]` (`1.000×`) transitioning onto `google-ai-studio/flex` (`0.500×, verified`) while maintaining `99.5%–99.6%` prompt-cache hits:
 
 ![pi-gear receipt 0.500x verified](docs/assets/pi-gear-receipt-10.png)
+
+## In the Pi Ecosystem
+
+**In the Pi ecosystem.** `pi-gear` stands on good prior art: [`pi-faster`](https://www.npmjs.com/package/pi-faster) and [`pi-fast-lane`](https://www.npmjs.com/package/pi-fast-lane) proved the one-command `/fast` toggle; [`pi-service-tier`](https://www.npmjs.com/package/pi-service-tier) mapped multi-provider tiers first; [`pi-flex-processing`](https://www.npmjs.com/package/pi-flex-processing) showed how real the demand for economy mode is; [`@richardgill/pi-speed`](https://www.npmjs.com/package/@richardgill/pi-speed) and [`pi-llm-speed`](https://www.npmjs.com/package/pi-llm-speed) refined per-model scoping. `pi-gear` adds OpenRouter, per-model capability checks, and served-tier verification — and, on principle, **it never switches your model** (if you want measured auto-routing across models, that is `pi-model-speed`'s philosophy; it is deliberately not ours). Pair `pi-gear` with a speedometer — [`pi-token-speed`](https://www.npmjs.com/package/pi-token-speed) or [`pi-gauge`](https://www.npmjs.com/package/pi-gauge) measure what `pi-gear` shifts. Composing with [`pi-openai-codex-compat`](https://www.npmjs.com/package/pi-openai-codex-compat): leave Codex speeds at `standard` and let `pi-gear` drive `service_tier`.
 
 ## Credits & License
 
