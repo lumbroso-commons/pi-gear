@@ -2270,6 +2270,7 @@ export function formatFriendlyOpenRouterError(
 			`Paths:`,
 			`  • Send a short follow-up to continue in ${gear} (pool typically recovers once the burst clears)`,
 			`  • Or shift to standard if latency binds: /gear normal`,
+			`  • Tip for long economy runs: Pi defaults to 3 fast retries (14s) and a 5m idle timeout; setting "httpIdleTimeoutMs": 900000 and "retry": { "maxRetries": 6, "baseDelayMs": 3000 } in ~/.pi/agent/settings.json rides through ~2.5m queue bursts automatically`,
 			`Incident ${incidentCode} logged.`,
 		].join("\n");
 	}

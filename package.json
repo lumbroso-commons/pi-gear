@@ -1,6 +1,6 @@
 {
   "name": "pi-gear",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Four gears for Pi: async, slow, normal, fast. Economy to priority, same model, OpenRouter + major providers, served tier verified, no FP4.",
   "license": "MIT",
   "type": "module",

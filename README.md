@@ -80,6 +80,24 @@ Rather than exposing vendor marketing names (`flex`, `nitro`, `priority`, `turbo
 - **Branch-aware persistence & cache-pool notice**: Gear changes persist in Pi's `CustomEntry` session tree across `/resume`, `/tree`, and `/fork` without entering LLM context, and mid-session shifts that cross prompt-cache pools warn when estimated rebuild cost exceeds `$0.50` (configurable in `~/.pi/agent/gear.json`).
 - **Zero-dependency ecosystem events (`RFC-0001`)**: Emits `pi:service-tier:*` and `pi-gear:*` (`protocol: 1`) telemetry on `pi.events` for speedometers (`pi-token-speed`, `pi-gauge`, `pi-cache-graph`), integrates natively with `pi-fancy-footer` and `pi-agents`, and detects conflicting tier controllers on `before_provider_request`.
 
+### Recommended Pi Settings for Economy Gears (`/slow` & `/async`)
+
+By default, Pi sets `retry.maxRetries: 3`, `retry.baseDelayMs: 2000` (`2s + 4s + 8s` = 14 seconds total backoff — shorter than a typical ~90s `flex` congestion burst), and `httpIdleTimeoutMs: 300000` (5 minutes, whereas Google and OpenAI's official `flex` guides recommend **10–15 minutes**). For unattended or overnight `/slow` runs, add the following to `~/.pi/agent/settings.json`:
+
+```json
+{
+  "httpIdleTimeoutMs": 900000,
+  "retry": {
+    "enabled": true,
+    "maxRetries": 6,
+    "baseDelayMs": 3000,
+    "maxAgentDelayMs": 60000
+  }
+}
+```
+
+This raises the idle stream ceiling to **15 minutes** (`900000` ms) and rides automatically through ~2.5 minutes of transient queue congestion. Pi only retries transient network/provider failures (`429`, `5xx`, `MALFORMED_RESPONSE`) — never client errors (`400`, `401`, `402`, `404`).
+
 ## Live Screenshots
 
 **`/gear` Command Autocomplete & Engine-Order Telegraph (`engaged` vs. `slipped`)**

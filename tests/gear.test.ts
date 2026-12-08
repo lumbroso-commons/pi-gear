@@ -552,6 +552,8 @@ describe("Regression tests", () => {
 			ctx,
 		);
 		expect(res?.message?.errorMessage).toContain("upstream economy pool dropped the stream");
+		expect(res?.message?.errorMessage).toContain('"httpIdleTimeoutMs": 900000');
+		expect(res?.message?.errorMessage).toContain('"maxRetries": 6');
 		expect(readFileSync(errorsPath, "utf8")).toContain("economy_stream_preempted");
 		expect(notifications.some((n) => n.msg.includes("MALFORMED_RESPONSE · unbilled $0.00"))).toBe(true);
 	});

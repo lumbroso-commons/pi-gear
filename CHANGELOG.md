@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-08
+
+### Added
+- **Educational Pi retry & idle-timeout guidance for economy runs**: Added a point-of-friction tip in `stream_preempted` (`MALFORMED_RESPONSE`) notices (`src/index.ts`) and a copy-pastable `~/.pi/agent/settings.json` snippet in `README.md` (`httpIdleTimeoutMs: 900000` + `retry: { enabled: true, maxRetries: 6, baseDelayMs: 3000, maxAgentDelayMs: 60000 }`) explaining how to match provider 10–15m `flex` queue SLAs and ride through ~2.5m congestion bursts.
+
+### Changed
+- **Bronze engine-order telegraph emblem (`pi.image` & `README.md`)**: Switched `package.json` `"pi.image"` to the transparent 16:9 cast-bronze engine-order telegraph (`docs/assets/pi-gear-bronze-dial-16-9.png`) for crisp light/dark rendering on `pi.dev/packages/pi-gear`, featured the cropped telegraph emblem (`docs/assets/pi-gear-bronze-dial-cropped.png`) at the top of `README.md`, and shipped both images in the npm package tarball.
+
 ## [0.5.2] - 2026-12-08
 
 ### Added
@@ -65,7 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.4.0...v0.5.0
