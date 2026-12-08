@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-08
+
+### Fixed
+- **Encrypted-session pin vs. ZDR slip diagnosis (`slipCause: "pinned"`)**: When a user enables non-strict `/slow` inside an existing session that already has encrypted reasoning (`reasoning_details` / `thinkingSignature`) bound to another endpoint (e.g., `google-vertex/global`), `pi-gear` now reports `⚠︎ gear:slow · slipped→1× (pinned)` and guides the user cleanly to `/slow unlock` instead of falsely blaming `Google ZDR`. Softened non-strict `[non-ZDR]` spillover copy to reflect either ZDR or temporary capacity saturation, and added `"pinned"` to `RFC-0001`'s `PiServiceTierSlipCause`.
+
 ## [0.5.0] - 2026-12-08
 
 ### Added
@@ -52,7 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/jlumbroso/pi-gear/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/jlumbroso/pi-gear/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/jlumbroso/pi-gear/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/jlumbroso/pi-gear/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jlumbroso/pi-gear/compare/v0.1.0...v0.4.0
 [0.1.0]: https://github.com/jlumbroso/pi-gear/releases/tag/v0.1.0

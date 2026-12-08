@@ -10,6 +10,7 @@ import piGearExtension, {
 	buildHeaderPatch,
 	buildPayloadPatch,
 	buildSpilloverToastMessage,
+	classifyOpenRouterSlipCause,
 	classifyServedTier,
 	estimateCacheRebuildCostUsd,
 	evaluateRuleEligibility,
@@ -245,6 +246,7 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 		expect(zdrSlipToast).toContain("[non-ZDR]");
 		expect(zdrSlipToast).toContain("google-ai-studio/flex");
 		expect(zdrSlipToast).toContain("Google ZDR");
+		expect(zdrSlipToast).toContain("usually your Google ZDR privacy setting");
 		expect(zdrSlipToast).toContain("https://openrouter.ai/settings/privacy");
 		expect(zdrSlipToast).toContain('data_collection: "deny"');
 
@@ -360,6 +362,7 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 		);
 		expect(formatTelegraphBadge("fast", "default")).toBe("⚠︎ gear:fast · slipped→1× (busy)");
 		expect(formatTelegraphBadge("slow", "default", { slipCause: "zdr" })).toBe("⚠︎ gear:slow · slipped→1× (zdr)");
+		expect(formatTelegraphBadge("slow", "default", { slipCause: "pinned" })).toBe("⚠︎ gear:slow · slipped→1× (pinned)");
 		expect(formatTelegraphBadge("slow", "standard", { retrying: true })).toBe(
 			"⚠︎ gear:slow · slipped→1× (busy, retrying)",
 		);
@@ -463,6 +466,134 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 });
 
 describe("Regression tests", () => {
+	it("diagnoses existing Vertex-encrypted branch + non-strict /slow as slipped->1x (pinned) with /slow unlock guidance, never blaming ZDR (Graphite 4 2031 catch)", async () => {
+		// Regression (Graphite 4 dogfood catch, 2026-12-08): when Google ZDR is OFF, running non-strict
+		// /slow inside an existing session with Vertex reasoning_details fell back to Google ("google-vertex/global")
+		// due to Filter by Encrypted Payload Endpoint, yet pi-gear falsely emitted slipped->1x (zdr).
+		const eps = [
+			{ tag: "google-ai-studio/flex", provider_name: "Google AI Studio", service_tier: "flex", quantization: "unknown" },
+			{ tag: "google-vertex/global", provider_name: "Google", service_tier: null, quantization: "unknown" },
+		];
+		const zdrTags = ["google-vertex/global"];
+		expect(classifyOpenRouterSlipCause("slow", eps, zdrTags, true, "Google")).toBe("pinned");
+		expect(classifyOpenRouterSlipCause("slow", eps, zdrTags, false, "Google")).toBe("zdr");
+
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const statuses: Array<string | undefined> = [];
+		const notifications: Array<{ msg: string; level: string }> = [];
+		const turnEvents: any[] = [];
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		writeGearCache(
+			{
+				version: 1,
+				models: { "google/gemini-4-carbon": { fetchedAt: Date.now(), endpoints: eps } },
+				zdr: { fetchedAt: Date.now(), tagsByModel: { "google/gemini-4-carbon": zdrTags } },
+			},
+			cachePath,
+		);
+
+		piGearExtension(
+			{
+				events: {
+					emit(ch: string, data: any) {
+						if (ch === "pi:service-tier:turn") turnEvents.push(data);
+					},
+					on() {
+						return () => {};
+					},
+				},
+				registerFlag() {},
+				getFlag() {
+					return undefined;
+				},
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				appendEntry() {},
+			} as any,
+			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath: join(dir, "gear.json") },
+		);
+
+		const ctx = {
+			hasUI: true,
+			model: {
+				provider: "openrouter",
+				id: "google/gemini-4-carbon",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+			},
+			sessionManager: {
+				getBranch: () => [
+					{
+						type: "message",
+						message: {
+							role: "assistant",
+							content: [
+								{ type: "thinking", thinking: "...", thinkingSignature: '[{"type":"reasoning.encrypted","data":"abc"}]' },
+							],
+						},
+					},
+				],
+				getSessionId: () => "sess-carbon-existing",
+			},
+			getContextUsage: () => ({ tokens: 1000, contextWindow: 1_048_576, percent: 0.1 }),
+			ui: {
+				setStatus(_id: string, text: string | undefined) {
+					statuses.push(text);
+				},
+				notify(msg: string, level: string) {
+					notifications.push({ msg, level });
+				},
+			},
+		};
+
+		await handlers.get("session_start")![0]({}, ctx);
+		await commands.get("slow")!("", ctx);
+		await handlers.get("turn_start")![0]({}, ctx);
+		await handlers.get("before_provider_request")![0](
+			{
+				payload: {
+					model: "google/gemini-4-carbon",
+					messages: [
+						{ role: "user", content: "old" },
+						{
+							role: "assistant",
+							content: "prior",
+							reasoning_details: [{ type: "reasoning.encrypted", data: "vertex-blob" }],
+						},
+						{ role: "user", content: "now slow" },
+					],
+				},
+			},
+			ctx,
+		);
+		handlers.get("provider_stream_event")![0](
+			{
+				model: "google/gemini-4-carbon",
+				data: { provider: "Google", usage: { service_tier: "default" } },
+			},
+			ctx,
+		);
+		await handlers.get("message_end")![0](
+			{ type: "message_end", message: { role: "assistant", stopReason: "stop", timestamp: 1796700001000 } },
+			ctx,
+		);
+
+		expect(statuses.at(-1)).toBe("⚠︎ gear:slow · slipped→1× (pinned)");
+		expect(turnEvents[0]?.slipCause).toBe("pinned");
+		const toast = notifications.at(-1)?.msg ?? "";
+		expect(toast).toContain("encrypted reasoning is bound to Google");
+		expect(toast).toContain("/slow unlock");
+		expect(toast).not.toContain("Google ZDR");
+	});
+
 	it("excludes pi-openai-codex-fast custom providers from openai-direct surface matching (Prism 4 catch)", () => {
 		// Bug: p.startsWith("openai-") matched "openai-codex-fast" and "openai-codex-ultrafast"
 		// from the sibling pi-openai-codex-fast extension, injecting unwanted service_tier fields.

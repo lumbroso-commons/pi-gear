@@ -9,7 +9,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0005: Cross-endpoint encrypted reasoning portability and switchable provider preference
 
 - **Date**: 2026-12-08
-- **Iteration**: 5
+- **Iteration**: 6
 - **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Prism 4 (Gemini 4 Neon, `prism@pi-gear`)
 
@@ -180,6 +180,12 @@ The promise of `pi-gear` is to only require the human user to pay attention to w
 - Contributors: Jérémie Lumbroso, Prism 4 (Gemini 4 Neon).
 - Changes: Recorded live `/gear receipt` proof closing `Red-Team #2` (`google-ai-studio` multi-turn `cacheRead` parity) and validating `Option B` turn-1 switchable encryption-domain placement: `[normal]` `2.5k in + 290.9k cached (99.2%)` → `[slow]` `2.5k in + 291.3k cached (99.1%)`, sticker `$0.0545 → billed $0.0273 (0.500×, provider-verified)`, zero `/gear unlock` required, zero cache rebuild; archived screenshot at `docs/assets/2026-12-08-1521-prism-neon-seamless-flex-0500x-99-1-pct-cache-parity.png`.
 - Outcome: Remains `Implemented` (empirically verified in live production on Gemini 4 Neon).
+
+### Iteration 6 (2026-12-08)
+- Trigger: Graphite 4's three-seat natural experiment dogfood catch (`docs/inbox/2026-12-08-2031-graphite-to-pinion-dogfood-catch-false-zdr-toast-on-vertex-encrypted-session-pin.md`, `d02a27b`).
+- Contributors: Jérémie Lumbroso, Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Added `"pinned"` to `PiServiceTierSlipCause` (`src/index.ts` & `RFC-0001`), detected un-unlocked outbound `reasoning_details`/`thinkingSignature` paired with cross-provider fallback (`slipped→1× (pinned)` + `/slow unlock` guidance instead of falsely blaming `Google ZDR`), softened non-strict ZDR spillover wording, archived `docs/assets/pi-gear-slipped.png`, and shipped `v0.5.1`.
+- Outcome: Remains `Implemented` (`v0.5.1` hardened for mid-session installs).
 
 ---
 

@@ -40,7 +40,7 @@ export type CapabilitySupport = "supported" | "unsupported" | "unknown";
 
 export type PiServiceTier = "async" | "flex" | "standard" | "priority" | "ultrafast";
 export type PiServiceTierVerification = "idle" | "armed" | "engaged" | "slipped" | "unverified";
-export type PiServiceTierSlipCause = "busy" | "zdr" | "quota" | "unsupported" | "unknown";
+export type PiServiceTierSlipCause = "busy" | "zdr" | "pinned" | "quota" | "unsupported" | "unknown";
 
 export interface PiServiceTierStateEvent {
 	protocol: 1;
@@ -1975,10 +1975,83 @@ export function isZdrPrunedTier(
 	return { pruned: allTierNonZdr && hasZdrDefault, tierTags };
 }
 
+export function hasOutboundEncryptedReasoning(messages: unknown): boolean {
+	if (!Array.isArray(messages)) return false;
+	for (const rawMsg of messages) {
+		if (!rawMsg || typeof rawMsg !== "object" || Array.isArray(rawMsg)) continue;
+		const msg = rawMsg as Record<string, unknown>;
+		if (msg.role !== "assistant") continue;
+		if (Array.isArray(msg.reasoning_details) && msg.reasoning_details.length > 0) return true;
+		if (typeof msg.reasoning_opaque === "string" && msg.reasoning_opaque.length > 0) return true;
+	}
+	return false;
+}
+
+export function hasBranchEncryptedReasoning(branchEntries: ReadonlyArray<unknown>): boolean {
+	for (const raw of branchEntries) {
+		if (!raw || typeof raw !== "object") continue;
+		const entry = raw as Record<string, unknown>;
+		if (entry.type !== "message" || !entry.message || typeof entry.message !== "object") continue;
+		const msg = entry.message as Record<string, unknown>;
+		if (msg.role !== "assistant" || !Array.isArray(msg.content)) continue;
+		for (const block of msg.content) {
+			if (!block || typeof block !== "object") continue;
+			const b = block as Record<string, unknown>;
+			if (typeof b.thinkingSignature === "string" && b.thinkingSignature.includes("reasoning.encrypted")) {
+				return true;
+			}
+			if (typeof b.thoughtSignature === "string" && b.thoughtSignature.length > 0) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+export function classifyOpenRouterSlipCause(
+	gear: GearMode,
+	endpoints: OpenRouterEndpoint[] | undefined,
+	zdrTags: string[] | undefined,
+	hasEncryptedPin: boolean,
+	observedProvider?: string,
+): "busy" | "zdr" | "pinned" {
+	const tierTags = endpoints ? getTierEndpointTags(gear, endpoints) : [];
+	if (hasEncryptedPin && endpoints && tierTags.length > 0) {
+		const tierTagSet = new Set(tierTags);
+		const tierProviders = endpoints
+			.filter((ep) => ep.tag && tierTagSet.has(ep.tag) && ep.provider_name)
+			.map((ep) => ep.provider_name!.toLowerCase());
+		if (observedProvider) {
+			const obs = observedProvider.toLowerCase();
+			if (tierProviders.length > 0 && !tierProviders.includes(obs)) {
+				return "pinned";
+			}
+		} else {
+			const zdrSet = zdrTags ? new Set(zdrTags) : undefined;
+			const defaultProviders = endpoints
+				.filter((ep) => !ep.service_tier && ep.provider_name && (!zdrSet || (ep.tag && zdrSet.has(ep.tag))))
+				.map((ep) => ep.provider_name!.toLowerCase());
+			if (
+				tierProviders.length > 0 &&
+				defaultProviders.some((dp) => !tierProviders.includes(dp))
+			) {
+				return "pinned";
+			}
+		}
+	}
+	if (isZdrPrunedTier(gear, endpoints, zdrTags).pruned) return "zdr";
+	return "busy";
+}
+
 export function formatTelegraphBadge(
 	gear: GearMode,
 	servedTier?: string,
-	options?: { strict?: boolean; retrying?: boolean; aliasedDeployment?: string; slipCause?: "busy" | "zdr" },
+	options?: {
+		strict?: boolean;
+		retrying?: boolean;
+		aliasedDeployment?: string;
+		slipCause?: "busy" | "zdr" | "pinned";
+	},
 ): string | undefined {
 	if (gear === "normal") return undefined;
 	const strictTag = options?.strict ? " [strict]" : "";
@@ -2199,13 +2272,27 @@ export function buildSpilloverToastMessage(
 	servedTier: string,
 	endpoints?: OpenRouterEndpoint[],
 	zdrTags?: string[],
+	slipCause?: "busy" | "zdr" | "pinned",
+	observedProvider?: string,
 ): string {
 	const target = `${provider ?? "?"}/${modelId ?? "?"}`;
 	if (provider?.toLowerCase() === "openrouter") {
-		const { pruned, tierTags } = isZdrPrunedTier(activeGear, endpoints, zdrTags);
-		if (pruned) {
+		const tierTags = endpoints ? getTierEndpointTags(activeGear, endpoints) : [];
+		const tagsLabel = tierTags.length > 0 ? tierTags.join(", ") : `${activeGear} tier`;
+		if (slipCause === "pinned") {
+			const pinnedLabel = observedProvider ?? "the initial endpoint";
+			return [
+				`Note: This session's earlier encrypted reasoning is bound to ${pinnedLabel}, so OpenRouter stayed on standard (1×) instead of crossing to ${modelId ?? target}'s ${activeGear} endpoint (${tagsLabel}).`,
+				`Paths:`,
+				`  • Migrate this session onto ${activeGear}: /${activeGear} unlock (omits pre-unlock encrypted blobs outbound; saved history intact; 1-turn cache rebuild)`,
+				`  • Keep ${pinnedLabel} for this session: /gear normal (new sessions start switchable automatically)`,
+			].join("\n");
+		}
+		const { pruned, tierTags: zdrTierTags } = isZdrPrunedTier(activeGear, endpoints, zdrTags);
+		if (slipCause === "zdr" || pruned) {
 			const vendorZdrToggle = inferVendorZdrToggleLabel(modelId);
-			return `Note: ${modelId}'s ${activeGear} endpoints (${tierTags.join(", ")}) are [non-ZDR], and your ${vendorZdrToggle} privacy setting keeps them disabled — so the route served [ZDR] standard (1×). To allow ${activeGear} without enabling training or human review: turn ${vendorZdrToggle} OFF at https://openrouter.ai/settings/privacy (re-enforce per key: https://openrouter.ai/settings/guardrails); pi-gear keeps data_collection: "deny".`;
+			const listLabel = zdrTierTags.length > 0 ? zdrTierTags.join(", ") : tagsLabel;
+			return `Note: ${modelId}'s ${activeGear} endpoints (${listLabel}) are [non-ZDR], while OpenRouter served [ZDR] standard (1×) — usually your ${vendorZdrToggle} privacy setting (or temporary ${activeGear} pool saturation; run /${activeGear} strict to verify). To allow [non-ZDR] ${activeGear} without enabling training or human review: turn ${vendorZdrToggle} OFF at https://openrouter.ai/settings/privacy (re-enforce per key: https://openrouter.ai/settings/guardrails); pi-gear keeps data_collection: "deny".`;
 		}
 	}
 	return `Note: ${target}'s ${activeGear} pool was at capacity on this turn (served ${servedTier}, 1×). gear:${activeGear} remains armed for subsequent turns; run /gear probe to re-check capacity.`;
@@ -2497,7 +2584,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	let lastServedTier: string | undefined;
 	let activeAliasedDeployment: string | undefined;
 	let lastOrderedSwitchable: SwitchableProviderPreference | undefined;
-	let slipCause: "busy" | "zdr" = "busy";
+	let slipCause: "busy" | "zdr" | "pinned" = "busy";
 	let shownSpilloverToast = false;
 	let shownDriftToast = false;
 	let shownZdrPassiveNotice = false;
@@ -2507,6 +2594,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	let inAgentTurn = false;
 	let currentTurnServedTier: string | undefined;
 	let currentTurnSlipCause: PiServiceTierSlipCause | undefined;
+	let currentTurnObservedProvider: string | undefined;
+	let turnHasOutboundEncryptedPin = false;
 	let turnSeq = 0;
 	const peerActiveTiers = new Map<string, PiServiceTierStateEvent>();
 
@@ -2729,6 +2818,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		inAgentTurn = false;
 		currentTurnServedTier = undefined;
 		currentTurnSlipCause = undefined;
+		currentTurnObservedProvider = undefined;
+		turnHasOutboundEncryptedPin = false;
 		shownSpilloverToast = false;
 		shownDriftToast = false;
 		shownZdrPassiveNotice = false;
@@ -2946,9 +3037,19 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			const cache = surface === "openrouter" ? readGearCache(cachePath) : undefined;
 			const cachedEps = currentModel.id && cache ? cache.models[currentModel.id]?.endpoints : undefined;
 			const zdrTags = currentModel.id && cache?.zdr ? (cache.zdr.tagsByModel[currentModel.id] ?? []) : undefined;
-			const { pruned } =
-				surface === "openrouter" ? isZdrPrunedTier(activeGear, cachedEps, zdrTags) : { pruned: false };
-			slipCause = pruned ? "zdr" : "busy";
+			const branchHasEncrypted =
+				turnHasOutboundEncryptedPin ||
+				(unlockWatermark === undefined && !unlockPending && hasBranchEncryptedReasoning(ctx.sessionManager.getBranch()));
+			slipCause =
+				surface === "openrouter"
+					? classifyOpenRouterSlipCause(
+							activeGear,
+							cachedEps,
+							zdrTags,
+							branchHasEncrypted,
+							currentTurnObservedProvider,
+						)
+					: "busy";
 			if (inAgentTurn) {
 				currentTurnSlipCause = slipCause;
 			}
@@ -2984,6 +3085,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 						tier,
 						cachedEps,
 						zdrTags,
+						slipCause,
+						currentTurnObservedProvider,
 					),
 					"info",
 				);
@@ -3091,6 +3194,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		inAgentTurn = true;
 		currentTurnServedTier = undefined;
 		currentTurnSlipCause = undefined;
+		currentTurnObservedProvider = undefined;
 	});
 
 	pi.on("message_start", async (event) => {
@@ -3098,6 +3202,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			inAgentTurn = true;
 			currentTurnServedTier = undefined;
 			currentTurnSlipCause = undefined;
+			currentTurnObservedProvider = undefined;
 		}
 	});
 
@@ -3105,6 +3210,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		inAgentTurn = false;
 		currentTurnServedTier = undefined;
 		currentTurnSlipCause = undefined;
+		currentTurnObservedProvider = undefined;
 	});
 
 	pi.on("model_select", async (event, ctx) => {
@@ -3121,6 +3227,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		inAgentTurn = false;
 		currentTurnServedTier = undefined;
 		currentTurnSlipCause = undefined;
+		currentTurnObservedProvider = undefined;
+		turnHasOutboundEncryptedPin = false;
 		retryArmed = false;
 		slipCause = "busy";
 		shownSpilloverToast = false;
@@ -3178,7 +3286,9 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		if (inAgentTurn) {
 			currentTurnServedTier = undefined;
 			currentTurnSlipCause = undefined;
+			currentTurnObservedProvider = undefined;
 		}
+		turnHasOutboundEncryptedPin = false;
 		if (!event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
 			return undefined;
 		}
@@ -3296,6 +3406,9 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			} satisfies PiGearUnlockEvent);
 		}
 
+		const outboundMessages = detailed.payload?.messages ?? payloadObj.messages;
+		turnHasOutboundEncryptedPin = hasOutboundEncryptedReasoning(outboundMessages);
+
 		return detailed.payload;
 	});
 
@@ -3337,8 +3450,11 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		if (evModel && currentModel.id && evModel !== currentModel.id) return;
 
 		checkModelVersionDrift(event.data, ctx);
-		// ADR-0005 Carbon Catch C: passive chunk.provider observation on normal switchable preference
+		// ADR-0005 Carbon Catch C: passive chunk.provider observation
 		const observedProvider = extractStreamProvider(event.data);
+		if (observedProvider) {
+			currentTurnObservedProvider = observedProvider;
+		}
 		if (
 			activeGear === "normal" &&
 			observedProvider &&

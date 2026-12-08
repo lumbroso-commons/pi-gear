@@ -69,6 +69,7 @@ export type PiServiceTierVerification =
 export type PiServiceTierSlipCause =
   | "busy"        // Capacity / pool saturation spillover
   | "zdr"         // Privacy / Zero Data Retention filter excluded tier endpoints
+  | "pinned"      // Conversation contains prior encrypted reasoning bound to a different provider
   | "quota"       // Rate limit / usage credits / billing rejection (402/403/429/529)
   | "unsupported" // Model, plan, or host does not support requested tier
   | "unknown";
