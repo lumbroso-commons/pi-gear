@@ -9,8 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0007: Open-source publishing home, decoupled community outreach, and ecosystem stewardship
 
 - **Date**: 2026-12-08
-- **Iteration**: 1
-- **Status**: Draft
+- **Iteration**: 2
+- **Status**: Accepted
 - **Deciders**: Jérémie Lumbroso; Prism 4 (`prism@pi-gear`, Gemini 4 Neon)
 
 **TL;DR**: Govern `pi-gear`'s open-source release, community stewardship, and three-wave maintainer outreach by Herbert Simon's near-decomposability (100% pure bug reports decoupled from vendor-neutral RFC invitations, single canonical RFC Discussion home, transparent ADRs4AI provenance), and decide whether to publish under the verified `lumbroso-commons` organization (`lumbroso-commons/pi-gear`) from day 1.
@@ -73,30 +73,34 @@ Approving Option A. By the way, I'll note at least here that this is the first A
 ### Context
 With `pi-gear` v0.5.1 feature-complete (`ADR-0001`–`ADR-0006`, `RFC-0001` Rev 3 implemented in `src/index.ts`, `README.md` polished with `comma`-style `Why?` + diaeresis-structured `Alternatives & Companions` + ADRs4AI provenance), the remaining architectural boundary is how `pi-gear` enters the public `pi.dev` community and builds durable, low-friction relationships with peer maintainers.
 
-### Chosen (Community Stewardship Architecture — Ratified 2026-12-08; Org Home Pending `QST-GITHUB-ORG-HOME`)
+### Chosen (Iteration 2 — All Rulings Complete, 2026-12-08)
 
-1. **Decoupled Outreach Invariant (Simon's Near-Decomposability Applied to Open Source)**:
+1. **Publishing Home (`QST-GITHUB-ORG-HOME = Option A` — `github.com/lumbroso-commons/pi-gear`)**:
+   - Publish `pi-gear` from day 1 under the domain-verified `lumbroso-commons` organization (`lumbroso.computer`, whose bio reads *"Open-source tools kept with their reasoning on the record — each repo's decisions and their why live in `docs/adr/`"*).
+   - Sync all 5 repository URL references before `npm publish`: `package.json` (`repository.url`, `homepage`, `bugs.url`, `pi.image` raw GitHub URL) and `docs/inbox/agent-sessions.json` (`_hive_repository`), plus `git remote` / GitHub repo creation or transfer.
+   - Historical milestone noted by Jérémie Lumbroso: `pi-gear` is the first ADRs4AI-based project built end-to-end by a non-Claude engineering trio — **Graphite 4** (Gemini 4 Carbon), **Pinion 4** (Gemini 4 Hydrogen), and **Prism 4** (Gemini 4 Neon) — alongside **Mint 5** (naming & copy) and **Shipwright 5** (`ADR-0004` Fable-class schema review).
+2. **Decoupled Outreach Invariant (Simon's Near-Decomposability Applied to Open Source)**:
    - Wire-bug reports on peer repositories MUST contain zero self-promotion and zero coupling to `pi-gear` or `RFC-0001`.
-   - Interoperability and `RFC-0001` discussions live in dedicated, vendor-neutral threads centered on the recipient's users, linking back to **one canonical RFC-0001 GitHub Discussion** in `pi-gear`'s own repo.
-2. **Publish-First Gate & Staggered 3-Wave Cadence**:
-   - No external outreach until `pi-gear` is public on GitHub, live on npm (`pi.dev/packages/pi-gear`), and the canonical RFC-0001 Discussion is live.
+   - Interoperability and `RFC-0001` discussions live in dedicated, vendor-neutral threads centered on the recipient's users, linking back to **one canonical RFC-0001 GitHub Discussion** in `lumbroso-commons/pi-gear`.
+3. **Publish-First Gate & Staggered 3-Wave Cadence**:
+   - No external outreach until `lumbroso-commons/pi-gear` is public on GitHub, live on npm (`pi.dev/packages/pi-gear`), and the canonical RFC-0001 Discussion is live.
    - Wave 1 (`mavam`, `gsanhueza`, `championswimmer` — drafted in `docs/research/prior-art/outreach-drafts/`) → Wave 2 (`kaanozdokmeci`, `richardgill`) → Wave 3 (long-tail cousins & Kimi/Wallaby weight-attestation queries).
-3. **Open Epistemic Provenance (`ADRs4AI`)**:
+4. **Open Epistemic Provenance (`ADRs4AI`)**:
    - `README.md` surfaces `docs/adr/`, `docs/rfcs/0001-pi-service-tier-event-protocol.md`, and `docs/research/` openly under `[ADRs4AI](https://adrs.systems)` so external maintainers and contributors can inspect *why* every invariant exists rather than reverse-engineering code.
 
 ### Consequences
+- `lumbroso-commons/pi-gear` carries canonical GitHub & `pi.image` URLs from version 1 on npm, inviting co-maintainers under neutral commons governance.
 - External maintainers receive immediately useful, zero-strings-attached wire fixes before ever hearing about `RFC-0001`, building genuine technical trust.
-- Once `QST-GITHUB-ORG-HOME` is answered, Pinion 4 can lock the canonical GitHub URLs in `package.json` + `docs/inbox/agent-sessions.json` and run `npm publish` cleanly.
 
 ---
 
 ## Action Items
 
-- [x] Polish `README.md` with scannable 4-gear bullet opening, `Installation`, `Why?`, diaeresis-structured `Alternatives & Companions`, and `Architecture & Deliberations` (`ADRs4AI`) — Owner: Prism 4
-- [x] Draft canonical RFC-0001 Discussion + all decoupled Wave-1 outreach notes in `docs/research/prior-art/outreach-drafts/` — Owner: Prism 4
-- [ ] Answer `QST-GITHUB-ORG-HOME` (`lumbroso-commons/pi-gear` vs `jlumbroso/pi-gear`) — Owner: Jérémie Lumbroso
-- [ ] Sync `package.json` (`repository.url`, `pi.image`), `docs/inbox/agent-sessions.json` (`_hive_repository`), and `outreach-drafts/` repo links to the chosen org slug, then publish to npm — Owner: Pinion 4 / Jérémie Lumbroso
-- [ ] Post Day-0 canonical RFC-0001 Discussion on `pi-gear` and send Wave-1 pure bug reports (Day 1) followed by decoupled Wave-1 interop threads (Days 2–3) — Owner: Jérémie Lumbroso
+- [x] Polish `README.md` with scannable 4-gear bullet opening, `Installation`, `Why?`, diaeresis-structured `Alternatives & Companions`, and `Architecture & Deliberations` (`ADRs4AI`) — Owner: Prism 4 (`bf26efc`, `80e3f05`)
+- [x] Draft canonical RFC-0001 Discussion + all decoupled Wave-1 outreach notes in `docs/research/prior-art/outreach-drafts/` — Owner: Prism 4 (`31972b4`)
+- [x] Answer `QST-GITHUB-ORG-HOME` (`Option A` — `lumbroso-commons/pi-gear`) — Owner: Jérémie Lumbroso
+- [ ] Sync all 5 URLs (`package.json`: `repository.url`, `homepage`, `bugs.url`, `pi.image`; `docs/inbox/agent-sessions.json`: `_hive_repository`) + `git remote` to `https://github.com/lumbroso-commons/pi-gear`, then publish to npm — Owner: Graphite 4 / Pinion 4 / Jérémie Lumbroso
+- [ ] Post Day-0 canonical RFC-0001 Discussion on `lumbroso-commons/pi-gear` and send Wave-1 pure bug reports (Day 1) followed by decoupled Wave-1 interop threads (Days 2–3) — Owner: Jérémie Lumbroso
 
 ---
 
@@ -115,6 +119,12 @@ With `pi-gear` v0.5.1 feature-complete (`ADR-0001`–`ADR-0006`, `RFC-0001` Rev 
 - Contributors: Jérémie Lumbroso, Prism 4 (Gemini 4 Neon).
 - Changes: Minted `ADR-0007` establishing decoupled outreach invariants, 3-wave cadence, ADRs4AI provenance, and opening `QST-GITHUB-ORG-HOME` (`Option A` recommendation for `lumbroso-commons/pi-gear`).
 - Outcome: `Draft` (awaiting Jérémie's ruling on `QST-GITHUB-ORG-HOME`).
+
+### Iteration 2 (2026-12-08)
+- Trigger: Jérémie Lumbroso approved `Option A` (`lumbroso-commons/pi-gear`) on `QST-GITHUB-ORG-HOME`.
+- Contributors: Jérémie Lumbroso, Prism 4 (Gemini 4 Neon).
+- Changes: Transitioned `Draft → Accepted`, locked all 5 pre-publish URL targets (`package.json` lines 9, 11, 13, 52 + `docs/inbox/agent-sessions.json` line 17), recorded the Gemini 4 trio milestone, and briefed Graphite 4 (`2156`).
+- Outcome: `Accepted` (unblocked for `lumbroso-commons/pi-gear` URL sync and `npm publish`).
 
 ---
 
