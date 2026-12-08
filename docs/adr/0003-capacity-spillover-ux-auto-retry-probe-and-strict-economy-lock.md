@@ -9,7 +9,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0003: Capacity spillover UX, automatic per-turn retry, `/gear probe`, and strict economy lock
 
 - **Date**: 2026-12-08
-- **Iteration**: 5
+- **Iteration**: 6
 - **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`)
 
@@ -165,6 +165,12 @@ When a capability-verified gear (`slow`, `fast`, `async`) receives `default` / `
 - Contributors: Mint 5 (Claude Fable 5), Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Resolved `QST-CAPACITY-PROBE` (`probe` on marquee, `retry` kept forever as alias), separated armed vs. engaged label vocabulary, added `slipped→1× (zdr)` vs. `(busy)` cause slot, and applied all four paste-ready rewrites + monochrome glyph polish (`0fb0d6c` follow-up).
 - Outcome: Remains `Implemented` (`QST-CAPACITY-PROBE` naming item closed).
+
+### Iteration 6 (2026-12-08)
+- Trigger: Live `consulate-graphite-seat` `google-ai-studio/flex` burst shedding (`Provider finish_reason: error (native_finish_reason: MALFORMED_RESPONSE)` with `in=0, cost=$0.00`, followed 20s later by `99.6%` `cacheRead` successes) — brief `docs/inbox/2026-12-08-2305-...md`.
+- Contributors: Jérémie Lumbroso, Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Added `economy_stream_preempted` (`stream_preempted`) detection & calm recovery guidance in `src/index.ts` (`parseOpenRouterErrorMessage`, `formatFriendlyOpenRouterError`, `message_end`) for `slow`/`async` turns, plus regression test in `tests/gear.test.ts` (`v0.5.2`).
+- Outcome: Remains `Implemented` (`v0.5.2` hardened for transient economy-stream shedding).
 
 ---
 

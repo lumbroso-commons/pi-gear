@@ -293,6 +293,7 @@ export interface GearIncidentRecord {
 		| "strict_zdr_blocked"
 		| "strict_encrypted_payload_pinned"
 		| "strict_capacity_blocked"
+		| "economy_stream_preempted"
 		| "model_drift";
 	provider: string;
 	surface?: SurfaceId;
@@ -2129,15 +2130,29 @@ function fmtPerMillion(perToken: string | undefined): string {
 
 export interface ParsedOpenRouterError {
 	status?: number;
-	kind: "zdr" | "encrypted_payload_pinned" | "guardrail" | "capacity";
+	kind: "zdr" | "encrypted_payload_pinned" | "stream_preempted" | "guardrail" | "capacity";
 	message: string;
 	configureUrl?: string;
 	pinnedProviderSlug?: string;
 	reasons: string[];
 }
 
-export function parseOpenRouterErrorMessage(raw: string | undefined): ParsedOpenRouterError | undefined {
+const STREAM_PREEMPTION_RE = /MALFORMED_RESPONSE|returned an empty response|stopped before completing/i;
+
+export function parseOpenRouterErrorMessage(
+	raw: string | undefined,
+	gear?: GearMode,
+): ParsedOpenRouterError | undefined {
 	if (!raw) return undefined;
+	const isEconomyGear = gear === "slow" || gear === "async";
+	if (isEconomyGear && STREAM_PREEMPTION_RE.test(raw)) {
+		return {
+			kind: "stream_preempted",
+			message: raw,
+			reasons: ["economy_stream_preempted"],
+		};
+	}
+
 	const braceIdx = raw.indexOf("{");
 	if (braceIdx < 0) return undefined;
 	const prefix = raw.slice(0, braceIdx);
@@ -2240,7 +2255,7 @@ export function formatFriendlyOpenRouterError(
 	incidentCode: string,
 	tierEndpointTags?: string[],
 ): string | undefined {
-	const parsed = parseOpenRouterErrorMessage(rawErrorMessage);
+	const parsed = parseOpenRouterErrorMessage(rawErrorMessage, gear);
 	if (!parsed) return undefined;
 
 	const gearLabel = `gear:${gear}${strict ? " [strict]" : ""}`;
@@ -2248,6 +2263,16 @@ export function formatFriendlyOpenRouterError(
 	const endpointHint = tierEndpointTags && tierEndpointTags.length > 0 ? ` (${tierEndpointTags.join(", ")})` : "";
 	const relaxCmd = strict && gear !== "normal" ? `/${gear} nostrict · /gear normal` : "/gear normal";
 	const vendorZdrToggle = inferVendorZdrToggleLabel(modelId);
+
+	if (parsed.kind === "stream_preempted") {
+		return [
+			`⚠︎ gear:${gear} stream interrupted: upstream economy pool dropped the stream during congestion (MALFORMED_RESPONSE · unbilled $0.00).`,
+			`Paths:`,
+			`  • Send a short follow-up to continue in ${gear} (pool typically recovers once the burst clears)`,
+			`  • Or shift to standard if latency binds: /gear normal`,
+			`Incident ${incidentCode} logged.`,
+		].join("\n");
+	}
 
 	if (parsed.kind === "zdr") {
 		const privacyUrl = parsed.configureUrl ?? "https://openrouter.ai/settings/privacy";
@@ -3558,7 +3583,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
 			if (surface !== "openrouter") return undefined;
 
-			const parsed = parseOpenRouterErrorMessage(assistantMsg.errorMessage);
+			const parsed = parseOpenRouterErrorMessage(assistantMsg.errorMessage, activeGear);
 			if (!parsed) return undefined;
 
 			const cachedEps = currentModel.id ? readGearCache(cachePath).models[currentModel.id]?.endpoints : undefined;
@@ -3570,7 +3595,9 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 							? "strict_zdr_blocked"
 							: parsed.kind === "encrypted_payload_pinned"
 								? "strict_encrypted_payload_pinned"
-								: "strict_capacity_blocked",
+								: parsed.kind === "stream_preempted"
+									? "economy_stream_preempted"
+									: "strict_capacity_blocked",
 					provider: currentModel.provider ?? "openrouter",
 					surface,
 					modelId: currentModel.id ?? "?",

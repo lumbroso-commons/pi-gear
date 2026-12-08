@@ -469,6 +469,93 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 });
 
 describe("Regression tests", () => {
+	it("rewrites transient MALFORMED_RESPONSE / empty-stream drops on slow/async into calm unbilled $0.00 preemption guidance", async () => {
+		// Regression (Graphite 4 live flex burst, 2026-12-08): AI Studio flex burst dropped streams with
+		// `Provider finish_reason: error (native_finish_reason: MALFORMED_RESPONSE)` (in=0, cost=$0.00).
+		const rawErr = "Provider finish_reason: error (native_finish_reason: MALFORMED_RESPONSE)";
+		const formatted = formatFriendlyOpenRouterError(
+			rawErr,
+			"slow",
+			false,
+			"google/gemini-4-carbon",
+			"PREM1234",
+		);
+		expect(formatted).toContain("upstream economy pool dropped the stream during congestion");
+		expect(formatted).toContain("MALFORMED_RESPONSE · unbilled $0.00");
+		expect(formatted).toContain("/gear normal");
+		expect(formatted).toContain("Incident PREM1234");
+		// Does not hijack non-economy normal gear errors
+		expect(
+			formatFriendlyOpenRouterError(rawErr, "normal", false, "google/gemini-4-carbon", "PREM1234"),
+		).toBeUndefined();
+
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const notifications: Array<{ msg: string; level: string }> = [];
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		const errorsPath = join(dir, "gear-errors.jsonl");
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-carbon": {
+						fetchedAt: Date.now(),
+						endpoints: [{ tag: "google-ai-studio/flex", service_tier: "flex", quantization: "unknown" }],
+					},
+				},
+			},
+			cachePath,
+		);
+		piGearExtension(
+			{
+				registerFlag() {},
+				getFlag() {
+					return undefined;
+				},
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				appendEntry() {},
+			} as any,
+			{ cachePath, errorsPath, configPath: join(dir, "gear.json") },
+		);
+		const ctx = {
+			hasUI: true,
+			model: {
+				provider: "openrouter",
+				id: "google/gemini-4-carbon",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+			},
+			sessionManager: { getBranch: () => [] },
+			getContextUsage: () => ({ tokens: 1000, contextWindow: 1_048_576, percent: 0.1 }),
+			ui: {
+				setStatus() {},
+				notify(msg: string, level: string) {
+					notifications.push({ msg, level });
+				},
+			},
+		};
+		await handlers.get("session_start")![0]({}, ctx);
+		await commands.get("slow")!("", ctx);
+		const res = await handlers.get("message_end")![0](
+			{
+				type: "message_end",
+				message: { role: "assistant", stopReason: "error", errorMessage: "returned an empty response" },
+			},
+			ctx,
+		);
+		expect(res?.message?.errorMessage).toContain("upstream economy pool dropped the stream");
+		expect(readFileSync(errorsPath, "utf8")).toContain("economy_stream_preempted");
+		expect(notifications.some((n) => n.msg.includes("MALFORMED_RESPONSE · unbilled $0.00"))).toBe(true);
+	});
+
 	it("detects Anthropic reasoning.text.signature (Amazon Bedrock <-> anthropic/fast) and ignores unsigned reasoning.summary", async () => {
 		// Bug (Graphite 4 catch, 2026-12-08): Anthropic on OpenRouter uses type:"reasoning.text" with
 		// a cryptographic .signature (not "reasoning.encrypted"), while unsigned "reasoning.summary" is NOT pinned.

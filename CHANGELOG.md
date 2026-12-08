@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-08
+
+### Added
+- **Friendly economy-stream preemption UX (`MALFORMED_RESPONSE`)**: When `slow` or `async` turns encounter transient upstream economy-pool stream drops (`MALFORMED_RESPONSE`, `"returned an empty response"`, `"stopped before completing"`), `pi-gear` logs an `economy_stream_preempted` incident code and rewrites the error into calm recovery guidance (send a short follow-up or shift to `/gear normal`, noting `$0.00` unbilled) instead of raw provider failure jargon.
+
+### Fixed
+- **npm OIDC Trusted Publisher alignment**: Normalized `package.json` `repository.url` (`git+https://github.com/lumbroso-commons/pi-gear.git`) and removed `registry-url` from `.github/workflows/release.yml` so `actions/setup-node@v4` does not inject a conflicting `_authToken` `.npmrc` stub ahead of `npm publish --provenance`.
+
 ## [0.5.1] - 2026-12-08
 
 ### Fixed
@@ -57,7 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.1.0...v0.4.0
