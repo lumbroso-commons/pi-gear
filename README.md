@@ -5,7 +5,8 @@ Universal cost-versus-time gearbox for the [Pi coding agent](https://pi.dev) (`@
 ## Two Ideas in One Instrument
 
 1. **The Gearbox (downshift for torque, upshift for speed)**: Four discrete gears of the *same* model mind — no swapping brains mid-conversation. Downshift to `/slow` (`/gear slow`) when leaving an agent running overnight to get **twice the work per dollar**; upshift to `/fast` (`/gear fast`) when interactive latency binds. *(Note: on OpenRouter, shifting between `normal` and `slow` mid-session when `flex` is served by a different upstream sub-provider incurs a one-turn prompt-cache rebuild before locking into 50%-off cached rates — downshifting at the start of a long run avoids that miss.)*
-2. **The Engine-Order Telegraph (requested vs. served)**: On an 1870s ship's bridge, the brass engine-order telegraph had two pointers on the same dial — the handle the bridge rang down, and the reply pointer the engine room answered back with to confirm what actually engaged. Providers shed tier requests when capacity is full; `pi-gear` reads the response stream and headers on every turn and tells you truthfully in the footer whether **the gear engaged** (`⚙️ gear:slow · engaged (flex -50%)`) or **the gear slipped** (`⚠️ gear slipped: slow → served default`).
+2. **The Engine-Order Telegraph (requested vs. served)**: On an 1870s ship's bridge, the brass engine-order telegraph had two pointers on the same dial — the handle the bridge rang down, and the reply pointer the engine room answered back with to confirm what actually engaged. Providers shed tier requests when capacity is full; `pi-gear` reads the response stream and headers on every turn and tells you truthfully in the footer whether **the gear engaged** (`⚙️ gear:slow · engaged (flex -50%)`) or **the gear slipped** due to temporary upstream pool saturation (`⚠️ gear:slow · slipped→1× (busy)`). A capacity slip never disarms your gear — subsequent turns keep requesting your chosen tier automatically.
+3. **Session Identity Invariant (No Model Switching — Ever)**: Every session is an individual mind bound to its active model. `pi-gear` never swaps models or suggests switching models when a gear is unsupported — instead, it verifies per-model capabilities upfront (static baseline + just-in-time OpenRouter endpoint cache at `~/.pi/agent/gear-cache.json`) and refuses unsupported shifts with an 8-character incident code (`~/.pi/agent/gear-errors.jsonl`).
 
 ## The Four Gears (Vendor-Neutral Functional Taxonomy)
 
@@ -20,13 +21,13 @@ Rather than exposing vendor marketing names (`flex`, `nitro`, `priority`, `turbo
 
 *(Also supports `/gear ultrafast` on eligible OpenAI / OpenRouter models.)*
 
-## Commands & CLI Flag
+## Commands & CLI Flags
 
-- **`/slow`** — Toggle **`slow` (50% off)** on or off for this session
-- **`/fast`** — Toggle **`fast` (priority)** on or off for this session
-- **`/async`** — Toggle **`async` (overnight freight)** on or off for this session
-- **`/gear [async | slow | normal | fast | ultrafast | status | off]`** — Shift gear, or run `/gear status` to inspect live OpenRouter tier endpoints and per-million-token pricing for your active model
-- **`pi --gear slow`** — Start a Pi process directly in a chosen gear
+- **`/slow [strict]`** — Toggle **`slow` (50% off)** on or off for this session
+- **`/fast [strict]`** — Toggle **`fast` (priority)** on or off for this session
+- **`/async [strict]`** — Toggle **`async` (overnight freight)** on or off for this session
+- **`/gear [async | slow | normal | fast | ultrafast | strict | nostrict | retry | status | off]`** — Shift gear, toggle `strict` mode (`allow_fallbacks: false` on OpenRouter across any non-normal gear), run `/gear retry` to re-check capacity on demand, or run `/gear status` to inspect live OpenRouter tier endpoints and per-million-token pricing for your active model
+- **`pi --gear slow [--strict] [--auto-retry]`** — Start a Pi process directly in a chosen gear (with optional strict lock and active-retrying footer indicator)
 
 ### Built-in Safeguards
 - **OpenRouter daily-cap pre-authorization guard**: Large-window models (e.g., `google/gemini-4-carbon` with a ~938k max output ceiling) can fail OpenRouter's upfront `max_tokens × rate` balance check on `flex`/`priority`/`ultrafast` routes with HTTP `402` unless bounded; `pi-gear` automatically caps unbounded `max_tokens` to a generous `65,536` per-turn ceiling when a non-normal gear is engaged.

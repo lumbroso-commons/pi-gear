@@ -9,8 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0002: Session-identity invariant (no model switching) and per-model gear capability checks
 
 - **Date**: 2026-12-07
-- **Iteration**: 2
-- **Status**: Accepted
+- **Iteration**: 3
+- **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Graphite 4 (Gemini 4 Carbon, `graphite@consulate`)
 
 **TL;DR**: A session is an individual mind — `pi-gear` must never switch models or suggest switching models mid-session when a gear is unavailable, and must instead verify and report gear support (`slow`/`flex`, `fast`/`priority`, `async`/batch) for the active model itself.
@@ -109,7 +109,7 @@ Yes, Option A. We should cache the latest version as a static backup, but also f
 - [x] Answer `QST-UNSUPPORTED-GEAR-UX` and `QST-CAPABILITY-SOURCE` — Owner: Jérémie Lumbroso (commit `21fa717`)
 - [x] Draft cross-provider tier equivalence research prompt (`docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt.md`) — Owner: Pinion 4
 - [ ] Review `ADR-0002` and incorporate findings once deep-research results land — Owner: Graphite 4 / Pinion 4
-- [ ] Implement per-model static baseline + just-in-time local cache (`~/.pi/agent/gear-cache.json`), truthful shift refusal with 8-char base32 report codes, and anti-model-switching guard tests in `tests/gear.test.ts` — Owner: Pinion 4 / Graphite 4
+- [x] Implement per-model static baseline + just-in-time local cache (`~/.pi/agent/gear-cache.json`), truthful shift refusal with 8-char base32 report codes, and anti-model-switching guard tests in `tests/gear.test.ts` — Owner: Pinion 4 / Graphite 4
 
 ---
 
@@ -134,6 +134,12 @@ Yes, Option A. We should cache the latest version as a static backup, but also f
 - Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Recorded Option A rulings in `Decision` (including 8-char base32 self-report codes per `pneumatic` ADR-0033 and just-in-time non-eager local capability caching), checked validation, and linked the newly drafted `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt.md`.
 - Outcome: `Draft → Accepted` (pending implementation and deep-research verification).
+
+### Iteration 3 (2026-12-08)
+- Trigger: Implementation pass of `ADR-0002` + `ADR-0003` in `src/index.ts` and `tests/gear.test.ts`, paired with live Anthropic/OpenRouter/Google documentation verification.
+- Contributors: Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Implemented static capability baseline (fixing Anthropic's retired Opus 4.6–4.8 `fast` mode, removing invalid Anthropic `service_tier: "priority"`, adding `anthropic-beta: fast-mode-2026-02-01` for `claude-opus-5` and `usage.speed` extraction), JIT OpenRouter `/endpoints` cache (`~/.pi/agent/gear-cache.json`), 8-char base32 incident logging (`~/.pi/agent/gear-errors.jsonl`), and anti-model-switching tests.
+- Outcome: `Accepted → Implemented` (pending deep-research verification sweep).
 
 ---
 

@@ -9,8 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0003: Capacity spillover UX, automatic per-turn retry, `/gear probe`, and strict economy lock
 
 - **Date**: 2026-12-08
-- **Iteration**: 2
-- **Status**: Accepted
+- **Iteration**: 3
+- **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`)
 
 **TL;DR**: Clarify in the telegraph footer and first-slip toast that a `"gear slipped"` event on a capability-verified gear is temporal upstream capacity spillover (with automatic per-turn retry), and decide whether to add on-demand `/gear probe` and an opt-in `--strict` economy lock (`allow_fallbacks: false`).
@@ -121,7 +121,7 @@ When a capability-verified gear (`slow`, `fast`, `async`) receives `default` / `
 - [ ] Consult Mint 5 (via `consulate` / HQ) on `/gear retry` vs. `/gear probe` naming (`QST-CAPACITY-PROBE`) — Owner: Graphite 4 / Pinion 4
 - [ ] Peer-review `ADR-0003` Iteration 2 rulings — Owner: Graphite 4
 - [x] Answer `ADR-0003` questions — Owner: Jérémie Lumbroso (commit `fb66c4a`)
-- [ ] Implement `ADR-0002` + `ADR-0003` together in `src/index.ts`, sync `~/.pi/agent/extensions/pi-gear.ts` (commit in `~/.pi`), and add Vitest regression tests (`tests/gear.test.ts`) — Owner: Pinion 4 / Graphite 4
+- [x] Implement `ADR-0002` + `ADR-0003` together in `src/index.ts`, sync `~/.pi/agent/extensions/pi-gear.ts` (commit in `~/.pi`), and add Vitest regression tests (`tests/gear.test.ts`) — Owner: Pinion 4 / Graphite 4
 
 ---
 
@@ -146,6 +146,12 @@ When a capability-verified gear (`slow`, `fast`, `async`) receives `default` / `
 - Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Recorded Option A rulings in `Decision` (truthful `retrying` display only when active, `/gear retry` vs. `probe` queued for Mint 5, and uniform `strict` support across all non-normal gears), updated `Action Items` and `Validation`.
 - Outcome: `Draft → Accepted` (pending Mint 5 naming check on `retry`/`probe` and v0.2.0 implementation).
+
+### Iteration 3 (2026-12-08)
+- Trigger: Implementation pass of `ADR-0002` + `ADR-0003` in `src/index.ts`, `tests/gear.test.ts`, and `~/.pi/agent/extensions/pi-gear.ts`.
+- Contributors: Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Implemented `slipped→1× (busy[, retrying])` telegraph formatting, one-time spillover toast, `/gear retry` (alias `probe`), uniform `strict` mode (`provider.allow_fallbacks: false`) across all non-normal gears, `--strict` / `--auto-retry` flags, and end-to-end spillover regression test.
+- Outcome: `Accepted → Implemented` (pending Mint 5 naming check on `/gear retry` vs. `/gear probe`).
 
 ---
 

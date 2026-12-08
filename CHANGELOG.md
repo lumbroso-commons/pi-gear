@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **No-model-switching capability guard & JIT cache (`ADR-0002`)**: Refuses gears known unsupported by the active `(provider, modelId)` without ever suggesting a model switch, logs an 8-char RFC-4648 base32 incident code to `~/.pi/agent/gear-errors.jsonl`, and caches just-in-time OpenRouter `/endpoints` lookups in `~/.pi/agent/gear-cache.json`.
+- **Uniform `strict` economy/SLA lock (`ADR-0003`)**: Supports `/gear <mode> strict`, `/slow strict`, `/fast strict`, `/async strict`, and `--strict` (disallowing OpenRouter fallbacks via `provider.allow_fallbacks: false` across all non-normal gears).
+- **On-demand `/gear retry` (alias `probe`) & spillover UX (`ADR-0003`)**: Clarifies upstream capacity spillover in the footer (`slipped→1× (busy)` and conditional `retrying` via `/gear retry` / `--auto-retry`), shows a one-time explanatory spillover toast, and keeps `activeGear` armed across slipped turns.
+- **Anthropic `fast` mode accuracy**: Updates Anthropic `speed: "fast"` eligibility (`claude-opus-5-5`, `claude-fable-5-2`, `claude-mythos-5-2`, `claude-opus-5` with `anthropic-beta: fast-mode-2026-02-01`), reads `usage.speed` in the telegraph, and drops invalid `service_tier: "priority"` / retired Opus 4.6–4.8 `fast` mappings.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added
