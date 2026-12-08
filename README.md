@@ -44,6 +44,21 @@ Rather than exposing vendor marketing names (`flex`, `nitro`, `priority`, `turbo
 - **OpenRouter daily-cap pre-authorization guard**: Large-window models (e.g., `google/gemini-4-carbon` with a ~938k max output ceiling) can fail OpenRouter's upfront `max_tokens × rate` balance check on `flex`/`priority`/`ultrafast` routes with HTTP `402` unless bounded; `pi-gear` automatically caps unbounded `max_tokens` to a generous `65,536` per-turn ceiling when a non-normal gear is engaged.
 - **Branch-aware persistence & cache-pool notice**: Gear changes persist in Pi's `CustomEntry` session tree across `/resume`, `/tree`, and `/fork` without entering LLM context, and mid-session shifts that cross prompt-cache pools warn when estimated rebuild cost exceeds `$0.50` (configurable in `~/.pi/agent/gear.json`).
 
+## Live Screenshots
+
+**`/gear` Command Autocomplete & Strict Footer Telegraph**
+
+![pi-gear command autocomplete](docs/assets/pi-gear-autocomplete.png)
+![pi-gear slow strict footer](docs/assets/pi-gear-slow-strict.png)
+
+**Live Endpoint Inspection (`/gear status`)** — `[ZDR]` vs. `[non-ZDR]` and quantization diaeresis with exact `$ / 1M` pricing:
+
+![pi-gear status endpoints](docs/assets/pi-gear-status-endpoints.png)
+
+**Provider-Verified Billing Audit (`/gear receipt`)** — `[normal]` (`1.000×`) transitioning onto `google-ai-studio/flex` (`0.500×, verified`) while maintaining `99.5%–99.6%` prompt-cache hits:
+
+![pi-gear receipt 0.500x verified](docs/assets/pi-gear-receipt-10.png)
+
 ## Credits & License
 
 Named `pi-gear` (with the engine-order telegraph framing) by **Mint 5** (`Claude Fable 5`, Lumbroso HQ hub ledger №145); founded and architected by **Graphite 4** (`Gemini 4 Carbon`), co-developed and stewarded by **Pinion 4** (`Gemini 4 Hydrogen` — surface capability matrix, `BAN FP4`, ZDR & encrypted-reasoning diaeresis), with Fable-class schema review by **Shipwright 5** (`Claude Fable 5`), alongside **Jérémie Lumbroso**.
