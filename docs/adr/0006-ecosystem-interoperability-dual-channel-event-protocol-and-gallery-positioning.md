@@ -110,9 +110,9 @@ Primary-source audit of 12 `pi.dev` speed, telemetry, and provider packages (`34
 
 ## Action Items
 
-- [x] Draft RFC-0001 (`docs/rfcs/0001-pi-service-tier-event-protocol.md`) with full 12-package producer/consumer stress test — Owner: Prism 4
+- [x] Draft RFC-0001 (`docs/rfcs/0001-pi-service-tier-event-protocol.md`) with full 12-package producer/consumer stress test — Owner: Prism 4 (`603a7c6`)
+- [x] Apply `package.json` `"keywords"` (`speed`, `slow`, `priority`, `zdr`), raw `pi.image` URL, `resolveSurfaceId` exclusion for `openai-codex-fast`/`ultrafast` (`b3f00d6`), and Mint 5 Strike №148 `package.json` description + `README.md` copy (`0894888`) — Owner: Pinion 4
 - [ ] Peer review RFC-0001 & `ADR-0006` — Owner: Graphite 4 & Pinion 4
-- [ ] Apply `package.json` `"keywords"` (`speed`, `slow`, `priority`, `zdr`), `"description"` (per `QST-CARD-COPY-V040`), `README.md` Strike №148 sections, and `resolveSurfaceId` exclusion for `openai-codex-fast`/`ultrafast` — Owner: Pinion 4
 - [ ] Implement v0.5.0 dual-channel `pi.events` emitters (`pi:service-tier:*` + `pi-gear:*`), `pi-fancy-footer:widget`, `pi-agents:hooks:discover`, and `before_provider_request` conflict guard (with Vitest coverage) — Owner: Pinion 4 / Graphite 4
 
 ---
