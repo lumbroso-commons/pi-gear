@@ -463,6 +463,15 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 });
 
 describe("Regression tests", () => {
+	it("excludes pi-openai-codex-fast custom providers from openai-direct surface matching (Prism 4 catch)", () => {
+		// Bug: p.startsWith("openai-") matched "openai-codex-fast" and "openai-codex-ultrafast"
+		// from the sibling pi-openai-codex-fast extension, injecting unwanted service_tier fields.
+		expect(resolveSurfaceId("openai-codex")).toBe("openai-direct");
+		expect(resolveSurfaceId("openai-codex-fast")).toBeUndefined();
+		expect(resolveSurfaceId("openai-codex-ultrafast")).toBeUndefined();
+		expect(applyGearPayloadPatch({ model: "gpt-5" }, "fast", "openai-codex-fast", "gpt-5")).toBeUndefined();
+	});
+
 	it("clamps max_tokens to 32,768 on google-ai-studio standard so OpenRouter never disqualifies switchable normal (Carbon Catch A)", () => {
 		// Bug (ADR-0005 Catch A): google/gemini-4-carbon's google-ai-studio standard endpoint has
 		// max_completion_tokens=32768. Sending max_tokens=65536 alongside provider.order=["google-ai-studio"]

@@ -385,7 +385,10 @@ export function resolveSurfaceId(
 		if (u.includes("amazonaws.com") || u.includes("aws")) return "claude-platform-aws";
 		return "anthropic-direct";
 	}
-	if (p === "openai" || p === "openai-codex" || p.startsWith("openai-")) return "openai-direct";
+	if (p === "openai" || p === "openai-codex") return "openai-direct";
+	if (p.startsWith("openai-") && p !== "openai-codex-fast" && p !== "openai-codex-ultrafast") {
+		return "openai-direct";
+	}
 	if (p === "deepseek") return "deepseek-direct";
 	if (p === "xai") return "xai";
 	if (p === "groq") return "groq";

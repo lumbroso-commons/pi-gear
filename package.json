@@ -18,7 +18,11 @@
     "openrouter",
     "anthropic",
     "openai",
-    "gemini"
+    "gemini",
+    "speed",
+    "slow",
+    "priority",
+    "zdr"
   ],
   "files": [
     "src/",
@@ -38,7 +42,7 @@
     "extensions": [
       "./src/index.ts"
     ],
-    "image": "./assets/banner.png"
+    "image": "https://raw.githubusercontent.com/jlumbroso/pi-gear/main/assets/banner.png"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
