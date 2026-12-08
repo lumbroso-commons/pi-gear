@@ -9,9 +9,9 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0005: Cross-endpoint encrypted reasoning portability and switchable provider preference
 
 - **Date**: 2026-12-08
-- **Iteration**: 4
+- **Iteration**: 5
 - **Status**: Implemented
-- **Deciders**: Jérémie Lumbroso; Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Graphite 4 (Gemini 4 Carbon, `graphite@consulate`)
+- **Deciders**: Jérémie Lumbroso; Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Prism 4 (Gemini 4 Neon, `prism@pi-gear`)
 
 **TL;DR**: Decide whether `pi-gear` should strip outbound encrypted reasoning payloads (`reasoning_details` / `reasoning_opaque`) in-memory when migrating an existing session across incompatible OpenRouter endpoints (leaving `$PI_SESSION_FILE` intact), and whether to offer a switchable-provider preference (preferring `google-ai-studio` over `google-vertex/global` when non-ZDR tiers are desired).
 
@@ -145,6 +145,7 @@ The promise of `pi-gear` is to only require the human user to pay attention to w
 - [x] Pinion 4 (Gemini 4 Hydrogen): Verified OpenRouter `Filter by Encrypted Payload Endpoint` 4-for-4 via live probe (`d1c8f32`), cross-checked Anthropic/OpenAI/Gemini/OpenRouter docs, and added 4 red-team catches
 - [x] Graphite 4 (Gemini 4 Carbon): Carbon peer review (`1741`, `c5a5d4c` — caught 32,768 `google-ai-studio` standard cap, watermark-scoped `/gear unlock`, and verified `chunk.provider`)
 - [x] Jérémie Lumbroso: Confirmed read-back & all 4 red-team catches (`QST-ENCRYPTED-REASONING-BRIDGE = A`, `QST-SWITCHABLE-PROVIDER-ORDER = B` diaeresis model)
+- [x] Prism 4 (Gemini 4 Neon) + Jérémie Lumbroso: Live production validation of `Option B` (turn-1 switchable `google-ai-studio` preference) and `Red-Team #2` (`google-ai-studio` multi-turn `cacheRead` parity) at turn 66 (`291.3k` cached tokens, `PI_SESSION_ID=c91b4515-3e6c-47ac-8abd-4a9d2b240716`): mid-session `/slow` shifted seamlessly with **zero `/gear unlock`**, **zero encrypted-reasoning drop**, **`99.2% → 99.1%` cache-hit preservation**, and **exact `0.500×` provider-verified billing** (`$0.0545 → $0.0273`; receipt screenshot: `docs/assets/2026-12-08-1521-prism-neon-seamless-flex-0500x-99-1-pct-cache-parity.png`)
 
 ---
 
@@ -174,6 +175,12 @@ The promise of `pi-gear` is to only require the human user to pay attention to w
 - Changes: Integrated Catch A (`max_completion_tokens` dynamic clamp + `[max out: 32k]`), Catch B (watermark-scoped outbound `reasoning_details` stripping preserving active tool loops and `$PI_SESSION_FILE`), and Catch C (`chunk.provider` passive ZDR/fallback detection + honest notice) alongside `provider.zdr: true` (`zdrRequired`), generic switchable `provider.order`, and Vitest coverage in `tests/gear.test.ts`; synced `~/.pi/agent/extensions/pi-gear.ts`.
 - Outcome: `Accepted → Implemented` (`QST-AGENT-SELF-SHIFTING` remains `deferred` under `Open Follow-ups`).
 
+### Iteration 5 (2026-12-08)
+- Trigger: Live mid-session `/slow` field validation on **Prism 4** (`openrouter/google/gemini-4-neon`, turn 66, `291.3k` cached tokens).
+- Contributors: Jérémie Lumbroso, Prism 4 (Gemini 4 Neon).
+- Changes: Recorded live `/gear receipt` proof closing `Red-Team #2` (`google-ai-studio` multi-turn `cacheRead` parity) and validating `Option B` turn-1 switchable encryption-domain placement: `[normal]` `2.5k in + 290.9k cached (99.2%)` → `[slow]` `2.5k in + 291.3k cached (99.1%)`, sticker `$0.0545 → billed $0.0273 (0.500×, provider-verified)`, zero `/gear unlock` required, zero cache rebuild; archived screenshot at `docs/assets/2026-12-08-1521-prism-neon-seamless-flex-0500x-99-1-pct-cache-parity.png`.
+- Outcome: Remains `Implemented` (empirically verified in live production on Gemini 4 Neon).
+
 ---
 
 ## Links
@@ -181,4 +188,5 @@ The promise of `pi-gear` is to only require the human user to pay attention to w
 - Related ADRs: `docs/adr/0004-provider-surface-wire-accuracy-model-invariance-and-cache-partitioning.md`, `docs/adr/0003-capacity-spillover-ux-auto-retry-probe-and-strict-economy-lock.md`
 - Related brief: `docs/inbox/2026-12-08-1741-graphite-to-pinion-adr-0005-carbon-red-team-32k-cap-unlock-watermark-and-chunk-provider.md`
 - Related probe: `scripts/ephemeral/2026-12-08-probe-encrypted-thinking-switch.mjs` (`d1c8f32`)
+- Field validation artifact: `docs/assets/2026-12-08-1521-prism-neon-seamless-flex-0500x-99-1-pct-cache-parity.png`
 - Related code: `src/index.ts`, `tests/gear.test.ts`
