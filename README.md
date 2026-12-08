@@ -1,7 +1,7 @@
 # ⚙︎ pi-gear
 
 <p align="center">
-  <img src="docs/assets/pi-gear-bronze-dial-cropped.png" alt="pi-gear brass engine-order telegraph: SLOW lever armed, NORMAL reply pointer" width="220" />
+  <img src="https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/docs/assets/pi-gear-bronze-dial-cropped.png" alt="pi-gear brass engine-order telegraph: SLOW lever armed, NORMAL reply pointer" width="220" />
 </p>
 
 **pi-gear** is the cost-versus-time gearbox for the [Pi coding agent](https://pi.dev) (`@earendil-works/pi-coding-agent`) — shift the *same model* through four functional gears:
@@ -47,7 +47,7 @@ Inference providers routinely collapse unrelated axes into coercive binaries (*"
 
 ## Two Ideas in One Instrument
 
-![pi-gear architecture schematic](assets/banner.png)
+![pi-gear architecture schematic](https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/assets/banner.png)
 
 1. **The Gearbox (downshift for torque, upshift for speed)**: Four discrete gears of the *same* model mind — no swapping brains mid-conversation. Downshift to `/slow` (`/gear slow`) when leaving an agent running overnight to get **twice the work per dollar**; upshift to `/fast` (`/gear fast`) when interactive latency binds. *(Note: on OpenRouter, start a session directly with `pi --gear slow` or `/slow` **before turn 1** — once an earlier endpoint such as `google-vertex/global` generates encrypted reasoning (`thinkingSignature`) blocks, OpenRouter pins the rest of that conversation to that upstream endpoint via `Filter by Encrypted Payload Endpoint`!)*
 2. **The Engine-Order Telegraph (requested vs. served)**: On an 1870s ship's bridge, the brass engine-order telegraph had two pointers on the same dial — the handle the bridge rang down, and the reply pointer the engine room answered back with to confirm what actually engaged. Providers shed tier requests when capacity is full; `pi-gear` reads the response stream and headers on every turn and tells you truthfully in the footer whether **the gear engaged** (`⚙︎ gear:slow · engaged (flex -50%)`) or **the gear slipped** due to temporary upstream pool saturation (`⚠︎ gear:slow · slipped→1× (busy)`). A capacity slip never disarms your gear — subsequent turns keep requesting your chosen tier automatically.
@@ -102,22 +102,22 @@ This raises the idle stream ceiling to **15 minutes** (`900000` ms) and rides au
 
 **`/gear` Command Autocomplete & Engine-Order Telegraph (`engaged` vs. `slipped`)**
 
-![pi-gear command autocomplete](docs/assets/pi-gear-autocomplete.png)
-![pi-gear slow engaged footer](docs/assets/pi-gear-slow-engaged.png)
-![pi-gear slow strict engaged footer](docs/assets/pi-gear-slow-strict-engaged.png)
-![pi-gear slipped footer](docs/assets/pi-gear-slipped.png)
+![pi-gear command autocomplete](https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/docs/assets/pi-gear-autocomplete.png)
+![pi-gear slow engaged footer](https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/docs/assets/pi-gear-slow-engaged.png)
+![pi-gear slow strict engaged footer](https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/docs/assets/pi-gear-slow-strict-engaged.png)
+![pi-gear slipped footer](https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/docs/assets/pi-gear-slipped.png)
 
 **Encrypted-Reasoning Pin Detection & Session Migration (`/gear unlock`)** — explains mid-session cross-endpoint pins clearly instead of misdiagnosing them as ZDR:
 
-![pi-gear encrypted reasoning pin notice](docs/assets/pi-gear-encrypted-thinking-switch-warning.png)
+![pi-gear encrypted reasoning pin notice](https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/docs/assets/pi-gear-encrypted-thinking-switch-warning.png)
 
 **Live Endpoint Inspection (`/gear status`)** — `[ZDR]` vs. `[non-ZDR]` and quantization diaeresis with exact `$ / 1M` pricing:
 
-![pi-gear status endpoints](docs/assets/pi-gear-status-endpoints.png)
+![pi-gear status endpoints](https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/docs/assets/pi-gear-status-endpoints.png)
 
 **Provider-Verified Billing Audit (`/gear receipt`)** — `[normal]` (`1.000×`) transitioning onto `google-ai-studio/flex` (`0.500×, verified`) while maintaining `99.5%–99.6%` prompt-cache hits:
 
-![pi-gear receipt 0.500x verified](docs/assets/pi-gear-receipt-10.png)
+![pi-gear receipt 0.500x verified](https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/docs/assets/pi-gear-receipt-10.png)
 
 ## Alternatives & Companions in the Pi Ecosystem
 
@@ -142,7 +142,7 @@ These extensions do **not** control service tiers — they measure what the netw
 - [`pi-gauge`](https://github.com/championswimmer/pi-gauge) (by [@championswimmer](https://github.com/championswimmer)): Compact TTFT and throughput pill plus `/gauge graph` per-call history charts.
 - [`pi-cache-graph`](https://github.com/championswimmer/pi-cache-graph) (by [@championswimmer](https://github.com/championswimmer)): Visualizes prompt-cache hit percentage across session turns — especially handy for confirming zero-rebuild cache parity when shifting gears.
 
-To bridge controllers and observers without adding package dependencies, `pi-gear` emits the versioned `pi:service-tier` (`protocol: 1`) event bus proposed in [`docs/rfcs/0001-pi-service-tier-event-protocol.md`](docs/rfcs/0001-pi-service-tier-event-protocol.md), allowing speedometers and cache graphs to segment measurements by active and verified tier.
+To bridge controllers and observers without adding package dependencies, `pi-gear` emits the versioned `pi:service-tier` (`protocol: 1`) event bus proposed in [`docs/rfcs/0001-pi-service-tier-event-protocol.md`](https://github.com/lumbroso-commons/pi-gear/blob/main/docs/rfcs/0001-pi-service-tier-event-protocol.md), allowing speedometers and cache graphs to segment measurements by active and verified tier.
 
 ### 3. Model-Swapping Failover Routers (A Different Philosophy)
 
@@ -159,9 +159,9 @@ To bridge controllers and observers without adding package dependencies, `pi-gea
 
 All of `pi-gear`'s design decisions, provider wire audits, and trade-offs are recorded openly in this repository using the **[ADRs4AI](https://adrs.systems)** framework:
 
-- **Architectural Deliberation Records (`docs/adr/`)** — every invariant (`ADR-0001` four-gear taxonomy, `ADR-0002` no-model-switching continuity, `ADR-0003` spillover UX & strict lock, `ADR-0004` 15-surface wire accuracy & `BAN FP4`, `ADR-0005` encrypted-reasoning portability & privacy diaeresis, `ADR-0006` ecosystem interoperability) lives with its full evidence and rationale on the record.
-- **Ecosystem Interoperability RFC (`docs/rfcs/0001-pi-service-tier-event-protocol.md`)** — zero-dependency `pi:service-tier` (`protocol: 1`) event specification stress-tested across 12 `pi.dev` packages.
-- **Primary-Source Research (`docs/research/`)** — live provider tier syntheses and `pi.dev` ecosystem reconnaissance.
+- **Architectural Deliberation Records ([`docs/adr/`](https://github.com/lumbroso-commons/pi-gear/tree/main/docs/adr))** — every invariant (`ADR-0001` four-gear taxonomy, `ADR-0002` no-model-switching continuity, `ADR-0003` spillover UX & strict lock, `ADR-0004` 15-surface wire accuracy & `BAN FP4`, `ADR-0005` encrypted-reasoning portability & privacy diaeresis, `ADR-0006` ecosystem interoperability, `ADR-0007` decoupled community stewardship) lives with its full evidence and rationale on the record.
+- **Ecosystem Interoperability RFC ([`docs/rfcs/0001-pi-service-tier-event-protocol.md`](https://github.com/lumbroso-commons/pi-gear/blob/main/docs/rfcs/0001-pi-service-tier-event-protocol.md))** — zero-dependency `pi:service-tier` (`protocol: 1`) event specification stress-tested across 12 `pi.dev` packages.
+- **Primary-Source Research ([`docs/research/`](https://github.com/lumbroso-commons/pi-gear/tree/main/docs/research))** — live provider tier syntheses and `pi.dev` ecosystem reconnaissance.
 
 ## Credits & License
 
