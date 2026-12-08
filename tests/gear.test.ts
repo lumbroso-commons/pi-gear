@@ -19,6 +19,7 @@ import piGearExtension, {
 	findSurfaceGearPolicy,
 	findSwitchableProviderPreference,
 	formatFriendlyOpenRouterError,
+	formatGearReceipt,
 	formatOpenRouterEndpointLines,
 	formatTelegraphBadge,
 	formatUnsupportedGearMessage,
@@ -33,6 +34,7 @@ import piGearExtension, {
 	resolveOpenRouterZdrTags,
 	resolveSurfaceId,
 	stripOutboundReasoningBeforeWatermark,
+	summarizeBranchReceipts,
 	writeGearCache,
 } from "../src/index.ts";
 
@@ -73,7 +75,63 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 		expect(parseGearCommandArgs("nostrict")).toEqual({ action: "shift", strict: false });
 		expect(parseGearCommandArgs("retry")).toEqual({ action: "retry" });
 		expect(parseGearCommandArgs("probe")).toEqual({ action: "retry" });
+		expect(parseGearCommandArgs("receipt")).toEqual({ action: "receipt", receiptLimit: 5 });
+		expect(parseGearCommandArgs("receipt 10")).toEqual({ action: "receipt", receiptLimit: 10 });
 		expect(parseGearCommandArgs("status")).toEqual({ action: "status" });
+	});
+
+	it("summarizes /gear receipt with uncached input + cached tokens + output and exact sticker vs billed ratio", () => {
+		const entries = [
+			{
+				type: "message",
+				message: {
+					role: "assistant",
+					model: "google/gemini-4-hydrogen",
+					usage: {
+						input: 2000,
+						output: 400,
+						cacheRead: 400_000,
+						cacheWrite: 0,
+						totalTokens: 402_400,
+						cost: { input: 0.003, output: 0.003, cacheRead: 0.03, cacheWrite: 0, total: 0.036, totalFromProvider: true },
+					},
+				},
+			},
+			{ type: "custom", customType: "pi-gear.state", data: { gear: "slow", strict: true } },
+			{
+				type: "message",
+				message: {
+					role: "assistant",
+					model: "google/gemini-4-hydrogen",
+					usage: {
+						input: 2667,
+						output: 355,
+						cacheRead: 572_854,
+						cacheWrite: 0,
+						totalTokens: 575_876,
+						cost: {
+							input: 0.0040005,
+							output: 0.0026625,
+							cacheRead: 0.04296405,
+							cacheWrite: 0,
+							total: 0.024813525,
+							totalFromProvider: true,
+						},
+					},
+				},
+			},
+		];
+		const summary = summarizeBranchReceipts(entries, 5);
+		expect(summary.total.turns).toBe(2);
+		expect(summary.byGear.slow?.turns).toBe(1);
+		expect(summary.byGear.slow?.billedCost).toBeCloseTo(0.024813525, 6);
+
+		const text = formatGearReceipt(summary, "slow", true);
+		expect(text).toContain("In gear:slow (1 turns · 2.7k in + 572.9k cached + 355 out)");
+		expect(text).toContain("0.500×");
+		expect(text).toContain("provider-verified");
+		expect(text).toContain("[slow] 2.7k in + 572.9k cached (99.5%) + 355 out");
+		expect(text).toContain("0.500×, verified");
 	});
 
 	it("pins OpenRouter normal to default, bans fp4 quantizations, bounds max_tokens (402 guard), and enforces strict", () => {

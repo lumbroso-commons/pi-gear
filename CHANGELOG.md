@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Verifiable `/gear receipt [N]` audit readout**: Reads the active branch's session entries (`ctx.sessionManager.getBranch()`) to report session totals, current-gear totals, and the last `N` turns with exact uncached input + cached (`%`) + output token counts and sticker vs. provider-billed ratios (`0.500× · provider-verified` vs. `estimate only`).
 - **Cross-endpoint encrypted reasoning bridge & Diaeresis routing (`ADR-0005`)**:
   - Added `/gear unlock` (and `allowCrossEndpointMigrate` in `~/.pi/agent/gear.json`) with watermark-scoped outbound `reasoning_details` / `reasoning_opaque` stripping — preserving `$PI_SESSION_FILE` intact and keeping post-unlock multi-step tool signatures untouched while unblocking Vertex → AI Studio `flex` mid-session migration.
   - Added switchable-provider diaeresis preference (`preferSwitchableFamily: true` default on OpenRouter `normal` when `zdrRequired` is false), dynamically clamping `max_tokens` to endpoint `max_completion_tokens` (fixing `google-ai-studio` Carbon standard's `32,768` ceiling) and labeling `[max out: 32k]` in `/gear status`.
