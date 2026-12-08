@@ -47,7 +47,7 @@ While Graphite 4 ran `openrouter/google/gemini-4-carbon` in `/slow` (`flex -50%`
 ## Questions
 
 ### QST-SPILLOVER-COPY: How should the telegraph footer and first-slip notification communicate temporal upstream capacity spillover?
-- Status: unanswered
+- Status: answered
 - Why asking: `ADR-0001` adopted Mint 5's `engaged` vs. `slipped` telegraph vocabulary, yet in live use `⚠️ gear slipped (slow → served default)` read like a plugin rejection rather than temporary upstream capacity contention. We need copy that eliminates that confusion without losing the telegraph metaphor.
 - Need: pick a letter (or override — any shape answers)
 
@@ -61,12 +61,12 @@ Options:
 **A — keep-slipped-with-capacity-qualifier.** *Rationale*: Once `ADR-0002` blocks unsupported gears upfront, any slip on an armed gear is guaranteed to be upstream spillover; adding `busy, retrying` directly beside `slipped→1×` resolves Jérémie's `"maybe the plugin didn't take"` misread while preserving Mint 5's Strike №145 `engaged`/`slipped` state machine (`ADR-0001`). *Confidence*: 0.84 — grounded directly in Graphite 4's live field report (`2026-12-08-0112`) and `ADR-0001`. *If wrong*: if `"slipped"` itself still reads as a software bug even with `(busy, retrying)`, this flips to **B**.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Indeed, Option A. And whether or not "`retrying`" shows depends on whether: (a) this is actually taking place, and presumably (b) this is an option that has been activated by the user. I liked the `slipped→1` description which I find particularly clear.a
 
 ---
 
 ### QST-CAPACITY-PROBE: Beyond automatic per-turn retry, should `pi-gear` provide an explicit or periodic capacity probe when slipped?
-- Status: unanswered
+- Status: answered
 - Why asking: Automatic per-turn retry ensures recovery with zero wasted calls, but before sending a massive context turn after a slip, an operator may want to check whether the `flex` pool has cleared. At the same time, Jérémie's `ADR-0002` ruling emphasized avoiding wasteful background polling.
 - Need: pick a letter (or override — any shape answers)
 
@@ -80,12 +80,12 @@ Options:
 **A — on-demand-slash-probe-command.** *Rationale*: Matches Jérémie's `ADR-0002` `QST-CAPABILITY-SOURCE` stance against eager background polling (**B**) while giving operators an explicit pre-flight check before expensive large-context turns that **C** lacks. *Confidence*: 0.85 — directly consistent with `ADR-0002` JIT-without-waste rulings and Graphite 4's brief (`2026-12-08-0112`). *If wrong*: if OpenRouter `/endpoints` metadata cannot detect transient pool saturation and a 1-token LLM probe adds unwanted latency/cost or fails provider minimums, this flips to **C**.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, Option A, though I would tend to name this `/gear retry` rather than `probe` — we should consult the naming authority on this.
 
 ---
 
 ### QST-STRICT-LOCK: Should `pi-gear` offer an opt-in strict economy lock (`/gear slow strict` / `--strict`) that refuses standard-rate spillover?
-- Status: unanswered
+- Status: answered
 - Why asking: On OpenRouter, `service_tier: "flex"` silently falls back to `default` (`2×` cost) during evening peaks unless fallbacks are disallowed (`provider: { allow_fallbacks: false }`). Unattended overnight jobs may prefer waiting or failing loudly over paying full standard rates.
 - Need: pick a letter (or override — any shape answers)
 
@@ -99,7 +99,7 @@ Options:
 **A — opt-in-strict-flag-with-loud-failure.** *Rationale*: Keeps interactive default sessions resilient (**C** behavior by default) while giving unattended overnight runs an explicit guardrail against silent `2×` spillover charges (`$4/$20` vs. `$2/$10` measured live), without hiding multi-minute backoff loops inside Pi's streaming turn lifecycle (**B**). *Confidence*: 0.78 — `allow_fallbacks: false` is documented on OpenRouter, though exact HTTP behavior (`429`/`503`/`404`) during `flex` pool saturation still needs a live probe. *If wrong*: if live OpenRouter tests confirm `allow_fallbacks: false` triggers brief transient `429`/`503`s that recover cleanly in 10–30s, this flips to **B**.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, Option A, and we should think about how to extend a consistent taxonomy/interface to *all* tiers that we abstract as gears (so for instance, batch, and fast, may also benefit from the same subset of features as failures of the "flex unavailable -> normal" failure mode).
 
 ---
 
