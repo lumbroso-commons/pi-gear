@@ -56,6 +56,7 @@
   },
   "scripts": {
     "test": "vitest run",
+    "test:live": "PI_GEAR_LIVE_TESTS=1 vitest run tests/vendor-contracts.test.ts",
     "typecheck": "tsc --noEmit"
   }
 }

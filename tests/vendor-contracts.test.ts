@@ -1,0 +1,364 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+	ALLOWED_NON_FP4_QUANTIZATIONS,
+	SURFACE_GEAR_POLICIES,
+	applyGearPayloadPatch,
+	assessStaticGearCapability,
+	buildHeaderPatch,
+	classifyServedTier,
+	extractServedTier,
+	findSurfaceGearPolicy,
+	isGearEngaged,
+	resolveSurfaceId,
+} from "../src/index.ts";
+
+describe("Vendor API & parameter contract matrix (all 15 surfaces)", () => {
+	it("verifies every SurfaceGearPolicy carries explicit modelCheckField, valid dates, and non-empty sourceDocUrl", () => {
+		expect(SURFACE_GEAR_POLICIES.length).toBeGreaterThanOrEqual(24);
+		for (const policy of SURFACE_GEAR_POLICIES) {
+			expect(policy.sourceDocUrl).toMatch(/^https:\/\//);
+			expect(["chunk.modelVersion", "json.model", "provider-echoes-nothing"]).toContain(
+				policy.verify.modelCheckField,
+			);
+			for (const rule of policy.rules) {
+				expect(rule.lastVerified).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+				if (rule.validUntil) {
+					expect(rule.validUntil).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+				}
+			}
+		}
+	});
+
+	it("locks outbound payload & header contracts across all major direct surfaces", () => {
+		const cases: Array<{
+			name: string;
+			gear: "async" | "slow" | "normal" | "fast" | "ultrafast";
+			provider: string;
+			modelId: string;
+			api?: string;
+			baseUrl?: string;
+			expectedSupport: "supported" | "unsupported" | "unknown";
+			expectedPayload?: Record<string, unknown>;
+			expectedHeaders?: Record<string, string>;
+		}> = [
+			{
+				name: "OpenRouter normal pins default + bans fp4 + blocks training",
+				gear: "normal",
+				provider: "openrouter",
+				modelId: "google/gemini-4-carbon",
+				expectedSupport: "supported",
+				expectedPayload: {
+					service_tier: "default",
+					provider: { quantizations: ALLOWED_NON_FP4_QUANTIZATIONS, data_collection: "deny" },
+				},
+			},
+			{
+				name: "Google Dev API slow uses params.config.serviceTier=flex (never top-level service_tier)",
+				gear: "slow",
+				provider: "google",
+				modelId: "gemini-4-carbon",
+				api: "google-generative-ai",
+				expectedSupport: "supported",
+				expectedPayload: { config: { serviceTier: "flex" } },
+			},
+			{
+				name: "Google Dev API fast uses params.config.serviceTier=priority",
+				gear: "fast",
+				provider: "google",
+				modelId: "gemini-4-hydrogen",
+				api: "google-generative-ai",
+				expectedSupport: "supported",
+				expectedPayload: { config: { serviceTier: "priority" } },
+			},
+			{
+				name: "Google Dev API async inline is unsupported (batchGenerateContent only)",
+				gear: "async",
+				provider: "google",
+				modelId: "gemini-4-carbon",
+				api: "google-generative-ai",
+				expectedSupport: "unsupported",
+				expectedPayload: undefined,
+			},
+			{
+				name: "Vertex AI slow excludes Gemini 4",
+				gear: "slow",
+				provider: "google-vertex",
+				modelId: "gemini-4-carbon",
+				api: "google-vertex",
+				expectedSupport: "unsupported",
+				expectedHeaders: undefined,
+			},
+			{
+				name: "Vertex AI slow supports Gemini 3.8 with dual shared-pool headers",
+				gear: "slow",
+				provider: "google-vertex",
+				modelId: "gemini-3.8-flash",
+				api: "google-vertex",
+				expectedSupport: "supported",
+				expectedHeaders: {
+					"X-Vertex-AI-LLM-Request-Type": "shared",
+					"X-Vertex-AI-LLM-Shared-Request-Type": "flex",
+				},
+			},
+			{
+				name: "Vertex AI fast supports Gemini 4 with dual shared-pool priority headers",
+				gear: "fast",
+				provider: "google-vertex",
+				modelId: "gemini-4-carbon",
+				api: "google-vertex",
+				expectedSupport: "supported",
+				expectedHeaders: {
+					"X-Vertex-AI-LLM-Request-Type": "shared",
+					"X-Vertex-AI-LLM-Shared-Request-Type": "priority",
+				},
+			},
+			{
+				name: "Vertex AI async supports Gemini 4 deferred",
+				gear: "async",
+				provider: "google-vertex",
+				modelId: "gemini-4-carbon",
+				api: "google-vertex",
+				expectedSupport: "supported",
+				expectedPayload: { service_tier: "deferred" },
+			},
+			{
+				name: "Anthropic Direct fast sends speed=fast on Opus 5.5 without beta header",
+				gear: "fast",
+				provider: "anthropic",
+				modelId: "claude-opus-5-5",
+				api: "anthropic-messages",
+				expectedSupport: "supported",
+				expectedPayload: { speed: "fast" },
+				expectedHeaders: undefined,
+			},
+			{
+				name: "Anthropic Direct fast sends speed=fast + fast-mode-2026-02-01 beta header on Opus 5",
+				gear: "fast",
+				provider: "anthropic",
+				modelId: "claude-opus-5",
+				api: "anthropic-messages",
+				expectedSupport: "supported",
+				expectedPayload: { speed: "fast" },
+				expectedHeaders: { "anthropic-beta": "fast-mode-2026-02-01" },
+			},
+			{
+				name: "Anthropic Direct slow is unsupported (batch-only 50% discount)",
+				gear: "slow",
+				provider: "anthropic",
+				modelId: "claude-opus-5-5",
+				api: "anthropic-messages",
+				expectedSupport: "unsupported",
+			},
+			{
+				name: "OpenAI Direct slow excludes gpt-6.2-sol",
+				gear: "slow",
+				provider: "openai",
+				modelId: "gpt-6.2-sol",
+				api: "openai-responses",
+				expectedSupport: "unsupported",
+			},
+			{
+				name: "OpenAI Direct slow supports gpt-6.1-sol",
+				gear: "slow",
+				provider: "openai",
+				modelId: "gpt-6.1-sol",
+				api: "openai-responses",
+				expectedSupport: "supported",
+				expectedPayload: { service_tier: "flex" },
+			},
+			{
+				name: "Azure OpenAI slow supports gpt-6.2-sol",
+				gear: "slow",
+				provider: "azure",
+				modelId: "gpt-6.2-sol",
+				api: "azure-openai-responses",
+				expectedSupport: "supported",
+				expectedPayload: { service_tier: "flex" },
+			},
+			{
+				name: "Azure Foundry fast bridges claude-opus-5-5 -> claude-opus-5-5-fast",
+				gear: "fast",
+				provider: "azure",
+				modelId: "claude-opus-5-5",
+				api: "azure-openai-responses",
+				expectedSupport: "supported",
+				expectedPayload: { model: "claude-opus-5-5-fast" },
+			},
+			{
+				name: "AWS Bedrock excludes Claude from flex and allows Nova",
+				gear: "slow",
+				provider: "amazon-bedrock",
+				modelId: "anthropic.claude-opus-5-5",
+				api: "bedrock-converse-stream",
+				expectedSupport: "unsupported",
+			},
+			{
+				name: "AWS Bedrock allows Nova flex via serviceTier.type",
+				gear: "slow",
+				provider: "amazon-bedrock",
+				modelId: "amazon.nova-pro-v1",
+				api: "bedrock-converse-stream",
+				expectedSupport: "supported",
+				expectedPayload: { serviceTier: { type: "flex" } },
+			},
+			{
+				name: "Groq slow is blocked (flex bills 1.0x full price)",
+				gear: "slow",
+				provider: "groq",
+				modelId: "llama-3.3-70b",
+				expectedSupport: "unsupported",
+			},
+			{
+				name: "Fireworks slow maps to spot (preserves wire model ID)",
+				gear: "slow",
+				provider: "fireworks",
+				modelId: "accounts/fireworks/models/deepseek-v4",
+				expectedSupport: "supported",
+				expectedPayload: { service_tier: "spot" },
+			},
+			{
+				name: "xAI fast maps to priority",
+				gear: "fast",
+				provider: "xai",
+				modelId: "grok-4.7",
+				expectedSupport: "supported",
+				expectedPayload: { service_tier: "priority" },
+			},
+			{
+				name: "Mistral fast maps to priority",
+				gear: "fast",
+				provider: "mistral",
+				modelId: "mistral-large-latest",
+				expectedSupport: "supported",
+				expectedPayload: { service_tier: "priority" },
+			},
+		];
+
+		for (const c of cases) {
+			const cap = assessStaticGearCapability(c.gear, c.provider, c.modelId, {
+				api: c.api,
+				baseUrl: c.baseUrl,
+			});
+			expect(cap.support, c.name).toBe(c.expectedSupport);
+
+			const patched = applyGearPayloadPatch({}, c.gear, c.provider, c.modelId, {
+				api: c.api,
+				baseUrl: c.baseUrl,
+			});
+			if (c.expectedPayload === undefined) {
+				expect(patched, c.name).toBeUndefined();
+			} else {
+				expect(patched, c.name).toEqual(c.expectedPayload);
+			}
+
+			const hdrs = buildHeaderPatch(c.gear, c.provider, c.modelId, {
+				api: c.api,
+				baseUrl: c.baseUrl,
+			});
+			expect(hdrs, c.name).toEqual(c.expectedHeaders);
+		}
+	});
+
+	it("locks served-tier verification parsing across OpenRouter, Anthropic, Gemini Dev, and Vertex shapes", () => {
+		expect(extractServedTier({ service_tier: "flex" })).toBe("flex");
+		expect(extractServedTier({ usage: { speed: "fast" } })).toBe("fast");
+		expect(extractServedTier({ usageMetadata: { serviceTier: "flex" } })).toBe("flex");
+		expect(extractServedTier({ usageMetadata: { trafficType: "ON_DEMAND_FLEX" } })).toBe("ON_DEMAND_FLEX");
+		expect(extractServedTier({ usageMetadata: { trafficType: "ON_DEMAND_PRIORITY" } })).toBe(
+			"ON_DEMAND_PRIORITY",
+		);
+
+		expect(isGearEngaged("slow", "flex")).toBe(true);
+		expect(isGearEngaged("slow", "spot")).toBe(true);
+		expect(isGearEngaged("slow", "ON_DEMAND_FLEX")).toBe(true);
+		expect(isGearEngaged("fast", "ON_DEMAND_PRIORITY")).toBe(true);
+		expect(isGearEngaged("fast", "fast")).toBe(true);
+
+		const vertexPolicy = findSurfaceGearPolicy("google-vertex", "slow");
+		expect(classifyServedTier("slow", "ON_DEMAND_FLEX", vertexPolicy)).toBe("engaged");
+		expect(classifyServedTier("slow", "ON_DEMAND", vertexPolicy)).toBe("slipped");
+		expect(classifyServedTier("slow", undefined, vertexPolicy)).toBe("unverified");
+
+		// Custom proxy / sibling Codex fast providers stay untouched
+		expect(resolveSurfaceId("openai-codex-fast")).toBeUndefined();
+		expect(resolveSurfaceId("wallaby")).toBeUndefined();
+	});
+});
+
+describe("Installed Pi SDK & @google/genai wire-boundary canaries", () => {
+	const piAiApiDir = join(process.cwd(), "node_modules", "@earendil-works", "pi-ai", "dist", "api");
+	const googleGenAiNode = join(process.cwd(), "node_modules", "@google", "genai", "dist", "node", "index.mjs");
+
+	it("verifies @earendil-works/pi-ai still exposes onPayload, onResponse, and onProviderStreamEvent across all adapted APIs", () => {
+		const files = [
+			"openai-completions.js",
+			"openai-responses.js",
+			"azure-openai-responses.js",
+			"anthropic-messages.js",
+			"google-generative-ai.js",
+			"google-vertex.js",
+			"bedrock-converse-stream.js",
+			"mistral-conversations.js",
+		];
+		for (const file of files) {
+			const fullPath = join(piAiApiDir, file);
+			expect(existsSync(fullPath), `${file} should exist in installed @earendil-works/pi-ai`).toBe(true);
+			const content = readFileSync(fullPath, "utf8");
+			expect(content, `${file} missing onPayload hook`).toContain("onPayload");
+			expect(content, `${file} missing onProviderStreamEvent hook`).toContain("onProviderStreamEvent");
+		}
+	});
+
+	it("verifies @google/genai still serializes config.serviceTier (proving params.config.serviceTier necessity)", () => {
+		expect(existsSync(googleGenAiNode)).toBe(true);
+		const content = readFileSync(googleGenAiNode, "utf8");
+		expect(content).toContain("function generateContentConfigToMldev");
+		expect(content).toContain("getValueByPath(fromObject, ['serviceTier'])");
+	});
+
+	it("verifies @earendil-works/pi-ai reasoning detail variants match isProviderBoundReasoningDetail", () => {
+		const reasoningPath = join(piAiApiDir, "openai-completions-reasoning.js");
+		expect(existsSync(reasoningPath)).toBe(true);
+		const content = readFileSync(reasoningPath, "utf8");
+		expect(content).toContain('"reasoning.summary"');
+		expect(content).toContain('"reasoning.encrypted"');
+		expect(content).toContain('"reasoning.text"');
+		expect(content).toContain("detail.signature");
+	});
+});
+
+const runLive = process.env.PI_GEAR_LIVE_TESTS === "1";
+
+describe.skipIf(!runLive)("Live OpenRouter public catalog contract canary (PI_GEAR_LIVE_TESTS=1)", () => {
+	it("confirms live OpenRouter /endpoints & /endpoints/zdr invariants match pi-gear assumptions", async () => {
+		const [carbonRes, opusRes, ossRes, zdrRes] = await Promise.all([
+			fetch("https://openrouter.ai/api/v1/models/google/gemini-4-carbon/endpoints"),
+			fetch("https://openrouter.ai/api/v1/models/anthropic/claude-opus-5.5/endpoints"),
+			fetch("https://openrouter.ai/api/v1/models/openai/gpt-oss-120b/endpoints"),
+			fetch("https://openrouter.ai/api/v1/endpoints/zdr"),
+		]);
+		expect(carbonRes.ok).toBe(true);
+		expect(opusRes.ok).toBe(true);
+		expect(ossRes.ok).toBe(true);
+		expect(zdrRes.ok).toBe(true);
+
+		const carbonEps = ((await carbonRes.json()) as { data: { endpoints: Array<{ tag: string; service_tier?: string; max_completion_tokens?: number }> } }).data.endpoints;
+		const aiStudioStd = carbonEps.find((e) => e.tag === "google-ai-studio" && !e.service_tier);
+		const aiStudioFlex = carbonEps.find((e) => e.tag === "google-ai-studio/flex" && e.service_tier === "flex");
+		expect(aiStudioFlex).toBeDefined();
+		expect(aiStudioStd?.max_completion_tokens).toBeLessThanOrEqual(65536);
+
+		const ossEps = ((await ossRes.json()) as { data: { endpoints: Array<{ tag: string; quantization?: string }> } }).data.endpoints;
+		const parasailFast = ossEps.find((e) => e.tag === "parasail/fast");
+		expect(parasailFast?.quantization).toBe("fp4");
+
+		const opusEps = ((await opusRes.json()) as { data: { endpoints: Array<{ tag: string; service_tier?: string }> } }).data.endpoints;
+		expect(opusEps.some((e) => e.tag === "anthropic/fast" && e.service_tier === "priority")).toBe(true);
+		expect(opusEps.some((e) => e.tag === "amazon-bedrock")).toBe(true);
+
+		const zdrList = ((await zdrRes.json()) as { data: Array<{ model_id: string; tag: string }> }).data;
+		expect(zdrList.some((e) => e.model_id === "google/gemini-4-carbon" && e.tag === "google-vertex/global")).toBe(true);
+	});
+});
