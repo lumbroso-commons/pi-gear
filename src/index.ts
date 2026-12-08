@@ -175,7 +175,7 @@ export interface GearCacheFile {
 export interface GearIncidentRecord {
 	ts: string;
 	code: string;
-	kind: "unsupported_gear" | "strict_slip" | "model_drift";
+	kind: "unsupported_gear" | "strict_slip" | "strict_zdr_blocked" | "strict_capacity_blocked" | "model_drift";
 	provider: string;
 	surface?: SurfaceId;
 	modelId: string;
@@ -1620,6 +1620,129 @@ function fmtPerMillion(perToken: string | undefined): string {
 	return `$${(val * 1_000_000).toFixed(2)}`;
 }
 
+export interface ParsedOpenRouterError {
+	status?: number;
+	kind: "zdr" | "guardrail" | "capacity";
+	message: string;
+	configureUrl?: string;
+	reasons: string[];
+}
+
+export function parseOpenRouterErrorMessage(raw: string | undefined): ParsedOpenRouterError | undefined {
+	if (!raw) return undefined;
+	const braceIdx = raw.indexOf("{");
+	if (braceIdx < 0) return undefined;
+	const prefix = raw.slice(0, braceIdx);
+	const statusMatch = prefix.match(/\b(4\d{2}|5\d{2})\b/);
+	const status = statusMatch ? Number(statusMatch[1]) : undefined;
+
+	let parsed: Record<string, unknown>;
+	try {
+		parsed = JSON.parse(raw.slice(braceIdx)) as Record<string, unknown>;
+	} catch {
+		return undefined;
+	}
+
+	const errObj =
+		parsed.error && typeof parsed.error === "object" && !Array.isArray(parsed.error)
+			? (parsed.error as Record<string, unknown>)
+			: parsed;
+	const msg = typeof errObj.message === "string" ? errObj.message : "";
+	const code = typeof errObj.code === "number" ? errObj.code : status;
+	const meta =
+		errObj.metadata && typeof errObj.metadata === "object" && !Array.isArray(errObj.metadata)
+			? (errObj.metadata as Record<string, unknown>)
+			: undefined;
+	const inelig = Array.isArray(meta?.ineligibility_reasons) ? meta.ineligibility_reasons : [];
+
+	const reasons: string[] = [];
+	let configureUrl: string | undefined;
+	let isZdr = false;
+
+	for (const item of inelig) {
+		if (!item || typeof item !== "object") continue;
+		const rec = item as Record<string, unknown>;
+		if (typeof rec.reason === "string") {
+			reasons.push(rec.reason);
+			if (rec.reason.toLowerCase().includes("zdr")) isZdr = true;
+		}
+		if (typeof rec.configure_url === "string" && !configureUrl) {
+			configureUrl = rec.configure_url;
+		}
+	}
+
+	if (!isZdr && /zdr violation/i.test(msg)) isZdr = true;
+	if (!configureUrl) {
+		const urlMatch = msg.match(/https:\/\/openrouter\.ai\/settings\/[^\s)"']+/);
+		if (urlMatch) configureUrl = urlMatch[0];
+	}
+
+	if (isZdr) {
+		return {
+			status: code,
+			kind: "zdr",
+			message: msg || "Zero Data Retention (ZDR) excludes the requested endpoint(s).",
+			configureUrl: configureUrl ?? "https://openrouter.ai/settings/privacy",
+			reasons,
+		};
+	}
+
+	if (code === 404 && (reasons.length > 0 || meta?.failed_routing_step || /guardrail|endpoint/i.test(msg))) {
+		return {
+			status: code,
+			kind: "guardrail",
+			message: msg || "No endpoints matched the strict routing constraints.",
+			configureUrl,
+			reasons,
+		};
+	}
+
+	if (code === 429 || code === 503) {
+		return {
+			status: code,
+			kind: "capacity",
+			message: msg || "Requested tier capacity is temporarily unavailable.",
+			reasons,
+		};
+	}
+
+	return undefined;
+}
+
+export function formatFriendlyOpenRouterError(
+	rawErrorMessage: string | undefined,
+	gear: GearMode,
+	strict: boolean,
+	modelId: string | undefined,
+	incidentCode: string,
+	tierEndpointTags?: string[],
+): string | undefined {
+	const parsed = parseOpenRouterErrorMessage(rawErrorMessage);
+	if (!parsed) return undefined;
+
+	const gearLabel = `gear:${gear}${strict ? " [strict]" : ""}`;
+	const target = modelId ?? "this model";
+	const endpointHint = tierEndpointTags && tierEndpointTags.length > 0 ? ` (${tierEndpointTags.join(", ")})` : "";
+	const relaxCmd = strict && gear !== "normal" ? `/${gear} nostrict or /gear normal` : "/gear normal";
+
+	if (parsed.kind === "zdr") {
+		const url = parsed.configureUrl ?? "https://openrouter.ai/settings/privacy";
+		return [
+			`⚠︎ ${gearLabel} blocked: OpenRouter Zero Data Retention (ZDR) excludes ${target}'s ${gear} endpoint${endpointHint}.`,
+			`Next steps:`,
+			`  • Adjust ZDR privacy settings (for non-sensitive repos): ${url}`,
+			`  • Or allow standard ZDR fallback / return to normal: ${relaxCmd}`,
+			`Incident ${incidentCode} logged.`,
+		].join("\n");
+	}
+
+	return [
+		`⚠︎ ${gearLabel} blocked (${parsed.status ?? "routing"}): ${parsed.message}`,
+		`Next steps: retry with /gear retry, or shift via ${relaxCmd}.`,
+		`Incident ${incidentCode} logged.`,
+	].join("\n");
+}
+
 async function describeOpenRouterTiers(
 	modelId: string,
 	forceRefresh = false,
@@ -2092,6 +2215,51 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		if (tier && tier !== lastServedTier) {
 			handleServedTierObservation(tier, ctx);
 		}
+	});
+
+	pi.on("message_end", (event, ctx) => {
+		if (activeGear === "normal") return undefined;
+		if (event.message.role !== "assistant") return undefined;
+		const assistantMsg = event.message as { stopReason?: string; errorMessage?: string };
+		if (assistantMsg.stopReason !== "error" || !assistantMsg.errorMessage) return undefined;
+
+		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+		if (surface !== "openrouter") return undefined;
+
+		const parsed = parseOpenRouterErrorMessage(assistantMsg.errorMessage);
+		if (!parsed) return undefined;
+
+		const cachedEps = currentModel.id ? readGearCache(cachePath).models[currentModel.id]?.endpoints : undefined;
+		const tierTags = cachedEps ? getTierEndpointTags(activeGear, cachedEps) : undefined;
+		const code = logGearIncident(
+			{
+				kind: parsed.kind === "zdr" ? "strict_zdr_blocked" : "strict_capacity_blocked",
+				provider: currentModel.provider ?? "openrouter",
+				surface,
+				modelId: currentModel.id ?? "?",
+				requestedGear: activeGear,
+				strict: strictMode,
+				detail: parsed.message,
+			},
+			errorsPath,
+		);
+		const friendly = formatFriendlyOpenRouterError(
+			assistantMsg.errorMessage,
+			activeGear,
+			strictMode,
+			currentModel.id,
+			code,
+			tierTags,
+		);
+		if (!friendly) return undefined;
+
+		if (ctx.hasUI) ctx.ui.notify(friendly, "warning");
+		return {
+			message: {
+				...event.message,
+				errorMessage: friendly,
+			},
+		};
 	});
 
 	pi.registerCommand("slow", {

@@ -15,6 +15,7 @@ import piGearExtension, {
 	extractModelVersion,
 	extractServedTier,
 	findSurfaceGearPolicy,
+	formatFriendlyOpenRouterError,
 	formatTelegraphBadge,
 	formatUnsupportedGearMessage,
 	generateIncidentCode,
@@ -303,6 +304,95 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 });
 
 describe("Regression tests", () => {
+	it("rewrites raw OpenRouter 404 ZDR JSON into a user-friendly message preserving the privacy settings link", async () => {
+		const rawError =
+			'404: {"message":"0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy. We removed them for the following reasons (an endpoint may have matched multiple reasons):\\nZDR violation (account settings): 1 endpoint excluded; configurable at https://openrouter.ai/settings/privacy","code":404,"metadata":{"input_endpoint_count":1,"ineligibility_reasons":[{"reason":"zdr-violation-by-account","endpoint_count":1,"configure_url":"https://openrouter.ai/settings/privacy"}],"failed_routing_step":"Filter by Guardrails"}}';
+
+		const direct = formatFriendlyOpenRouterError(
+			rawError,
+			"slow",
+			true,
+			"google/gemini-4-hydrogen",
+			"ABCD2345",
+			["google-ai-studio/flex"],
+		);
+		expect(direct).toContain("Zero Data Retention (ZDR)");
+		expect(direct).toContain("google-ai-studio/flex");
+		expect(direct).toContain("https://openrouter.ai/settings/privacy");
+		expect(direct).toContain("/slow nostrict");
+		expect(direct).toContain("Incident ABCD2345");
+
+		// Verify message_end replaces event.message.errorMessage cleanly without touching ~/.pi
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const notifications: Array<{ msg: string; level: string }> = [];
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		const errorsPath = join(dir, "gear-errors.jsonl");
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-hydrogen": {
+						fetchedAt: Date.now(),
+						endpoints: [{ tag: "google-ai-studio/flex", service_tier: "flex", quantization: "unknown" }],
+					},
+				},
+			},
+			cachePath,
+		);
+
+		piGearExtension(
+			{
+				registerFlag() {},
+				getFlag() {
+					return undefined;
+				},
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				appendEntry() {},
+			} as any,
+			{ cachePath, errorsPath, configPath: join(dir, "gear.json") },
+		);
+
+		const ctx = {
+			hasUI: true,
+			model: {
+				provider: "openrouter",
+				id: "google/gemini-4-hydrogen",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+			},
+			sessionManager: { getBranch: () => [] },
+			getContextUsage: () => ({ tokens: 1000, contextWindow: 1_048_576, percent: 0.1 }),
+			ui: {
+				setStatus() {},
+				notify(msg: string, level: string) {
+					notifications.push({ msg, level });
+				},
+			},
+		};
+		await handlers.get("session_start")![0]({}, ctx);
+		await commands.get("slow")!("strict", ctx);
+		const res = await handlers.get("message_end")![0](
+			{
+				type: "message_end",
+				message: { role: "assistant", stopReason: "error", errorMessage: rawError },
+			},
+			ctx,
+		);
+		expect(res?.message?.errorMessage).toContain("https://openrouter.ai/settings/privacy");
+		expect(res?.message?.errorMessage).not.toContain("failed_routing_step");
+		expect(readFileSync(errorsPath, "utf8")).toContain("strict_zdr_blocked");
+		expect(notifications.some((n) => n.msg.includes("https://openrouter.ai/settings/privacy"))).toBe(true);
+	});
+
 	it("pins OpenRouter provider.only alongside allow_fallbacks: false in strict mode (fixes X5BWFDEX)", () => {
 		// Bug (live incident X5BWFDEX, 2026-12-08): allow_fallbacks:false alone still let OpenRouter
 		// fall back from google-ai-studio/flex (excluded by account ZDR) to google-vertex/global (default, 1x).
