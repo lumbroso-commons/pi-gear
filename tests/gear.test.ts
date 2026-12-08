@@ -111,6 +111,15 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 				allow_fallbacks: false,
 			});
 		}
+
+		const allowTrainingOptOut = applyGearPayloadPatch(
+			{ model: "google/gemini-4-hydrogen" },
+			"normal",
+			"openrouter",
+			"google/gemini-4-hydrogen",
+			{ config: { blockHumanReview: false } },
+		);
+		expect((allowTrainingOptOut?.provider as Record<string, unknown>)?.data_collection).toBeUndefined();
 	});
 
 	it("labels [ZDR] vs [non-ZDR] cleanly in /gear status and surfaces ZDR-aware spillover guidance", async () => {
@@ -166,7 +175,8 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 		);
 		expect(zdrSlipToast).toContain("[non-ZDR]");
 		expect(zdrSlipToast).toContain("google-ai-studio/flex");
-		expect(zdrSlipToast).toContain("[ZDR] standard (1×)");
+		expect(zdrSlipToast).toContain("https://openrouter.ai/settings/privacy");
+		expect(zdrSlipToast).toContain('data_collection: "deny"');
 
 		const busySlipToast = buildSpilloverToastMessage(
 			"openrouter",
@@ -394,6 +404,8 @@ describe("Regression tests", () => {
 		expect(direct).toContain("Zero Data Retention (ZDR)");
 		expect(direct).toContain("google-ai-studio/flex");
 		expect(direct).toContain("https://openrouter.ai/settings/privacy");
+		expect(direct).toContain("https://openrouter.ai/settings/guardrails");
+		expect(direct).toContain('data_collection: "deny"');
 		expect(direct).toContain("/slow nostrict");
 		expect(direct).toContain("Incident ABCD2345");
 

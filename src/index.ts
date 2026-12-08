@@ -125,6 +125,8 @@ export interface SurfaceGearPolicy {
 
 export interface GearConfigFile {
 	zdrRequired?: boolean;
+	/** Default true: sends provider.data_collection="deny" on OpenRouter to block training & human-review endpoints. */
+	blockHumanReview?: boolean;
 	allowDataCollection?: boolean;
 	anthropicPriorityCommitted?: boolean;
 	cacheWarningMinUsd?: number;
@@ -1479,8 +1481,13 @@ export function applyGearPayloadPatch(
 			nextProvider.quantizations = [...ALLOWED_NON_FP4_QUANTIZATIONS];
 			providerMutated = true;
 		}
-		// Prevent silent routing to training-enabled endpoints (e.g. Contributor Tier) unless opted in
-		if (nextProvider.data_collection === undefined && !options?.config?.allowDataCollection) {
+		// Default blockHumanReview=true: prevents silent routing to training/human-review endpoints
+		// (e.g. Google Contributor Tier) unless explicitly disabled in ~/.pi/agent/gear.json.
+		const blockTraining =
+			options?.config?.blockHumanReview !== undefined
+				? options.config.blockHumanReview
+				: !(options?.config?.allowDataCollection ?? false);
+		if (nextProvider.data_collection === undefined && blockTraining) {
 			nextProvider.data_collection = "deny";
 			providerMutated = true;
 		}
@@ -1806,9 +1813,11 @@ export function formatFriendlyOpenRouterError(
 		const url = parsed.configureUrl ?? "https://openrouter.ai/settings/privacy";
 		return [
 			`⚠︎ ${gearLabel} blocked: OpenRouter Zero Data Retention (ZDR) excludes ${target}'s ${gear} endpoint${endpointHint}.`,
-			`Next steps:`,
-			`  • Adjust ZDR privacy settings (for non-sensitive repos): ${url}`,
-			`  • Or allow standard ZDR fallback / return to normal: ${relaxCmd}`,
+			`To enable ${gear} WITHOUT turning on model training or human review:`,
+			`  1. Open ${url} (or scope a Guardrail to a dedicated API key at https://openrouter.ai/settings/guardrails)`,
+			`  2. Turn OFF ZDR enforcement for the Google model group (Paid AI Studio retains abuse logs up to 55d, NO training)`,
+			`  3. Keep "Train on inputs / Data collection" OFF — pi-gear also enforces data_collection: "deny" (blockHumanReview: true)`,
+			`Or keep strict ZDR and return to standard: ${relaxCmd}`,
 			`Incident ${incidentCode} logged.`,
 		].join("\n");
 	}
@@ -1854,7 +1863,7 @@ export function buildSpilloverToastMessage(
 		const allTierNonZdr = tierTags.length > 0 && tierTags.every((tag) => !zdrSet.has(tag));
 		const hasZdrDefault = endpoints.some((ep) => !ep.service_tier && ep.tag && zdrSet.has(ep.tag));
 		if (allTierNonZdr && hasZdrDefault) {
-			return `Note: ${modelId}'s ${activeGear} endpoint(s) (${tierTags.join(", ")}) are [non-ZDR]. If your OpenRouter privacy settings enforce ZDR, OpenRouter skips ${activeGear} and routes to [ZDR] standard (1×); otherwise the ${activeGear} pool was temporarily busy. gear:${activeGear} remains armed (use /${activeGear} strict to enforce).`;
+			return `Note: ${modelId}'s ${activeGear} endpoint(s) (${tierTags.join(", ")}) are [non-ZDR]. If ZDR is enforced on your OpenRouter key/account, OpenRouter skips ${activeGear} and routes to [ZDR] standard (1×). To allow ${activeGear} without enabling training/human review: turn OFF Google ZDR at https://openrouter.ai/settings/privacy (or via a key Guardrail at https://openrouter.ai/settings/guardrails) while keeping training OFF (pi-gear enforces data_collection: "deny").`;
 		}
 	}
 	return `Note: ${target}'s ${activeGear} pool was at capacity on this turn (served ${servedTier}, 1×). gear:${activeGear} remains armed for subsequent turns; run /gear retry to re-check capacity.`;
@@ -1893,7 +1902,14 @@ async function describeOpenRouterTiers(
 	if (!eps) return "(could not fetch OpenRouter endpoint pricing — offline or timeout)";
 	if (eps.length === 0) return "(no endpoint metadata listed)";
 	const lines = formatOpenRouterEndpointLines(eps, zdrResult.tags);
-	return `(${sourceLabel})\n${lines.join("\n")}`;
+	const zdrSet = zdrResult.tags ? new Set(zdrResult.tags) : undefined;
+	const hasNonZdrTier =
+		zdrSet !== undefined &&
+		eps.some((ep) => Boolean(ep.service_tier) && ep.tag && !zdrSet.has(ep.tag) && !isBannedQuantizationEndpoint(ep));
+	const guidance = hasNonZdrTier
+		? `\nNote: [non-ZDR] tiers require disabling ZDR for this model group/key at https://openrouter.ai/settings/privacy (or https://openrouter.ai/settings/guardrails); training/human review stays blocked via data_collection: "deny" (blockHumanReview: true).`
+		: "";
+	return `(${sourceLabel})\n${lines.join("\n")}${guidance}`;
 }
 
 export interface PiGearExtensionOptions {
