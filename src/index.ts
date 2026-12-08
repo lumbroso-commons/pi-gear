@@ -1,15 +1,19 @@
 /**
  * pi-gear — Universal cost-vs-time gearbox & engine-order telegraph for Pi.
  *
- * Named by Mint 5 (Claude Fable 5, Lumbroso HQ ledger №145); built by Graphite 4 & Pinion 4.
+ * Named by Mint 5 (Claude Fable 5, Lumbroso HQ ledger №145); built by Graphite 4 & Pinion 4;
+ * v0.3.0 schema reviewed by Shipwright 5 (Claude Fable 5).
  *
- * Core Invariants (ADR-0001, ADR-0002, ADR-0003):
- *   - No Model Switching: a session is an individual mind; pi-gear never swaps models or
- *     suggests switching to another model when a gear is unavailable.
- *   - Upfront Capability Honesty: refuse gears known unsupported for the active model with
- *     an 8-char base32 incident code; query OpenRouter endpoints just-in-time and cache locally.
- *   - Truthful Engine-Order Telegraph: distinguish engaged vs. temporal capacity spillover
- *     (`slipped→1×`) and never disarm activeGear on a capacity slip.
+ * Core Invariants (ADR-0001, ADR-0002, ADR-0003, ADR-0004):
+ *   - No Model Switching: a session is an individual mind; pi-gear never swaps to another model
+ *     or suggests switching models when a gear is unavailable. (Same-checkpoint cloud aliases
+ *     like Foundry `-fast` are bridged transparently via a central validated table.)
+ *   - Distribution Invariance (BAN FP4): 4-bit quantizations (`fp4`, `mxfp4`, `nvfp4`, `int4`)
+ *     are banned on OpenRouter routing and endpoint selection; unlabeled endpoints are surfaced
+ *     as `quantization unverified`.
+ *   - Surface × Gear Policy Matrix: keys on `(provider, api, baseUrl) × GearMode`, checks rule
+ *     expiry (`validUntil` → `unknown`), enforces `strict` > `spillover` precedence, checks
+ *     `modelVersion` drift, and warns on `cachePool` rebuilds above a dollar threshold.
  *
  * Commands (universal functional taxonomy — vendor-neutral):
  *   /slow [strict]                  Toggle 50%-off `slow` gear on/off for this session
@@ -32,6 +36,101 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 export type GearMode = "async" | "slow" | "normal" | "fast" | "ultrafast";
 export type CapabilitySupport = "supported" | "unsupported" | "unknown";
 
+export type PiModelApi =
+	| "openai-completions"
+	| "openai-responses"
+	| "azure-openai-responses"
+	| "anthropic-messages"
+	| "bedrock-converse-stream"
+	| "google-generative-ai"
+	| "google-vertex"
+	| string;
+
+export type SurfaceId =
+	| "openai-direct"
+	| "azure-openai"
+	| "anthropic-direct"
+	| "aws-bedrock"
+	| "claude-platform-aws"
+	| "google-dev"
+	| "google-vertex"
+	| "openrouter"
+	| "deepseek-direct"
+	| "xai"
+	| "groq"
+	| "fireworks"
+	| "mistral"
+	| "together"
+	| "cohere";
+
+export type AccountPredicate = "zdr_required" | "anthropic_priority_committed";
+
+export type WireBinding =
+	| { kind: "body"; field: "service_tier" | "speed"; value: string; extras?: Record<string, unknown> }
+	| { kind: "google-genai-config"; serviceTier: "flex" | "priority" | "standard" }
+	| { kind: "headers"; headers: Record<string, string> }
+	| { kind: "bedrock-converse"; serviceTierType: "flex" | "priority" | "default" }
+	| {
+			kind: "openrouter";
+			serviceTier: "flex" | "priority" | "ultrafast" | "default";
+			strictAllowFallbacks?: false;
+			quantizations?: string[];
+	  }
+	| { kind: "deployment-alias"; targetDeploymentSuffix: string; attestedSameCheckpoint: true }
+	| { kind: "async-job"; mode: "batch" | "deferred"; endpoint: string; completionWindow?: string }
+	| { kind: "time-window"; utcPeakSchedule: string };
+
+export interface ServedTierSpec {
+	sources: Array<
+		| "json.service_tier"
+		| "json.usage.service_tier"
+		| "json.usage.speed"
+		| "header.x-gemini-service-tier"
+		| "chunk.usageMetadata.serviceTier"
+		| "chunk.usageMetadata.trafficType"
+		| "none"
+	>;
+	engagedValues: string[];
+	slippedValues?: string[];
+	modelCheckField: "chunk.modelVersion" | "json.model" | "provider-echoes-nothing";
+}
+
+export interface ModelEligibilityRule {
+	id: string;
+	match: { type: "all" | "prefix" | "regex"; pattern?: string };
+	accountPredicate?: AccountPredicate;
+	status: "supported" | "unsupported";
+	priceMultiplier?: number;
+	extraHeaders?: Record<string, string>;
+	wireOverride?: WireBinding;
+	reason: string;
+	lastVerified: string;
+	validUntil?: string;
+	afterValidUntil?: { status: "supported" | "unknown"; priceMultiplier?: number };
+}
+
+export interface SurfaceGearPolicy {
+	surface: SurfaceId;
+	gear: GearMode;
+	defaultWire?: WireBinding;
+	verify: ServedTierSpec;
+	fallbackBehavior: "spillover" | "documented-downgrade" | "hard-error" | "none";
+	cachePool?: string;
+	zdrCompatible: boolean;
+	strictSupported: boolean;
+	probe?: { method: "canary" | "docs-only"; maxCostUsd?: number };
+	rules: ModelEligibilityRule[];
+	sourceDocUrl: string;
+}
+
+export interface GearConfigFile {
+	zdrRequired?: boolean;
+	anthropicPriorityCommitted?: boolean;
+	cacheWarningMinUsd?: number;
+	quietCacheNotice?: boolean;
+	autoSlowWindow?: string;
+}
+
 export interface GearStateEntry {
 	gear: GearMode;
 	strict?: boolean;
@@ -41,6 +140,7 @@ export interface GearStateEntry {
 export interface OpenRouterEndpoint {
 	tag?: string;
 	service_tier?: string | null;
+	quantization?: string | null;
 	pricing?: {
 		prompt?: string;
 		completion?: string;
@@ -52,6 +152,12 @@ export interface CapabilityAssessment {
 	source: "static" | "cache" | "live" | "unknown";
 	reason: string;
 	supportedGears: GearMode[];
+	surface?: SurfaceId;
+	matchedRule?: ModelEligibilityRule;
+	effectiveWire?: WireBinding;
+	extraHeaders?: Record<string, string>;
+	aliasedDeployment?: string;
+	cachePool?: string;
 }
 
 export interface GearCacheFile {
@@ -60,6 +166,7 @@ export interface GearCacheFile {
 		string,
 		{
 			fetchedAt: number;
+			validUntil?: string;
 			endpoints: OpenRouterEndpoint[];
 		}
 	>;
@@ -68,8 +175,9 @@ export interface GearCacheFile {
 export interface GearIncidentRecord {
 	ts: string;
 	code: string;
-	kind: "unsupported_gear" | "strict_slip";
+	kind: "unsupported_gear" | "strict_slip" | "model_drift";
 	provider: string;
+	surface?: SurfaceId;
 	modelId: string;
 	requestedGear: GearMode;
 	servedTier?: string;
@@ -77,14 +185,60 @@ export interface GearIncidentRecord {
 	detail: string;
 }
 
+export interface ModelRef {
+	provider?: string;
+	id?: string;
+	api?: PiModelApi;
+	baseUrl?: string;
+	cost?: {
+		input?: number;
+		output?: number;
+		cacheRead?: number;
+		cacheWrite?: number;
+	};
+}
+
 const CUSTOM_ENTRY_TYPE = "pi-gear.state";
 const VALID_GEARS = new Set<GearMode>(["async", "slow", "normal", "fast", "ultrafast"]);
 const DEFAULT_TIER_MAX_OUTPUT_TOKENS = 65536;
 const OPENROUTER_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const DEFAULT_CACHE_WARNING_MIN_USD = 0.5;
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+export const BANNED_QUANTIZATIONS = new Set(["fp4", "mxfp4", "nvfp4", "int4"]);
+export const ALLOWED_NON_FP4_QUANTIZATIONS = ["int8", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32", "unknown"];
 
 export const DEFAULT_GEAR_CACHE_PATH = join(homedir(), ".pi", "agent", "gear-cache.json");
 export const DEFAULT_GEAR_ERRORS_PATH = join(homedir(), ".pi", "agent", "gear-errors.jsonl");
+export const DEFAULT_GEAR_CONFIG_PATH = join(homedir(), ".pi", "agent", "gear.json");
+
+/**
+ * Centrally validated table for cloud endpoints that encode identical model checkpoints
+ * as separate deployment suffixes (ADR-0004 QST-DEPLOYMENT-ALIAS-RULE Option B).
+ */
+export const VERIFIED_SAME_CHECKPOINT_ALIASES: Record<
+	string,
+	{ surface: SurfaceId; gear: GearMode; targetModelId: string; attestedBy: string }
+> = {
+	"azure-openai:fast:claude-opus-5-5": {
+		surface: "azure-openai",
+		gear: "fast",
+		targetModelId: "claude-opus-5-5-fast",
+		attestedBy: "Anthropic Microsoft Foundry fast-mode docs (2026-12-04)",
+	},
+	"azure-openai:fast:claude-fable-5-2": {
+		surface: "azure-openai",
+		gear: "fast",
+		targetModelId: "claude-fable-5-2-fast",
+		attestedBy: "Anthropic Microsoft Foundry fast-mode docs (2026-12-04)",
+	},
+	"azure-openai:fast:claude-mythos-5-2": {
+		surface: "azure-openai",
+		gear: "fast",
+		targetModelId: "claude-mythos-5-2-fast",
+		attestedBy: "Anthropic Microsoft Foundry fast-mode docs (2026-12-04)",
+	},
+};
 
 const GEAR_ALIASES: Record<string, GearMode> = {
 	async: "async",
@@ -150,6 +304,603 @@ function normalizeModelId(modelId: string | undefined): string {
 	return (modelId ?? "").trim().toLowerCase();
 }
 
+export function resolveSurfaceId(
+	provider: string | undefined,
+	api?: PiModelApi,
+	baseUrl?: string,
+): SurfaceId | undefined {
+	const p = (provider ?? "").trim().toLowerCase();
+	const a = (api ?? "").trim().toLowerCase();
+	const u = (baseUrl ?? "").trim().toLowerCase();
+
+	if (p === "openrouter" || u.includes("openrouter.ai")) return "openrouter";
+	if (p === "amazon-bedrock" || a === "bedrock-converse-stream") {
+		return "aws-bedrock";
+	}
+	if (a === "anthropic-messages" && (u.includes("amazonaws.com") || u.includes("aws"))) {
+		return "claude-platform-aws";
+	}
+	if (u.includes("bedrock-runtime.")) {
+		return "aws-bedrock";
+	}
+	if (p === "google-vertex" || a === "google-vertex" || u.includes("aiplatform.googleapis.com")) {
+		return "google-vertex";
+	}
+	if (p === "google" || a === "google-generative-ai" || u.includes("generativelanguage.googleapis.com")) {
+		return "google-dev";
+	}
+	if (
+		p === "azure" ||
+		p === "azure-openai" ||
+		a === "azure-openai-responses" ||
+		u.includes(".openai.azure.com") ||
+		u.includes(".services.ai.azure.com")
+	) {
+		return "azure-openai";
+	}
+	if (p === "anthropic" || p.startsWith("anthropic-")) {
+		if (u.includes("amazonaws.com") || u.includes("aws")) return "claude-platform-aws";
+		return "anthropic-direct";
+	}
+	if (p === "openai" || p === "openai-codex" || p.startsWith("openai-")) return "openai-direct";
+	if (p === "deepseek") return "deepseek-direct";
+	if (p === "xai") return "xai";
+	if (p === "groq") return "groq";
+	if (p === "fireworks") return "fireworks";
+	if (p === "mistral") return "mistral";
+	if (p === "together") return "together";
+	if (p === "cohere") return "cohere";
+	return undefined;
+}
+
+const VERIFIED_DATE = "2026-12-08";
+
+export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
+	// ─── OpenRouter ──────────────────────────────────────────────────────────
+	{
+		surface: "openrouter",
+		gear: "normal",
+		defaultWire: { kind: "openrouter", serviceTier: "default", quantizations: [...ALLOWED_NON_FP4_QUANTIZATIONS] },
+		verify: { sources: ["json.service_tier", "json.usage.service_tier"], engagedValues: ["default", "standard"], modelCheckField: "json.model" },
+		fallbackBehavior: "spillover",
+		cachePool: "openrouter-default",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "or-normal-all", match: { type: "all" }, status: "supported", priceMultiplier: 1.0, reason: "Pins service_tier: default and bans fp4/int4 quantizations", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://openrouter.ai/docs/guides/features/service-tiers.md",
+	},
+	{
+		surface: "openrouter",
+		gear: "slow",
+		defaultWire: { kind: "openrouter", serviceTier: "flex", quantizations: [...ALLOWED_NON_FP4_QUANTIZATIONS] },
+		verify: { sources: ["json.service_tier", "json.usage.service_tier"], engagedValues: ["flex"], slippedValues: ["default", "standard", "priority"], modelCheckField: "json.model" },
+		fallbackBehavior: "spillover",
+		cachePool: "openrouter-flex",
+		zdrCompatible: true,
+		strictSupported: true,
+		probe: { method: "canary", maxCostUsd: 0.01 },
+		rules: [],
+		sourceDocUrl: "https://openrouter.ai/docs/guides/features/service-tiers.md",
+	},
+	{
+		surface: "openrouter",
+		gear: "async",
+		defaultWire: { kind: "openrouter", serviceTier: "flex", quantizations: [...ALLOWED_NON_FP4_QUANTIZATIONS] },
+		verify: { sources: ["json.service_tier", "json.usage.service_tier"], engagedValues: ["flex", "deferred", "batch"], slippedValues: ["default", "standard"], modelCheckField: "json.model" },
+		fallbackBehavior: "spillover",
+		cachePool: "openrouter-flex",
+		zdrCompatible: false,
+		strictSupported: true,
+		rules: [],
+		sourceDocUrl: "https://openrouter.ai/docs/guides/features/batch-api",
+	},
+	{
+		surface: "openrouter",
+		gear: "fast",
+		defaultWire: { kind: "openrouter", serviceTier: "priority", quantizations: [...ALLOWED_NON_FP4_QUANTIZATIONS] },
+		verify: { sources: ["json.service_tier", "json.usage.service_tier"], engagedValues: ["priority", "fast", "turbo", "highspeed", "prime"], slippedValues: ["default", "standard"], modelCheckField: "json.model" },
+		fallbackBehavior: "spillover",
+		cachePool: "openrouter-priority",
+		zdrCompatible: true,
+		strictSupported: true,
+		rules: [],
+		sourceDocUrl: "https://openrouter.ai/docs/guides/features/service-tiers.md",
+	},
+	{
+		surface: "openrouter",
+		gear: "ultrafast",
+		defaultWire: { kind: "openrouter", serviceTier: "ultrafast", quantizations: [...ALLOWED_NON_FP4_QUANTIZATIONS] },
+		verify: { sources: ["json.service_tier", "json.usage.service_tier"], engagedValues: ["ultrafast"], slippedValues: ["default", "standard", "priority"], modelCheckField: "json.model" },
+		fallbackBehavior: "spillover",
+		cachePool: "openrouter-ultrafast",
+		zdrCompatible: true,
+		strictSupported: true,
+		rules: [],
+		sourceDocUrl: "https://openrouter.ai/docs/guides/features/service-tiers.md",
+	},
+
+	// ─── Google Gemini Developer API (google-dev) ────────────────────────────
+	{
+		surface: "google-dev",
+		gear: "slow",
+		defaultWire: { kind: "google-genai-config", serviceTier: "flex" },
+		verify: { sources: ["header.x-gemini-service-tier", "chunk.usageMetadata.serviceTier"], engagedValues: ["flex"], slippedValues: ["standard", "default"], modelCheckField: "chunk.modelVersion" },
+		fallbackBehavior: "hard-error",
+		cachePool: "google-dev-shared",
+		zdrCompatible: true,
+		strictSupported: false,
+		probe: { method: "canary", maxCostUsd: 0.01 },
+		rules: [
+			{ id: "gdev-flex-core", match: { type: "regex", pattern: "^gemini-(4|3\\.|2\\.5)" }, status: "supported", priceMultiplier: 0.5, reason: "Gemini Dev API flex (50% off, params.config.serviceTier)", lastVerified: VERIFIED_DATE },
+		],
+		sourceDocUrl: "https://ai.google.dev/gemini-api/docs/flex-inference",
+	},
+	{
+		surface: "google-dev",
+		gear: "fast",
+		defaultWire: { kind: "google-genai-config", serviceTier: "priority" },
+		verify: { sources: ["header.x-gemini-service-tier", "chunk.usageMetadata.serviceTier"], engagedValues: ["priority"], slippedValues: ["standard", "default"], modelCheckField: "chunk.modelVersion" },
+		fallbackBehavior: "documented-downgrade",
+		cachePool: "google-dev-shared",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [
+			{ id: "gdev-priority-core", match: { type: "regex", pattern: "^gemini-(4|3\\.|2\\.5)" }, status: "supported", priceMultiplier: 1.8, reason: "Gemini Dev API priority (1.8x, params.config.serviceTier)", lastVerified: VERIFIED_DATE },
+		],
+		sourceDocUrl: "https://ai.google.dev/gemini-api/docs/priority-inference",
+	},
+	{
+		surface: "google-dev",
+		gear: "async",
+		verify: { sources: ["none"], engagedValues: ["batch"], modelCheckField: "chunk.modelVersion" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [
+			{ id: "gdev-async-no-inline", match: { type: "all" }, status: "unsupported", reason: "Gemini Dev API does not support inline service_tier: deferred (uses batchGenerateContent)", lastVerified: VERIFIED_DATE },
+		],
+		sourceDocUrl: "https://ai.google.dev/gemini-api/docs/batch-api",
+	},
+
+	// ─── Google Vertex AI (google-vertex) ────────────────────────────────────
+	{
+		surface: "google-vertex",
+		gear: "slow",
+		defaultWire: {
+			kind: "headers",
+			headers: {
+				"X-Vertex-AI-LLM-Request-Type": "shared",
+				"X-Vertex-AI-LLM-Shared-Request-Type": "flex",
+			},
+		},
+		verify: { sources: ["chunk.usageMetadata.trafficType"], engagedValues: ["ON_DEMAND_FLEX", "flex"], slippedValues: ["ON_DEMAND", "ON_DEMAND_PRIORITY", "standard", "default"], modelCheckField: "chunk.modelVersion" },
+		fallbackBehavior: "hard-error",
+		cachePool: "google-vertex-shared",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [
+			{ id: "vtx-flex-deny-gemini4", match: { type: "regex", pattern: "^gemini-4" }, status: "unsupported", reason: "Vertex PayGo flex excludes Gemini 4 (capped at Gemini 3.8); use google-dev/openrouter for sync flex or Vertex deferred", lastVerified: VERIFIED_DATE },
+			{ id: "vtx-flex-gemini3", match: { type: "regex", pattern: "^gemini-3" }, status: "supported", priceMultiplier: 0.5, reason: "Vertex PayGo flex (0.5x, global endpoint, Gemini 3.8 and older)", lastVerified: VERIFIED_DATE },
+		],
+		sourceDocUrl: "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/flex-paygo",
+	},
+	{
+		surface: "google-vertex",
+		gear: "fast",
+		defaultWire: {
+			kind: "headers",
+			headers: {
+				"X-Vertex-AI-LLM-Request-Type": "shared",
+				"X-Vertex-AI-LLM-Shared-Request-Type": "priority",
+			},
+		},
+		verify: { sources: ["chunk.usageMetadata.trafficType"], engagedValues: ["ON_DEMAND_PRIORITY", "priority"], slippedValues: ["ON_DEMAND", "standard", "default"], modelCheckField: "chunk.modelVersion" },
+		fallbackBehavior: "documented-downgrade",
+		cachePool: "google-vertex-shared",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [
+			{ id: "vtx-priority-gemini", match: { type: "prefix", pattern: "gemini-" }, status: "supported", priceMultiplier: 1.8, reason: "Vertex PayGo priority (1.8x)", lastVerified: VERIFIED_DATE },
+		],
+		sourceDocUrl: "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/priority-paygo",
+	},
+	{
+		surface: "google-vertex",
+		gear: "async",
+		defaultWire: { kind: "body", field: "service_tier", value: "deferred" },
+		verify: { sources: ["json.service_tier", "chunk.usageMetadata.trafficType"], engagedValues: ["deferred"], slippedValues: ["ON_DEMAND", "standard", "default"], modelCheckField: "chunk.modelVersion" },
+		fallbackBehavior: "hard-error",
+		cachePool: "google-vertex-deferred",
+		zdrCompatible: false,
+		strictSupported: true,
+		rules: [
+			{ id: "vtx-deferred-zdr-block", match: { type: "all" }, accountPredicate: "zdr_required", status: "unsupported", reason: "Vertex deferred tier requires store:true and is incompatible with zdrRequired", lastVerified: VERIFIED_DATE },
+			{ id: "vtx-deferred-gemini", match: { type: "regex", pattern: "^gemini-(4|3)" }, status: "supported", priceMultiplier: 0.5, reason: "Vertex Interactions deferred tier (0.5x, stateful 7d)", lastVerified: VERIFIED_DATE },
+		],
+		sourceDocUrl: "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/deferred-tier",
+	},
+
+	// ─── Anthropic Direct ────────────────────────────────────────────────────
+	{
+		surface: "anthropic-direct",
+		gear: "slow",
+		verify: { sources: ["json.usage.service_tier"], engagedValues: ["flex"], modelCheckField: "json.model" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "anth-no-flex", match: { type: "all" }, status: "unsupported", reason: "Anthropic Direct has no synchronous flex tier (50% discount is async Message Batches only)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://platform.claude.com/docs/en/api/service-tiers",
+	},
+	{
+		surface: "anthropic-direct",
+		gear: "async",
+		verify: { sources: ["json.usage.service_tier"], engagedValues: ["batch"], modelCheckField: "json.model" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "anth-no-inline-async", match: { type: "all" }, status: "unsupported", reason: "Anthropic Direct streaming turns do not support inline deferred service_tier", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://platform.claude.com/docs/en/build-with-claude/batch-processing.md",
+	},
+	{
+		surface: "anthropic-direct",
+		gear: "ultrafast",
+		verify: { sources: ["json.usage.speed"], engagedValues: ["ultrafast"], modelCheckField: "json.model" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "anth-no-ultrafast", match: { type: "all" }, status: "unsupported", reason: "Anthropic Direct has no ultrafast tier", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://platform.claude.com/docs/en/build-with-claude/fast-mode.md",
+	},
+	{
+		surface: "anthropic-direct",
+		gear: "fast",
+		defaultWire: { kind: "body", field: "speed", value: "fast" },
+		verify: { sources: ["json.usage.speed"], engagedValues: ["fast"], slippedValues: ["standard"], modelCheckField: "json.model" },
+		fallbackBehavior: "hard-error",
+		cachePool: "anthropic-fast",
+		zdrCompatible: true,
+		strictSupported: true,
+		rules: [
+			{ id: "anth-fast-fable52", match: { type: "regex", pattern: "fable-5[.-]2" }, status: "supported", priceMultiplier: 2.0, reason: "Anthropic fast mode GA (2.0x)", lastVerified: VERIFIED_DATE },
+			{ id: "anth-fast-mythos52", match: { type: "regex", pattern: "mythos-5[.-]2" }, status: "supported", priceMultiplier: 2.0, reason: "Anthropic fast mode GA (2.0x)", lastVerified: VERIFIED_DATE },
+			{ id: "anth-fast-opus55", match: { type: "regex", pattern: "opus-5[.-]5" }, status: "supported", priceMultiplier: 2.0, reason: "Anthropic fast mode GA (2.0x)", lastVerified: VERIFIED_DATE },
+			{ id: "anth-fast-opus5-preview", match: { type: "regex", pattern: "(^|[-/])opus-5($|[-@/])" }, status: "supported", priceMultiplier: 2.0, extraHeaders: { "anthropic-beta": "fast-mode-2026-02-01" }, reason: "Anthropic fast mode preview (requires fast-mode-2026-02-01 beta header)", lastVerified: VERIFIED_DATE },
+			{ id: "anth-fast-retired-opus4", match: { type: "regex", pattern: "opus-4[.-][5678]" }, status: "unsupported", reason: "Anthropic fast mode retired on Claude Opus 4.5–4.8", lastVerified: VERIFIED_DATE },
+			{ id: "anth-fast-no-sonnet-haiku", match: { type: "regex", pattern: "(sonnet-|haiku-|fable-5[.-]1|(^|[-/])fable-5($|[-@/])|mythos-5[.-]1|(^|[-/])mythos-5($|[-@/])|mythos-preview)" }, status: "unsupported", reason: "Anthropic fast mode excludes Sonnet, Haiku, and pre-5.2 Fable/Mythos", lastVerified: VERIFIED_DATE },
+		],
+		sourceDocUrl: "https://platform.claude.com/docs/en/build-with-claude/fast-mode.md",
+	},
+
+	// ─── AWS Bedrock & Claude Platform on AWS ────────────────────────────────
+	{
+		surface: "aws-bedrock",
+		gear: "slow",
+		defaultWire: { kind: "bedrock-converse", serviceTierType: "flex" },
+		verify: { sources: ["json.service_tier"], engagedValues: ["flex"], slippedValues: ["default"], modelCheckField: "provider-echoes-nothing" },
+		fallbackBehavior: "spillover",
+		cachePool: "bedrock-flex",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [
+			{ id: "bedrock-flex-no-claude", match: { type: "regex", pattern: "anthropic\\.|claude" }, status: "unsupported", reason: "AWS Bedrock disables Bedrock flex on all Anthropic Claude models", lastVerified: VERIFIED_DATE },
+			{ id: "bedrock-flex-open", match: { type: "regex", pattern: "(nova|deepseek|qwen|mistral|gpt-oss)" }, status: "supported", priceMultiplier: 0.5, reason: "AWS Bedrock flex serviceTier (0.5x)", lastVerified: VERIFIED_DATE },
+		],
+		sourceDocUrl: "https://docs.aws.amazon.com/bedrock/latest/userguide/service-tiers-inference.html",
+	},
+	{
+		surface: "aws-bedrock",
+		gear: "fast",
+		defaultWire: { kind: "bedrock-converse", serviceTierType: "priority" },
+		verify: { sources: ["json.service_tier"], engagedValues: ["priority"], slippedValues: ["default"], modelCheckField: "provider-echoes-nothing" },
+		fallbackBehavior: "spillover",
+		cachePool: "bedrock-priority",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [
+			{ id: "bedrock-priority-no-claude", match: { type: "regex", pattern: "anthropic\\.|claude" }, status: "unsupported", reason: "AWS Bedrock disables priority serviceTier on all Anthropic Claude models", lastVerified: VERIFIED_DATE },
+			{ id: "bedrock-priority-open", match: { type: "regex", pattern: "(nova|deepseek|qwen|mistral|gpt-oss)" }, status: "supported", priceMultiplier: 1.75, reason: "AWS Bedrock priority serviceTier (1.75x)", lastVerified: VERIFIED_DATE },
+		],
+		sourceDocUrl: "https://docs.aws.amazon.com/bedrock/latest/userguide/service-tiers-inference.html",
+	},
+	{
+		surface: "claude-platform-aws",
+		gear: "slow",
+		verify: { sources: ["none"], engagedValues: [], modelCheckField: "json.model" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "cpa-no-flex", match: { type: "all" }, status: "unsupported", reason: "Claude Platform on AWS excludes flex (Batches only)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://platform.claude.com/docs/en/build-with-claude/claude-platform-on-aws",
+	},
+	{
+		surface: "claude-platform-aws",
+		gear: "fast",
+		verify: { sources: ["none"], engagedValues: [], modelCheckField: "json.model" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "cpa-no-fast", match: { type: "all" }, status: "unsupported", reason: "Claude Platform on AWS excludes speed: fast", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://platform.claude.com/docs/en/build-with-claude/claude-platform-on-aws",
+	},
+
+	// ─── OpenAI Direct vs. Azure OpenAI ──────────────────────────────────────
+	{
+		surface: "openai-direct",
+		gear: "slow",
+		defaultWire: { kind: "body", field: "service_tier", value: "flex" },
+		verify: { sources: ["json.service_tier"], engagedValues: ["flex"], slippedValues: ["default", "standard"], modelCheckField: "json.model" },
+		fallbackBehavior: "hard-error",
+		cachePool: "openai-sync",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [
+			{ id: "oai-flex-deny-62", match: { type: "regex", pattern: "^gpt-6[.-]2" }, status: "unsupported", reason: "OpenAI Direct excluded gpt-6.2-* from flex (use async Background Windows or Azure OpenAI flex)", lastVerified: VERIFIED_DATE },
+			{ id: "oai-flex-eligible", match: { type: "regex", pattern: "^(gpt-6[.-]1|gpt-6-(astra|luna)|gpt-5[.-]6|o3|o4-mini)" }, status: "supported", priceMultiplier: 0.5, reason: "OpenAI Direct flex processing (0.5x)", lastVerified: VERIFIED_DATE },
+		],
+		sourceDocUrl: "https://developers.openai.com/api/docs/guides/flex-processing",
+	},
+	{
+		surface: "openai-direct",
+		gear: "async",
+		defaultWire: { kind: "body", field: "service_tier", value: "flex" },
+		verify: { sources: ["json.service_tier"], engagedValues: ["flex", "deferred"], slippedValues: ["default"], modelCheckField: "json.model" },
+		fallbackBehavior: "hard-error",
+		cachePool: "openai-sync",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [
+			{ id: "oai-async-deny-62", match: { type: "regex", pattern: "^gpt-6[.-]2" }, status: "unsupported", reason: "gpt-6.2-* requires /batch or Responses Background 2h/8h (deferred) rather than sync flex", lastVerified: VERIFIED_DATE },
+			{ id: "oai-async-flex", match: { type: "regex", pattern: "^(gpt-6[.-]1|gpt-6-(astra|luna)|gpt-5[.-]6|o3|o4-mini)" }, status: "supported", priceMultiplier: 0.5, reason: "OpenAI sync flex fallback for streaming turns", lastVerified: VERIFIED_DATE },
+		],
+		sourceDocUrl: "https://developers.openai.com/api/docs/guides/background.md",
+	},
+	{
+		surface: "openai-direct",
+		gear: "fast",
+		defaultWire: { kind: "body", field: "service_tier", value: "priority" },
+		verify: { sources: ["json.service_tier"], engagedValues: ["priority", "fast"], slippedValues: ["default", "standard"], modelCheckField: "json.model" },
+		fallbackBehavior: "documented-downgrade",
+		cachePool: "openai-sync",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "oai-fast", match: { type: "regex", pattern: "^(gpt-6|gpt-5|o3|o4-mini)" }, status: "supported", priceMultiplier: 2.0, reason: "OpenAI Fast / Priority mode (silently downgrades above >50%/15m ramp)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://developers.openai.com/api/docs/guides/fast-mode",
+	},
+	{
+		surface: "openai-direct",
+		gear: "ultrafast",
+		defaultWire: { kind: "body", field: "service_tier", value: "ultrafast" },
+		verify: { sources: ["json.service_tier"], engagedValues: ["ultrafast"], slippedValues: ["default", "priority", "fast"], modelCheckField: "json.model" },
+		fallbackBehavior: "documented-downgrade",
+		cachePool: "openai-sync",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [
+			{ id: "oai-ultrafast-62", match: { type: "regex", pattern: "^gpt-6[.-]2-(astra|sol)" }, status: "supported", priceMultiplier: 3.0, reason: "GPT-6.2 ultrafast promo (3.0x until 2027-02-28, then 6.0x)", lastVerified: VERIFIED_DATE, validUntil: "2027-02-28", afterValidUntil: { status: "supported", priceMultiplier: 6.0 } },
+			{ id: "oai-ultrafast-6", match: { type: "regex", pattern: "^(gpt-6-astra|gpt-6[.-]1-sol)" }, status: "supported", priceMultiplier: 6.0, reason: "OpenAI ultrafast mode (6.0x)", lastVerified: VERIFIED_DATE },
+		],
+		sourceDocUrl: "https://developers.openai.com/api/docs/guides/ultrafast-mode",
+	},
+	{
+		surface: "azure-openai",
+		gear: "slow",
+		defaultWire: { kind: "body", field: "service_tier", value: "flex" },
+		verify: { sources: ["json.service_tier"], engagedValues: ["flex"], slippedValues: ["default", "standard"], modelCheckField: "json.model" },
+		fallbackBehavior: "hard-error",
+		cachePool: "azure-sync",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "az-flex-gpt62", match: { type: "regex", pattern: "^(gpt-6[.-]2|gpt-6|o3|o4-mini)" }, status: "supported", priceMultiplier: 0.5, reason: "Azure OpenAI Global Standard flex (0.5x, incl. gpt-6.2-astra/sol)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/flex-processing",
+	},
+	{
+		surface: "azure-openai",
+		gear: "fast",
+		defaultWire: { kind: "body", field: "service_tier", value: "priority" },
+		verify: { sources: ["json.service_tier", "json.usage.speed"], engagedValues: ["priority", "fast"], slippedValues: ["default", "standard"], modelCheckField: "json.model" },
+		fallbackBehavior: "spillover",
+		cachePool: "azure-sync",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [
+			{ id: "az-foundry-claude-fast", match: { type: "regex", pattern: "claude-(opus-5[.-]5|fable-5[.-]2|mythos-5[.-]2)" }, status: "supported", priceMultiplier: 2.0, wireOverride: { kind: "deployment-alias", targetDeploymentSuffix: "-fast", attestedSameCheckpoint: true }, reason: "Foundry same-checkpoint -fast deployment alias bridge", lastVerified: VERIFIED_DATE },
+			{ id: "az-priority-gpt", match: { type: "regex", pattern: "^(gpt-6|gpt-5|o3)" }, status: "supported", priceMultiplier: 2.0, reason: "Azure Priority processing", lastVerified: VERIFIED_DATE },
+		],
+		sourceDocUrl: "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/priority-processing",
+	},
+
+	// ─── Secondary Providers (Groq, Fireworks, xAI, Mistral, Together, Cohere) ──
+	{
+		surface: "groq",
+		gear: "slow",
+		verify: { sources: ["json.service_tier"], engagedValues: ["flex"], modelCheckField: "json.model" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "groq-flex-1x-trap", match: { type: "all" }, status: "unsupported", reason: "Groq service_tier: flex bills at 1.0x full price (rate-limit burst only, zero discount)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://console.groq.com/docs/flex-processing",
+	},
+	{
+		surface: "fireworks",
+		gear: "slow",
+		defaultWire: { kind: "body", field: "service_tier", value: "spot" },
+		verify: { sources: ["json.service_tier"], engagedValues: ["spot"], slippedValues: ["default"], modelCheckField: "json.model" },
+		fallbackBehavior: "hard-error",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "fw-spot", match: { type: "all" }, status: "supported", priceMultiplier: 0.5, reason: "Fireworks service_tier: spot (0.5x, preserves wire model ID)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://docs.fireworks.ai/serverless/serverless-modes",
+	},
+	{
+		surface: "fireworks",
+		gear: "fast",
+		defaultWire: { kind: "body", field: "service_tier", value: "priority" },
+		verify: { sources: ["json.service_tier"], engagedValues: ["priority"], slippedValues: ["default"], modelCheckField: "json.model" },
+		fallbackBehavior: "hard-error",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "fw-priority", match: { type: "all" }, status: "supported", priceMultiplier: 1.5, reason: "Fireworks service_tier: priority (preserves wire model ID)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://docs.fireworks.ai/serverless/serverless-modes",
+	},
+	{
+		surface: "fireworks",
+		gear: "async",
+		verify: { sources: ["none"], engagedValues: [], modelCheckField: "json.model" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "fw-batch-paused", match: { type: "all" }, status: "unsupported", reason: "Fireworks legacy 0.5x Batch API is paused", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://docs.fireworks.ai/guides/batch-inference.md",
+	},
+	{
+		surface: "xai",
+		gear: "slow",
+		verify: { sources: ["json.service_tier"], engagedValues: [], modelCheckField: "json.model" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "xai-no-flex", match: { type: "all" }, status: "unsupported", reason: "xAI has no synchronous flex tier", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://docs.x.ai/developers/pricing",
+	},
+	{
+		surface: "xai",
+		gear: "fast",
+		defaultWire: { kind: "body", field: "service_tier", value: "priority" },
+		verify: { sources: ["json.service_tier"], engagedValues: ["priority"], slippedValues: ["default"], modelCheckField: "json.model" },
+		fallbackBehavior: "spillover",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "xai-priority", match: { type: "all" }, status: "supported", priceMultiplier: 2.0, reason: "xAI Priority processing (2.0x)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://docs.x.ai/developers/advanced-api-usage/priority-processing",
+	},
+	{
+		surface: "mistral",
+		gear: "slow",
+		verify: { sources: ["json.usage.service_tier"], engagedValues: [], modelCheckField: "json.model" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "mistral-no-flex", match: { type: "all" }, status: "unsupported", reason: "Mistral has no synchronous flex tier (Batch API only)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://docs.mistral.ai/inference/batch-processing",
+	},
+	{
+		surface: "mistral",
+		gear: "fast",
+		defaultWire: { kind: "body", field: "service_tier", value: "priority" },
+		verify: { sources: ["json.usage.service_tier"], engagedValues: ["priority", "fast"], slippedValues: ["standard", "standard_only"], modelCheckField: "json.model" },
+		fallbackBehavior: "hard-error",
+		zdrCompatible: true,
+		strictSupported: true,
+		rules: [{ id: "mistral-priority", match: { type: "all" }, status: "supported", priceMultiplier: 1.75, reason: "Mistral strict priority tier (1.75x)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://docs.mistral.ai/inference/priority-tier",
+	},
+	{
+		surface: "cohere",
+		gear: "slow",
+		verify: { sources: ["none"], engagedValues: [], modelCheckField: "provider-echoes-nothing" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "cohere-normal-only", match: { type: "all" }, status: "unsupported", reason: "Cohere Command models are normal-only", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://cohere.com/pricing",
+	},
+	{
+		surface: "together",
+		gear: "slow",
+		verify: { sources: ["none"], engagedValues: [], modelCheckField: "json.model" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "together-no-flex", match: { type: "all" }, status: "unsupported", reason: "Together AI has no synchronous flex discount on chat models", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://www.together.ai/pricing",
+	},
+];
+
+export function findSurfaceGearPolicy(surface: SurfaceId | undefined, gear: GearMode): SurfaceGearPolicy | undefined {
+	if (!surface) return undefined;
+	return SURFACE_GEAR_POLICIES.find((p) => p.surface === surface && p.gear === gear);
+}
+
+function matchesRule(rule: ModelEligibilityRule, modelId: string): boolean {
+	const m = normalizeModelId(modelId);
+	if (rule.match.type === "all") return true;
+	const pat = rule.match.pattern ?? "";
+	if (rule.match.type === "prefix") return m.startsWith(pat.toLowerCase());
+	if (rule.match.type === "regex") {
+		try {
+			return new RegExp(pat, "i").test(m);
+		} catch {
+			return false;
+		}
+	}
+	return false;
+}
+
+function isAccountPredicateSatisfied(predicate: AccountPredicate, config: GearConfigFile): boolean {
+	if (predicate === "zdr_required") return Boolean(config.zdrRequired);
+	if (predicate === "anthropic_priority_committed") return Boolean(config.anthropicPriorityCommitted);
+	return false;
+}
+
+function isRuleExpired(rule: ModelEligibilityRule, nowMs: number): boolean {
+	if (!rule.validUntil) return false;
+	const expiryMs = Date.parse(`${rule.validUntil}T23:59:59Z`);
+	return Number.isFinite(expiryMs) && nowMs > expiryMs;
+}
+
+export function evaluateRuleEligibility(
+	rules: ModelEligibilityRule[],
+	modelId: string,
+	config: GearConfigFile = {},
+	nowMs: number = Date.now(),
+): {
+	support: CapabilitySupport;
+	rule?: ModelEligibilityRule;
+	reason: string;
+	priceMultiplier?: number;
+} {
+	for (const rule of rules) {
+		if (rule.accountPredicate && !isAccountPredicateSatisfied(rule.accountPredicate, config)) {
+			continue;
+		}
+		if (!matchesRule(rule, modelId)) continue;
+
+		if (isRuleExpired(rule, nowMs)) {
+			if (rule.afterValidUntil) {
+				return {
+					support: rule.afterValidUntil.status,
+					rule,
+					reason: `${rule.reason} (post-${rule.validUntil})`,
+					priceMultiplier: rule.afterValidUntil.priceMultiplier,
+				};
+			}
+			// Shipwright 5 Ref 1: absent afterValidUntil => forced "unknown" at expiry.
+			return {
+				support: "unknown",
+				rule,
+				reason: `rule "${rule.id}" expired after ${rule.validUntil}; treating as unknown`,
+			};
+		}
+		return {
+			support: rule.status,
+			rule,
+			reason: rule.reason,
+			priceMultiplier: rule.priceMultiplier,
+		};
+	}
+	return { support: "unknown", reason: "unrecognized model for this surface; telegraph will verify served tier" };
+}
+
+export function readGearConfig(configPath = DEFAULT_GEAR_CONFIG_PATH): GearConfigFile {
+	try {
+		if (!existsSync(configPath)) return {};
+		const parsed = JSON.parse(readFileSync(configPath, "utf8")) as Partial<GearConfigFile>;
+		return parsed && typeof parsed === "object" ? parsed : {};
+	} catch {
+		return {};
+	}
+}
+
 export function isAnthropicFastModel(modelId: string | undefined): boolean {
 	const m = normalizeModelId(modelId);
 	if (!m) return false;
@@ -170,45 +921,43 @@ export function needsAnthropicFastBetaHeader(modelId: string | undefined): boole
 	return /(^|[-/])opus-5($|[-@/])/.test(m) && !m.includes("opus-5-5") && !m.includes("opus-5.5");
 }
 
-function isKnownAnthropicUnsupportedFastModel(modelId: string | undefined): boolean {
-	const m = normalizeModelId(modelId);
-	if (!m) return false;
-	if (isAnthropicFastModel(m)) return false;
-	return (
-		m.includes("opus-4-6") ||
-		m.includes("opus-4.6") ||
-		m.includes("opus-4-7") ||
-		m.includes("opus-4.7") ||
-		m.includes("opus-4-8") ||
-		m.includes("opus-4.8") ||
-		m.includes("opus-4-5") ||
-		m.includes("opus-4.5") ||
-		m.includes("fable-5-1") ||
-		m.includes("fable-5.1") ||
-		/(^|[-/])fable-5($|[-@/])/.test(m) ||
-		m.includes("mythos-5-1") ||
-		m.includes("mythos-5.1") ||
-		/(^|[-/])mythos-5($|[-@/])/.test(m) ||
-		m.includes("mythos-preview") ||
-		m.includes("sonnet-") ||
-		m.includes("haiku-")
-	);
+/**
+ * Resolve verified same-checkpoint cloud deployment alias if applicable (QST-DEPLOYMENT-ALIAS-RULE Option B).
+ */
+export function resolveSameCheckpointDeploymentAlias(
+	surface: SurfaceId | undefined,
+	gear: GearMode,
+	modelId: string | undefined,
+): { targetModelId: string; attestedBy: string } | undefined {
+	if (!surface || !modelId) return undefined;
+	const normalized = normalizeModelId(modelId);
+	for (const entry of Object.values(VERIFIED_SAME_CHECKPOINT_ALIASES)) {
+		if (entry.surface === surface && entry.gear === gear) {
+			const baseStem = entry.targetModelId.replace(/-(fast|flex)$/, "");
+			if (normalized === baseStem || normalized.endsWith(`/${baseStem}`)) {
+				return { targetModelId: entry.targetModelId, attestedBy: entry.attestedBy };
+			}
+		}
+	}
+	return undefined;
 }
 
 /**
- * Static baseline capability matrix per ADR-0002 (no network I/O).
- * Unknown/unrecognized model IDs return "unknown" so new models are never falsely blocked.
+ * Static baseline capability evaluation using the Surface × Gear policy table (no network I/O).
  */
 export function assessStaticGearCapability(
 	gear: GearMode,
 	provider: string | undefined,
 	modelId: string | undefined,
+	options?: { api?: PiModelApi; baseUrl?: string; config?: GearConfigFile; nowMs?: number },
 ): CapabilityAssessment {
+	const surface = resolveSurfaceId(provider, options?.api, options?.baseUrl);
 	if (gear === "normal") {
 		return {
 			support: "supported",
 			source: "static",
-			reason: "normal uses standard provider routing",
+			surface,
+			reason: surface === "openrouter" ? "pins service_tier: default and bans fp4" : "uses standard provider routing",
 			supportedGears: ["normal"],
 		};
 	}
@@ -221,125 +970,70 @@ export function assessStaticGearCapability(
 		};
 	}
 
-	const p = provider.toLowerCase();
-	const m = normalizeModelId(modelId);
-
-	if (p === "anthropic" || p.startsWith("anthropic-")) {
-		const supported: GearMode[] = ["normal"];
-		if (isAnthropicFastModel(m)) supported.push("fast");
-
-		if (gear === "slow") {
-			return {
-				support: "unsupported",
-				source: "static",
-				reason: "Anthropic Direct has no synchronous flex tier (50% discount is async Message Batches only)",
-				supportedGears: supported,
-			};
-		}
-		if (gear === "async") {
-			return {
-				support: "unsupported",
-				source: "static",
-				reason: "Anthropic Direct streaming turns do not support inline deferred service_tier",
-				supportedGears: supported,
-			};
-		}
-		if (gear === "ultrafast") {
-			return {
-				support: "unsupported",
-				source: "static",
-				reason: "Anthropic Direct has no ultrafast tier",
-				supportedGears: supported,
-			};
-		}
-		if (gear === "fast") {
-			if (isAnthropicFastModel(m)) {
-				return {
-					support: "supported",
-					source: "static",
-					reason: "Anthropic fast mode (speed: fast) is documented for this model",
-					supportedGears: supported,
-				};
-			}
-			if (isKnownAnthropicUnsupportedFastModel(m)) {
-				return {
-					support: "unsupported",
-					source: "static",
-					reason: `Anthropic fast mode (speed: fast) is not active on ${modelId}`,
-					supportedGears: supported,
-				};
-			}
-			return {
-				support: "unknown",
-				source: "unknown",
-				reason: `unrecognized Anthropic model ${modelId ?? "?"}; telegraph will verify served tier`,
-				supportedGears: supported,
-			};
+	const supportedGears: GearMode[] = ["normal"];
+	if (surface) {
+		for (const g of ["slow", "fast", "async", "ultrafast"] as const) {
+			const pol = findSurfaceGearPolicy(surface, g);
+			if (!pol) continue;
+			const evalRes = evaluateRuleEligibility(pol.rules, modelId ?? "", options?.config, options?.nowMs);
+			if (evalRes.support === "supported") supportedGears.push(g);
 		}
 	}
 
-	if (p === "google" || p === "google-vertex") {
-		const supported: GearMode[] = ["normal", "slow", "fast", "async"];
-		if (gear === "ultrafast") {
-			return {
-				support: "unsupported",
-				source: "static",
-				reason: `${provider} does not expose an ultrafast tier`,
-				supportedGears: supported,
-			};
-		}
-		if (!m || m.includes("gemini-")) {
-			return {
-				support: "supported",
-				source: "static",
-				reason: `${provider} supports flex, priority, and deferred tiers`,
-				supportedGears: supported,
-			};
-		}
+	if (surface === "openrouter") {
 		return {
 			support: "unknown",
 			source: "unknown",
-			reason: `unrecognized ${provider} model ${modelId}`,
-			supportedGears: supported,
-		};
-	}
-
-	if (p === "openai" || p === "openai-codex" || p.startsWith("openai-")) {
-		const supported: GearMode[] = ["normal", "slow", "fast", "async"];
-		if (m.includes("o3") || m.includes("o4-mini") || m.includes("gpt-5") || m.includes("gpt-6")) {
-			return {
-				support: gear === "ultrafast" ? "unknown" : "supported",
-				source: gear === "ultrafast" ? "unknown" : "static",
-				reason:
-					gear === "ultrafast"
-						? `ultrafast availability is unverified on ${provider}/${modelId}`
-						: `${provider} supports flex and priority service_tier`,
-				supportedGears: supported,
-			};
-		}
-		return {
-			support: "unknown",
-			source: "unknown",
-			reason: `tier support on ${provider}/${modelId ?? "?"} is unverified offline`,
-			supportedGears: ["normal"],
-		};
-	}
-
-	if (p === "openrouter") {
-		return {
-			support: "unknown",
-			source: "unknown",
+			surface,
+			cachePool: findSurfaceGearPolicy(surface, gear)?.cachePool,
 			reason: "OpenRouter tier support depends on per-model endpoint catalog",
-			supportedGears: ["normal"],
+			supportedGears,
 		};
 	}
+
+	const policy = findSurfaceGearPolicy(surface, gear);
+	if (!policy) {
+		return {
+			support: "unknown",
+			source: "unknown",
+			surface,
+			reason: `no static tier profile for ${surface ?? provider} ${gear}`,
+			supportedGears,
+		};
+	}
+
+	const evalRes = evaluateRuleEligibility(policy.rules, modelId ?? "", options?.config, options?.nowMs);
+	const effectiveWire = evalRes.rule?.wireOverride ?? policy.defaultWire;
+	const alias =
+		effectiveWire?.kind === "deployment-alias"
+			? resolveSameCheckpointDeploymentAlias(surface, gear, modelId)
+			: undefined;
 
 	return {
-		support: "unknown",
-		source: "unknown",
-		reason: `no static tier profile for provider ${provider}`,
-		supportedGears: ["normal"],
+		support: evalRes.support,
+		source: evalRes.support === "unknown" ? "unknown" : "static",
+		surface,
+		matchedRule: evalRes.rule,
+		effectiveWire,
+		extraHeaders: evalRes.rule?.extraHeaders,
+		aliasedDeployment: alias?.targetModelId,
+		cachePool: policy.cachePool,
+		reason: evalRes.reason,
+		supportedGears,
 	};
+}
+
+export function getEndpointQuantizationStatus(ep: OpenRouterEndpoint): "banned-fp4" | "unverified" | "verified" {
+	const q = (ep.quantization ?? "").trim().toLowerCase();
+	if (q && BANNED_QUANTIZATIONS.has(q)) return "banned-fp4";
+	const segments = (ep.tag ?? "").toLowerCase().split("/");
+	if (segments.some((seg) => BANNED_QUANTIZATIONS.has(seg))) return "banned-fp4";
+	if (!q || q === "unknown") return "unverified";
+	return "verified";
+}
+
+export function isBannedQuantizationEndpoint(ep: OpenRouterEndpoint): boolean {
+	return getEndpointQuantizationStatus(ep) === "banned-fp4";
 }
 
 export function assessOpenRouterEndpoints(
@@ -351,7 +1045,9 @@ export function assessOpenRouterEndpoints(
 		return {
 			support: "supported",
 			source,
-			reason: "normal uses standard OpenRouter routing",
+			surface: "openrouter",
+			cachePool: "openrouter-default",
+			reason: "pins service_tier: default and bans fp4/int4",
 			supportedGears: ["normal"],
 		};
 	}
@@ -359,13 +1055,15 @@ export function assessOpenRouterEndpoints(
 		return {
 			support: "unknown",
 			source: "unknown",
+			surface: "openrouter",
 			reason: "OpenRouter returned no endpoint metadata",
 			supportedGears: ["normal"],
 		};
 	}
 
-	const hasFlex = endpoints.some((ep) => ep.service_tier?.toLowerCase() === "flex");
-	const hasPriority = endpoints.some((ep) => {
+	const eligible = endpoints.filter((ep) => !isBannedQuantizationEndpoint(ep));
+	const isFlexEp = (ep: OpenRouterEndpoint) => ep.service_tier?.toLowerCase() === "flex";
+	const isPriorityEp = (ep: OpenRouterEndpoint) => {
 		const tier = ep.service_tier?.toLowerCase();
 		const tag = ep.tag?.toLowerCase() ?? "";
 		return (
@@ -376,8 +1074,12 @@ export function assessOpenRouterEndpoints(
 			tag.endsWith("/highspeed") ||
 			tag.endsWith("/prime")
 		);
-	});
-	const hasUltrafast = endpoints.some((ep) => ep.service_tier?.toLowerCase() === "ultrafast");
+	};
+	const isUltrafastEp = (ep: OpenRouterEndpoint) => ep.service_tier?.toLowerCase() === "ultrafast";
+
+	const hasFlex = eligible.some(isFlexEp);
+	const hasPriority = eligible.some(isPriorityEp);
+	const hasUltrafast = eligible.some(isUltrafastEp);
 
 	const supportedGears: GearMode[] = ["normal"];
 	if (hasFlex) supportedGears.push("slow", "async");
@@ -390,12 +1092,26 @@ export function assessOpenRouterEndpoints(
 		(gear === "fast" && hasPriority) ||
 		(gear === "ultrafast" && hasUltrafast);
 
+	let reason: string;
+	if (isSupported) {
+		reason = `OpenRouter endpoint catalog lists non-fp4 ${gear} capacity`;
+	} else {
+		const bannedOnly =
+			(gear === "slow" && endpoints.some(isFlexEp)) ||
+			(gear === "async" && endpoints.some(isFlexEp)) ||
+			(gear === "fast" && endpoints.some(isPriorityEp)) ||
+			(gear === "ultrafast" && endpoints.some(isUltrafastEp));
+		reason = bannedOnly
+			? `only fp4/4-bit-quantized endpoints exist for ${gear}; fp4 is banned to preserve model fidelity`
+			: `OpenRouter endpoint catalog lists no ${gear} endpoint for this model`;
+	}
+
 	return {
 		support: isSupported ? "supported" : "unsupported",
 		source,
-		reason: isSupported
-			? `OpenRouter endpoint catalog lists ${gear} capacity`
-			: `OpenRouter endpoint catalog lists no ${gear} endpoint for this model`,
+		surface: "openrouter",
+		cachePool: findSurfaceGearPolicy("openrouter", gear)?.cachePool,
+		reason,
 		supportedGears,
 	};
 }
@@ -408,7 +1124,7 @@ export function readGearCache(cachePath = DEFAULT_GEAR_CACHE_PATH): GearCacheFil
 			return { version: 1, models: parsed.models };
 		}
 	} catch {
-		// Corrupted cache degrades cleanly to empty.
+		// Corrupted cache degrades cleanly.
 	}
 	return { version: 1, models: {} };
 }
@@ -438,15 +1154,31 @@ export async function fetchOpenRouterEndpoints(
 	}
 }
 
+function isCacheEntryFresh(
+	entry: { fetchedAt: number; validUntil?: string },
+	nowMs: number,
+	ttlMs: number,
+): boolean {
+	if (nowMs - entry.fetchedAt >= ttlMs) return false;
+	// Shipwright 5 Missed Mode 1: expire at min(entry TTL, rule validUntil).
+	if (entry.validUntil) {
+		const expiryMs = Date.parse(`${entry.validUntil}T23:59:59Z`);
+		if (Number.isFinite(expiryMs) && nowMs > expiryMs) return false;
+	}
+	return true;
+}
+
 /**
- * Just-in-time capability resolution for the active `(provider, modelId)` only.
- * Never eagerly polls unrelated models (ADR-0002 QST-CAPABILITY-SOURCE).
+ * Just-in-time capability resolution for the active model only (ADR-0002 + ADR-0004).
  */
 export async function resolveGearCapability(
 	gear: GearMode,
 	provider: string | undefined,
 	modelId: string | undefined,
 	options?: {
+		api?: PiModelApi;
+		baseUrl?: string;
+		config?: GearConfigFile;
 		forceRefresh?: boolean;
 		cachePath?: string;
 		nowMs?: number;
@@ -454,11 +1186,12 @@ export async function resolveGearCapability(
 		fetchImpl?: typeof fetch;
 	},
 ): Promise<CapabilityAssessment> {
+	const surface = resolveSurfaceId(provider, options?.api, options?.baseUrl);
 	if (gear === "normal") {
-		return assessStaticGearCapability(gear, provider, modelId);
+		return assessStaticGearCapability(gear, provider, modelId, options);
 	}
-	if (provider?.toLowerCase() !== "openrouter" || !modelId) {
-		return assessStaticGearCapability(gear, provider, modelId);
+	if (surface !== "openrouter" || !modelId) {
+		return assessStaticGearCapability(gear, provider, modelId, options);
 	}
 
 	const cachePath = options?.cachePath ?? DEFAULT_GEAR_CACHE_PATH;
@@ -467,7 +1200,7 @@ export async function resolveGearCapability(
 	const cache = readGearCache(cachePath);
 	const cached = cache.models[modelId];
 
-	if (!options?.forceRefresh && cached && nowMs - cached.fetchedAt < ttlMs) {
+	if (!options?.forceRefresh && cached && isCacheEntryFresh(cached, nowMs, ttlMs)) {
 		return assessOpenRouterEndpoints(gear, cached.endpoints, "cache");
 	}
 
@@ -481,7 +1214,20 @@ export async function resolveGearCapability(
 	if (cached) {
 		return assessOpenRouterEndpoints(gear, cached.endpoints, "cache");
 	}
-	return assessStaticGearCapability(gear, provider, modelId);
+	return assessStaticGearCapability(gear, provider, modelId, options);
+}
+
+/** Estimate prompt-cache rebuild cost ($) when crossing cachePool boundaries (ADR-0004 QST-CACHE-PARTITION-WARNING). */
+export function estimateCacheRebuildCostUsd(
+	tokens: number | null | undefined,
+	cost?: ModelRef["cost"],
+): number | undefined {
+	if (!tokens || tokens <= 0 || !cost) return undefined;
+	const writeRate = typeof cost.cacheWrite === "number" && cost.cacheWrite > 0 ? cost.cacheWrite : cost.input;
+	const readRate = typeof cost.cacheRead === "number" ? cost.cacheRead : 0;
+	if (typeof writeRate !== "number" || !Number.isFinite(writeRate)) return undefined;
+	const deltaPerM = Math.max(0, writeRate - readRate);
+	return (tokens / 1_000_000) * deltaPerM;
 }
 
 /** Generate an 8-char RFC-4648 base32 incident code (pneumatic ADR-0033 pattern). */
@@ -513,6 +1259,7 @@ export function logGearIncident(
 		code,
 		kind: incident.kind,
 		provider: incident.provider,
+		...(incident.surface ? { surface: incident.surface } : {}),
 		modelId: incident.modelId,
 		requestedGear: incident.requestedGear,
 		...(incident.servedTier ? { servedTier: incident.servedTier } : {}),
@@ -523,15 +1270,11 @@ export function logGearIncident(
 		mkdirSync(dirname(errorLogPath), { recursive: true });
 		writeFileSync(errorLogPath, `${JSON.stringify(record)}\n`, { encoding: "utf8", flag: "a" });
 	} catch {
-		// Logging is failure-total; never mask the user-facing notification.
+		// Logging is failure-total.
 	}
 	return code;
 }
 
-/**
- * Formats an honest refusal message scoped strictly to the active `(provider, modelId)`.
- * Never mentions or suggests switching to another model (ADR-0002).
- */
 export function formatUnsupportedGearMessage(
 	provider: string | undefined,
 	modelId: string | undefined,
@@ -553,38 +1296,47 @@ export function buildPayloadPatch(
 	gear: GearMode,
 	provider: string | undefined,
 	modelId: string | undefined,
+	options?: { api?: PiModelApi; baseUrl?: string; config?: GearConfigFile },
 ): Record<string, unknown> | undefined {
-	if (gear === "normal" || !provider) return undefined;
-	const p = provider.toLowerCase();
-
-	if (p === "openrouter") {
-		if (gear === "slow" || gear === "async") return { service_tier: "flex" };
-		if (gear === "fast") return { service_tier: "priority" };
-		if (gear === "ultrafast") return { service_tier: "ultrafast" };
-		return undefined;
-	}
-
-	if (p === "openai" || p === "openai-codex" || p.startsWith("openai-")) {
-		if (gear === "slow" || gear === "async") return { service_tier: "flex" };
-		if (gear === "fast") return { service_tier: "priority" };
-		if (gear === "ultrafast") return { service_tier: "ultrafast" };
-		return undefined;
-	}
-
-	if (p === "google") {
-		if (gear === "async") return { service_tier: "deferred" };
-		if (gear === "slow") return { service_tier: "flex" };
-		if (gear === "fast") return { service_tier: "priority" };
-		return undefined;
-	}
-
-	if (p === "anthropic" || p.startsWith("anthropic-")) {
-		if (gear === "fast" && isAnthropicFastModel(modelId)) {
-			return { speed: "fast" };
+	if (!provider) return undefined;
+	const surface = resolveSurfaceId(provider, options?.api, options?.baseUrl);
+	if (gear === "normal") {
+		if (surface === "openrouter") {
+			return { service_tier: "default" };
 		}
 		return undefined;
 	}
 
+	const assessment = assessStaticGearCapability(gear, provider, modelId, options);
+	const wire = assessment.effectiveWire;
+	if (!wire) {
+		if (surface === "openrouter") {
+			if (gear === "slow" || gear === "async") return { service_tier: "flex" };
+			if (gear === "fast") return { service_tier: "priority" };
+			if (gear === "ultrafast") return { service_tier: "ultrafast" };
+		}
+		return undefined;
+	}
+
+	if (wire.kind === "openrouter") {
+		return { service_tier: wire.serviceTier };
+	}
+	if (wire.kind === "body") {
+		if (assessment.support === "unsupported") return undefined;
+		return { [wire.field]: wire.value, ...(wire.extras ?? {}) };
+	}
+	if (wire.kind === "google-genai-config") {
+		if (assessment.support === "unsupported") return undefined;
+		return { config: { serviceTier: wire.serviceTier } };
+	}
+	if (wire.kind === "bedrock-converse") {
+		if (assessment.support === "unsupported") return undefined;
+		return { serviceTier: { type: wire.serviceTierType } };
+	}
+	if (wire.kind === "deployment-alias") {
+		const alias = resolveSameCheckpointDeploymentAlias(surface, gear, modelId);
+		return alias ? { model: alias.targetModelId } : undefined;
+	}
 	return undefined;
 }
 
@@ -593,35 +1345,66 @@ export function applyGearPayloadPatch(
 	gear: GearMode,
 	provider: string | undefined,
 	modelId: string | undefined,
-	options?: { strict?: boolean },
+	options?: { strict?: boolean; api?: PiModelApi; baseUrl?: string; config?: GearConfigFile },
 ): Record<string, unknown> | undefined {
-	const patch = buildPayloadPatch(gear, provider, modelId);
-	const isOpenRouter = provider?.toLowerCase() === "openrouter";
+	const surface = resolveSurfaceId(provider, options?.api, options?.baseUrl);
+	const isOpenRouter = surface === "openrouter";
+	const patch = buildPayloadPatch(gear, provider, modelId, options);
 	if (!patch && !isOpenRouter) return undefined;
 
-	const next: Record<string, unknown> = { ...payload, ...(patch ?? {}) };
-	let mutated = Boolean(patch);
+	const next: Record<string, unknown> = { ...payload };
+	let mutated = false;
 
-	// Uniform strict economy/SLA lock across all non-normal gears (ADR-0003 QST-STRICT-LOCK).
-	if (options?.strict && gear !== "normal" && isOpenRouter) {
+	if (patch) {
+		// Preserve existing nested `config` on @google/genai GenerateContentParameters
+		if (patch.config && typeof patch.config === "object") {
+			const existingConfig =
+				next.config && typeof next.config === "object" && !Array.isArray(next.config)
+					? (next.config as Record<string, unknown>)
+					: {};
+			next.config = { ...existingConfig, ...(patch.config as Record<string, unknown>) };
+			mutated = true;
+		} else if (isOpenRouter && gear === "normal") {
+			// Only pin service_tier: "default" when unset so sibling extensions aren't overwritten
+			if (next.service_tier === undefined) {
+				next.service_tier = patch.service_tier;
+				mutated = true;
+			}
+		} else {
+			Object.assign(next, patch);
+			mutated = true;
+		}
+	}
+
+	if (isOpenRouter) {
 		const existingProvider =
 			next.provider && typeof next.provider === "object" && !Array.isArray(next.provider)
 				? (next.provider as Record<string, unknown>)
 				: {};
-		next.provider = { ...existingProvider, allow_fallbacks: false };
-		mutated = true;
-	}
+		const nextProvider: Record<string, unknown> = { ...existingProvider };
+		let providerMutated = false;
 
-	// OpenRouter pre-authorizes `max_tokens * output_price` against daily anti-theft
-	// API-key credit limits on EVERY request (including `normal` gear on 1M-output
-	// models like `google/gemini-4-hydrogen` and `google/gemini-4-carbon`, which
-	// otherwise reserve $7.50–$9.40 upfront per turn and fail with HTTP 402).
-	if (isOpenRouter) {
+		// BAN FP4 unconditionally on OpenRouter unless caller already supplied a stricter allowlist
+		if (nextProvider.quantizations === undefined) {
+			nextProvider.quantizations = [...ALLOWED_NON_FP4_QUANTIZATIONS];
+			providerMutated = true;
+		}
+		// Uniform strict economy/SLA lock across all non-normal gears (ADR-0003 & ADR-0004)
+		if (options?.strict && gear !== "normal") {
+			nextProvider.allow_fallbacks = false;
+			providerMutated = true;
+		}
+		if (providerMutated) {
+			next.provider = nextProvider;
+			mutated = true;
+		}
+
+		// OpenRouter 402 pre-authorization guard (ADR-0001)
 		if (typeof next.max_tokens === "number" && next.max_tokens > DEFAULT_TIER_MAX_OUTPUT_TOKENS) {
 			next.max_tokens = DEFAULT_TIER_MAX_OUTPUT_TOKENS;
 			mutated = true;
 		} else if (
-			patch &&
+			gear !== "normal" &&
 			next.max_tokens === undefined &&
 			next.max_completion_tokens === undefined &&
 			next.max_output_tokens === undefined
@@ -638,6 +1421,7 @@ export function applyGearPayloadPatch(
 			mutated = true;
 		}
 	}
+
 	return mutated ? next : undefined;
 }
 
@@ -645,36 +1429,36 @@ export function buildHeaderPatch(
 	gear: GearMode,
 	provider: string | undefined,
 	modelId?: string,
+	options?: { api?: PiModelApi; baseUrl?: string; config?: GearConfigFile },
 ): Record<string, string> | undefined {
 	if (gear === "normal" || !provider) return undefined;
-	const p = provider.toLowerCase();
-	if (p === "google-vertex") {
-		if (gear === "slow" || gear === "async") {
-			return { "X-Vertex-AI-LLM-Shared-Request-Type": "flex" };
-		}
-		if (gear === "fast") {
-			return { "X-Vertex-AI-LLM-Shared-Request-Type": "priority" };
-		}
+	const assessment = assessStaticGearCapability(gear, provider, modelId, options);
+	if (assessment.support === "unsupported") return undefined;
+
+	const headers: Record<string, string> = {};
+	if (assessment.effectiveWire?.kind === "headers") {
+		Object.assign(headers, assessment.effectiveWire.headers);
 	}
-	if ((p === "anthropic" || p.startsWith("anthropic-")) && gear === "fast" && needsAnthropicFastBetaHeader(modelId)) {
-		return { "anthropic-beta": "fast-mode-2026-02-01" };
+	if (assessment.extraHeaders) {
+		Object.assign(headers, assessment.extraHeaders);
 	}
-	return undefined;
+	return Object.keys(headers).length > 0 ? headers : undefined;
 }
 
 export function extractServedTier(data: unknown): string | undefined {
 	if (!data || typeof data !== "object") return undefined;
 	const rec = data as Record<string, unknown>;
-	if (typeof rec.service_tier === "string" && rec.service_tier) {
-		return rec.service_tier;
-	}
-	if (typeof rec.speed === "string" && rec.speed) {
-		return rec.speed;
-	}
+	if (typeof rec.service_tier === "string" && rec.service_tier) return rec.service_tier;
+	if (typeof rec.speed === "string" && rec.speed) return rec.speed;
 	if (rec.usage && typeof rec.usage === "object") {
 		const u = rec.usage as Record<string, unknown>;
 		if (typeof u.service_tier === "string" && u.service_tier) return u.service_tier;
 		if (typeof u.speed === "string" && u.speed) return u.speed;
+	}
+	if (rec.usageMetadata && typeof rec.usageMetadata === "object") {
+		const um = rec.usageMetadata as Record<string, unknown>;
+		if (typeof um.trafficType === "string" && um.trafficType) return um.trafficType;
+		if (typeof um.serviceTier === "string" && um.serviceTier) return um.serviceTier;
 	}
 	if (rec.message && typeof rec.message === "object") {
 		const msg = rec.message as Record<string, unknown>;
@@ -696,50 +1480,108 @@ export function extractServedTier(data: unknown): string | undefined {
 	return undefined;
 }
 
+export function isModelVersionDrift(expectedModelId: string, observedModelVersion: string): boolean {
+	const stripProvider = (s: string) => {
+		const idx = s.indexOf("/");
+		return idx >= 0 ? s.slice(idx + 1) : s;
+	};
+	const expected = stripProvider(normalizeModelId(expectedModelId));
+	const actual = stripProvider(normalizeModelId(observedModelVersion));
+	if (!expected || !actual) return false;
+
+	const ignoreTokens = new Set(["latest", "preview", "exp", "experimental", "beta"]);
+	const expectedTokens = expected
+		.split(/[:@_.-]+/)
+		.filter((t) => t.length > 0 && !ignoreTokens.has(t) && !/^\d{6,8}$/.test(t));
+	if (expectedTokens.length === 0) return false;
+	return !expectedTokens.every((tok) => actual.includes(tok));
+}
+
+export function extractModelVersion(data: unknown): string | undefined {
+	if (!data || typeof data !== "object") return undefined;
+	const rec = data as Record<string, unknown>;
+	if (typeof rec.modelVersion === "string" && rec.modelVersion) return rec.modelVersion;
+	if (typeof rec.model === "string" && rec.model) return rec.model;
+	if (rec.response && typeof rec.response === "object") {
+		const r = rec.response as Record<string, unknown>;
+		if (typeof r.modelVersion === "string" && r.modelVersion) return r.modelVersion;
+	}
+	return undefined;
+}
+
 /** True when the engine room's reply pointer (`servedTier`) matches the bridge's order (`gear`). */
 export function isGearEngaged(gear: GearMode, servedTier: string): boolean {
 	const s = servedTier.toLowerCase();
 	switch (gear) {
 		case "async":
-			return s === "deferred" || s === "flex" || s === "batch";
+			return s === "deferred" || s === "flex" || s === "batch" || s === "on_demand_flex";
 		case "slow":
-			return s === "flex";
+			return s === "flex" || s === "spot" || s === "on_demand_flex";
 		case "fast":
-			return s === "priority" || s === "fast" || s === "turbo" || s === "highspeed" || s === "prime";
+			return (
+				s === "priority" ||
+				s === "fast" ||
+				s === "turbo" ||
+				s === "highspeed" ||
+				s === "prime" ||
+				s === "on_demand_priority"
+			);
 		case "ultrafast":
 			return s === "ultrafast";
 		case "normal":
-			return s === "default" || s === "standard";
+			return s === "default" || s === "standard" || s === "standard_only" || s === "on_demand";
 	}
+}
+
+export type TelegraphOutcome = "engaged" | "slipped" | "unverified";
+
+export function classifyServedTier(
+	gear: GearMode,
+	servedTier: string | undefined,
+	policy?: SurfaceGearPolicy,
+): TelegraphOutcome {
+	if (!servedTier) return "unverified";
+	if (isGearEngaged(gear, servedTier)) return "engaged";
+	const lower = servedTier.toLowerCase();
+	if (policy?.verify.slippedValues) {
+		const knownSlips = new Set(policy.verify.slippedValues.map((v) => v.toLowerCase()));
+		if (!knownSlips.has(lower)) {
+			// Unknown non-engaged value still signals slip rather than silent success
+			return "slipped";
+		}
+	}
+	return "slipped";
 }
 
 export function formatTelegraphBadge(
 	gear: GearMode,
 	servedTier?: string,
-	options?: { strict?: boolean; retrying?: boolean },
+	options?: { strict?: boolean; retrying?: boolean; aliasedDeployment?: string },
 ): string | undefined {
 	if (gear === "normal") return undefined;
 	const strictTag = options?.strict ? " [strict]" : "";
+	const aliasTag = options?.aliasedDeployment ? ` via ${options.aliasedDeployment}` : "";
+
 	if (servedTier) {
 		if (isGearEngaged(gear, servedTier)) {
 			const icon = gear === "fast" ? "⚡" : gear === "ultrafast" ? "⚡⚡" : gear === "async" ? "🌙" : "⚙️";
 			const rateNote = gear === "slow" || gear === "async" ? " -50%" : "";
-			return `${icon} gear:${gear}${strictTag} · engaged (${servedTier}${rateNote})`;
+			return `${icon} gear:${gear}${strictTag}${aliasTag} · engaged (${servedTier}${rateNote})`;
 		}
 		const s = servedTier.toLowerCase();
-		const servedLabel = s === "default" || s === "standard" ? "1×" : servedTier;
+		const servedLabel = s === "default" || s === "standard" || s === "on_demand" ? "1×" : servedTier;
 		const retryNote = options?.retrying ? ", retrying" : "";
-		return `⚠️ gear:${gear}${strictTag} · slipped→${servedLabel} (busy${retryNote})`;
+		return `⚠️ gear:${gear}${strictTag}${aliasTag} · slipped→${servedLabel} (busy${retryNote})`;
 	}
 	switch (gear) {
 		case "async":
-			return `🌙 gear:async${strictTag} (overnight freight -50%)`;
+			return `🌙 gear:async${strictTag}${aliasTag} (overnight freight -50%)`;
 		case "slow":
-			return `⚙️ gear:slow${strictTag} (flex -50%)`;
+			return `⚙️ gear:slow${strictTag}${aliasTag} (flex -50%)`;
 		case "fast":
-			return `⚡ gear:fast${strictTag} (priority)`;
+			return `⚡ gear:fast${strictTag}${aliasTag} (priority)`;
 		case "ultrafast":
-			return `⚡⚡ gear:ultrafast${strictTag}`;
+			return `⚡⚡ gear:ultrafast${strictTag}${aliasTag}`;
 	}
 }
 
@@ -755,7 +1597,7 @@ async function describeOpenRouterTiers(modelId: string, forceRefresh = false): P
 	let eps: OpenRouterEndpoint[] | undefined;
 	let sourceLabel = "live";
 
-	if (!forceRefresh && cached && Date.now() - cached.fetchedAt < OPENROUTER_CACHE_TTL_MS) {
+	if (!forceRefresh && cached && isCacheEntryFresh(cached, Date.now(), OPENROUTER_CACHE_TTL_MS)) {
 		eps = cached.endpoints;
 		sourceLabel = "cached";
 	} else {
@@ -773,7 +1615,14 @@ async function describeOpenRouterTiers(modelId: string, forceRefresh = false): P
 	if (eps.length === 0) return "(no endpoint metadata listed)";
 	const lines = eps.map((ep) => {
 		const tier = ep.service_tier ?? "standard";
-		return `  • ${ep.tag ?? "?"} [${tier}]: ${fmtPerMillion(ep.pricing?.prompt)}/M in · ${fmtPerMillion(ep.pricing?.completion)}/M out`;
+		const qStatus = getEndpointQuantizationStatus(ep);
+		const qLabel =
+			qStatus === "banned-fp4"
+				? `⛔ ${ep.quantization ?? "fp4"} BANNED`
+				: qStatus === "unverified"
+					? "quantization unverified"
+					: (ep.quantization ?? "verified");
+		return `  • ${ep.tag ?? "?"} [${tier}] [${qLabel}]: ${fmtPerMillion(ep.pricing?.prompt)}/M in · ${fmtPerMillion(ep.pricing?.completion)}/M out`;
 	});
 	return `(${sourceLabel})\n${lines.join("\n")}`;
 }
@@ -784,9 +1633,10 @@ export default function piGearExtension(pi: ExtensionAPI) {
 	let autoRetryMode = false;
 	let retryArmed = false;
 	let lastServedTier: string | undefined;
+	let activeAliasedDeployment: string | undefined;
 	let shownSpilloverToast = false;
-	let currentProvider: string | undefined;
-	let currentModelId: string | undefined;
+	let shownDriftToast = false;
+	let currentModel: ModelRef = {};
 
 	pi.registerFlag("gear", {
 		type: "string",
@@ -814,17 +1664,27 @@ export default function piGearExtension(pi: ExtensionAPI) {
 			formatTelegraphBadge(activeGear, lastServedTier, {
 				strict: strictMode,
 				retrying: isRetryingVisible(),
+				aliasedDeployment: activeAliasedDeployment,
 			}),
 		);
 	}
 
 	function syncModelContext(ctx: ExtensionContext): void {
-		currentProvider = ctx.model?.provider;
-		currentModelId = ctx.model?.id;
+		const m = ctx.model;
+		currentModel = m
+			? {
+					provider: m.provider,
+					id: m.id,
+					api: m.api,
+					baseUrl: m.baseUrl,
+					cost: m.cost,
+				}
+			: {};
 	}
 
 	function restoreBranchGear(ctx: ExtensionContext): void {
 		syncModelContext(ctx);
+		const config = readGearConfig();
 		const flagRaw = pi.getFlag("gear");
 		const fromFlag = typeof flagRaw === "string" ? parseGearMode(flagRaw) : undefined;
 		const strictFlag = pi.getFlag("strict") === true;
@@ -849,15 +1709,22 @@ export default function piGearExtension(pi: ExtensionAPI) {
 		autoRetryMode = restored?.autoRetry ?? autoRetryFlag;
 		retryArmed = false;
 		lastServedTier = undefined;
+		activeAliasedDeployment = undefined;
 		shownSpilloverToast = false;
+		shownDriftToast = false;
 
 		if (activeGear !== "normal") {
-			const staticCheck = assessStaticGearCapability(activeGear, currentProvider, currentModelId);
+			const staticCheck = assessStaticGearCapability(activeGear, currentModel.provider, currentModel.id, {
+				api: currentModel.api,
+				baseUrl: currentModel.baseUrl,
+				config,
+			});
 			if (staticCheck.support === "unsupported") {
 				const code = logGearIncident({
 					kind: "unsupported_gear",
-					provider: currentProvider ?? "?",
-					modelId: currentModelId ?? "?",
+					provider: currentModel.provider ?? "?",
+					surface: staticCheck.surface,
+					modelId: currentModel.id ?? "?",
 					requestedGear: activeGear,
 					strict: strictMode,
 					detail: staticCheck.reason,
@@ -868,8 +1735,8 @@ export default function piGearExtension(pi: ExtensionAPI) {
 				if (ctx.hasUI) {
 					ctx.ui.notify(
 						formatUnsupportedGearMessage(
-							currentProvider,
-							currentModelId,
+							currentModel.provider,
+							currentModel.id,
 							refusedGear,
 							activeGear,
 							staticCheck,
@@ -878,6 +1745,8 @@ export default function piGearExtension(pi: ExtensionAPI) {
 						"warning",
 					);
 				}
+			} else {
+				activeAliasedDeployment = staticCheck.aliasedDeployment;
 			}
 		}
 		updateUi(ctx);
@@ -885,13 +1754,25 @@ export default function piGearExtension(pi: ExtensionAPI) {
 
 	async function shiftGear(next: GearMode, nextStrict: boolean, ctx: ExtensionContext): Promise<void> {
 		syncModelContext(ctx);
+		const config = readGearConfig();
+		const prevSurface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+		const prevPolicy = findSurfaceGearPolicy(prevSurface, activeGear);
+
+		let nextAlias: string | undefined;
+		let nextPool: string | undefined;
+
 		if (next !== "normal") {
-			const assessment = await resolveGearCapability(next, currentProvider, currentModelId);
+			const assessment = await resolveGearCapability(next, currentModel.provider, currentModel.id, {
+				api: currentModel.api,
+				baseUrl: currentModel.baseUrl,
+				config,
+			});
 			if (assessment.support === "unsupported") {
 				const code = logGearIncident({
 					kind: "unsupported_gear",
-					provider: currentProvider ?? "?",
-					modelId: currentModelId ?? "?",
+					provider: currentModel.provider ?? "?",
+					surface: assessment.surface,
+					modelId: currentModel.id ?? "?",
 					requestedGear: next,
 					strict: nextStrict,
 					detail: assessment.reason,
@@ -899,8 +1780,8 @@ export default function piGearExtension(pi: ExtensionAPI) {
 				if (ctx.hasUI) {
 					ctx.ui.notify(
 						formatUnsupportedGearMessage(
-							currentProvider,
-							currentModelId,
+							currentModel.provider,
+							currentModel.id,
 							next,
 							activeGear,
 							assessment,
@@ -911,10 +1792,28 @@ export default function piGearExtension(pi: ExtensionAPI) {
 				}
 				return;
 			}
+			nextAlias = assessment.aliasedDeployment;
+			nextPool = assessment.cachePool;
+		} else {
+			nextPool = findSurfaceGearPolicy(prevSurface, "normal")?.cachePool;
+		}
+
+		// ADR-0004 QST-CACHE-PARTITION-WARNING: warn when crossing cachePool boundaries with high rebuild cost
+		if (!config.quietCacheNotice && next !== activeGear && prevPolicy?.cachePool !== nextPool && ctx.hasUI) {
+			const usage = ctx.getContextUsage();
+			const estCost = estimateCacheRebuildCostUsd(usage?.tokens, currentModel.cost);
+			const minUsd = config.cacheWarningMinUsd ?? DEFAULT_CACHE_WARNING_MIN_USD;
+			if (estCost !== undefined && estCost >= minUsd) {
+				ctx.ui.notify(
+					`Note: Shifting ${activeGear} → ${next} crosses prompt-cache pools (${prevPolicy?.cachePool ?? "default"} → ${nextPool ?? "default"}). Next turn rebuilds ~${Math.round((usage?.tokens ?? 0) / 1000)}k tokens (~$${estCost.toFixed(2)}) before locking in the new tier rate.`,
+					"info",
+				);
+			}
 		}
 
 		activeGear = next;
 		strictMode = next === "normal" ? false : nextStrict;
+		activeAliasedDeployment = nextAlias;
 		retryArmed = false;
 		lastServedTier = undefined;
 		shownSpilloverToast = false;
@@ -927,8 +1826,11 @@ export default function piGearExtension(pi: ExtensionAPI) {
 		if (ctx.hasUI) {
 			const label =
 				next === "normal"
-					? "● gear:normal (standard tier)"
-					: (formatTelegraphBadge(next, undefined, { strict: strictMode }) ?? next);
+					? "● gear:normal (standard tier; fp4 banned on OpenRouter)"
+					: (formatTelegraphBadge(next, undefined, {
+							strict: strictMode,
+							aliasedDeployment: activeAliasedDeployment,
+						}) ?? next);
 			ctx.ui.notify(label, "info");
 		}
 	}
@@ -937,12 +1839,18 @@ export default function piGearExtension(pi: ExtensionAPI) {
 		if (activeGear === "normal") return;
 		const changed = tier !== lastServedTier;
 		lastServedTier = tier;
-		if (!isGearEngaged(activeGear, tier)) {
+		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+		const policy = findSurfaceGearPolicy(surface, activeGear);
+		const outcome = classifyServedTier(activeGear, tier, policy);
+
+		if (outcome === "slipped") {
+			// Shipwright 5 Missed Mode 2: strict ALWAYS overrides spillover
 			if (strictMode && changed) {
 				const code = logGearIncident({
 					kind: "strict_slip",
-					provider: currentProvider ?? "?",
-					modelId: currentModelId ?? "?",
+					provider: currentModel.provider ?? "?",
+					surface,
+					modelId: currentModel.id ?? "?",
 					requestedGear: activeGear,
 					servedTier: tier,
 					strict: true,
@@ -950,21 +1858,47 @@ export default function piGearExtension(pi: ExtensionAPI) {
 				});
 				if (ctx.hasUI) {
 					ctx.ui.notify(
-						`⛔ Strict gear:${activeGear} slipped to ${tier} on ${currentProvider ?? "?"}/${currentModelId ?? "?"}. Incident ${code} logged.`,
+						`⛔ Strict gear:${activeGear} slipped to ${tier} on ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"}. Incident ${code} logged.`,
 						"warning",
 					);
 				}
 			} else if (!shownSpilloverToast && ctx.hasUI) {
 				shownSpilloverToast = true;
 				ctx.ui.notify(
-					`Note: ${currentProvider ?? "?"}/${currentModelId ?? "?"}'s ${activeGear} pool was at capacity on this turn (served ${tier}, 1×). gear:${activeGear} remains armed for subsequent turns; run /gear retry to re-check capacity.`,
+					`Note: ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"}'s ${activeGear} pool was at capacity on this turn (served ${tier}, 1×). gear:${activeGear} remains armed for subsequent turns; run /gear retry to re-check capacity.`,
 					"info",
 				);
 			}
-		} else {
+		} else if (outcome === "engaged") {
 			retryArmed = false;
 		}
 		updateUi(ctx);
+	}
+
+	function checkModelVersionDrift(data: unknown, ctx: ExtensionContext): void {
+		const observed = extractModelVersion(data);
+		if (!observed || !currentModel.id || shownDriftToast) return;
+		const expected = activeAliasedDeployment ?? currentModel.id;
+		// Catch obvious family/model reroutes (e.g. argon -> carbon) without false alarms on date suffixes
+		if (isModelVersionDrift(expected, observed)) {
+			shownDriftToast = true;
+			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+			const code = logGearIncident({
+				kind: "model_drift",
+				provider: currentModel.provider ?? "?",
+				surface,
+				modelId: currentModel.id,
+				requestedGear: activeGear,
+				strict: strictMode,
+				detail: `Expected model matching ${expected}, observed modelVersion "${observed}"`,
+			});
+			if (ctx.hasUI) {
+				ctx.ui.notify(
+					`⚠️ Upstream response reported modelVersion "${observed}" for ${currentModel.id} (incident ${code}).`,
+					"warning",
+				);
+			}
+		}
 	}
 
 	pi.on("session_start", async (_event, ctx) => {
@@ -976,18 +1910,32 @@ export default function piGearExtension(pi: ExtensionAPI) {
 	});
 
 	pi.on("model_select", async (event, ctx) => {
-		currentProvider = event.model.provider;
-		currentModelId = event.model.id;
+		currentModel = {
+			provider: event.model.provider,
+			id: event.model.id,
+			api: event.model.api,
+			baseUrl: event.model.baseUrl,
+			cost: event.model.cost,
+		};
 		lastServedTier = undefined;
+		activeAliasedDeployment = undefined;
 		retryArmed = false;
 		shownSpilloverToast = false;
+		shownDriftToast = false;
+
 		if (activeGear !== "normal") {
-			const staticCheck = assessStaticGearCapability(activeGear, currentProvider, currentModelId);
+			const config = readGearConfig();
+			const staticCheck = assessStaticGearCapability(activeGear, currentModel.provider, currentModel.id, {
+				api: currentModel.api,
+				baseUrl: currentModel.baseUrl,
+				config,
+			});
 			if (staticCheck.support === "unsupported") {
 				const code = logGearIncident({
 					kind: "unsupported_gear",
-					provider: currentProvider ?? "?",
-					modelId: currentModelId ?? "?",
+					provider: currentModel.provider ?? "?",
+					surface: staticCheck.surface,
+					modelId: currentModel.id ?? "?",
 					requestedGear: activeGear,
 					strict: strictMode,
 					detail: staticCheck.reason,
@@ -998,8 +1946,8 @@ export default function piGearExtension(pi: ExtensionAPI) {
 				if (ctx.hasUI) {
 					ctx.ui.notify(
 						formatUnsupportedGearMessage(
-							currentProvider,
-							currentModelId,
+							currentModel.provider,
+							currentModel.id,
 							refusedGear,
 							activeGear,
 							staticCheck,
@@ -1008,6 +1956,8 @@ export default function piGearExtension(pi: ExtensionAPI) {
 						"warning",
 					);
 				}
+			} else {
+				activeAliasedDeployment = staticCheck.aliasedDeployment;
 			}
 		}
 		updateUi(ctx);
@@ -1018,18 +1968,29 @@ export default function piGearExtension(pi: ExtensionAPI) {
 		if (!event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
 			return undefined;
 		}
+		const config = readGearConfig();
 		return applyGearPayloadPatch(
 			event.payload as Record<string, unknown>,
 			activeGear,
-			currentProvider,
-			currentModelId,
-			{ strict: strictMode },
+			currentModel.provider,
+			currentModel.id,
+			{
+				strict: strictMode,
+				api: currentModel.api,
+				baseUrl: currentModel.baseUrl,
+				config,
+			},
 		);
 	});
 
 	pi.on("before_provider_headers", (event, ctx) => {
 		syncModelContext(ctx);
-		const hdrs = buildHeaderPatch(activeGear, currentProvider, currentModelId);
+		const config = readGearConfig();
+		const hdrs = buildHeaderPatch(activeGear, currentModel.provider, currentModel.id, {
+			api: currentModel.api,
+			baseUrl: currentModel.baseUrl,
+			config,
+		});
 		if (!hdrs) return;
 		for (const [k, v] of Object.entries(hdrs)) {
 			if (k.toLowerCase() === "anthropic-beta" && event.headers[k]) {
@@ -1055,6 +2016,7 @@ export default function piGearExtension(pi: ExtensionAPI) {
 	});
 
 	pi.on("provider_stream_event", (event, ctx) => {
+		checkModelVersionDrift(event.data, ctx);
 		if (activeGear === "normal") return;
 		const tier = extractServedTier(event.data);
 		if (tier && tier !== lastServedTier) {
@@ -1098,22 +2060,29 @@ export default function piGearExtension(pi: ExtensionAPI) {
 		handler: async (args, ctx) => {
 			syncModelContext(ctx);
 			const parsed = parseGearCommandArgs(args);
+			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+			const config = readGearConfig();
 
 			if (parsed.action === "status") {
 				const telegraph =
 					activeGear === "normal"
-						? "normal (standard)"
+						? "normal (standard · fp4 banned on OpenRouter)"
 						: (formatTelegraphBadge(activeGear, lastServedTier, {
 								strict: strictMode,
 								retrying: isRetryingVisible(),
+								aliasedDeployment: activeAliasedDeployment,
 							}) ?? activeGear);
-				let msg = `Telegraph: ${telegraph}\nActive model: ${currentProvider ?? "?"}/${currentModelId ?? "?"}`;
-				if (currentProvider === "openrouter" && currentModelId) {
-					const tiers = await describeOpenRouterTiers(currentModelId, false);
-					msg += `\nOpenRouter endpoints for ${currentModelId} ${tiers}`;
-				} else if (activeGear !== "normal") {
-					const cap = assessStaticGearCapability(activeGear, currentProvider, currentModelId);
-					msg += `\nSupported gears on this model: ${cap.supportedGears.join(", ")}`;
+				let msg = `Telegraph: ${telegraph}\nActive model: ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} [surface: ${surface ?? "generic"}]`;
+				if (surface === "openrouter" && currentModel.id) {
+					const tiers = await describeOpenRouterTiers(currentModel.id, false);
+					msg += `\nOpenRouter endpoints for ${currentModel.id} ${tiers}`;
+				} else {
+					const cap = assessStaticGearCapability(activeGear, currentModel.provider, currentModel.id, {
+						api: currentModel.api,
+						baseUrl: currentModel.baseUrl,
+						config,
+					});
+					msg += `\nSupported gears on this surface/model: ${cap.supportedGears.join(", ")}`;
 				}
 				if (ctx.hasUI) ctx.ui.notify(msg, "info");
 				return;
@@ -1127,13 +2096,16 @@ export default function piGearExtension(pi: ExtensionAPI) {
 				retryArmed = true;
 				lastServedTier = undefined;
 				shownSpilloverToast = false;
-				const assessment = await resolveGearCapability(activeGear, currentProvider, currentModelId, {
+				const assessment = await resolveGearCapability(activeGear, currentModel.provider, currentModel.id, {
+					api: currentModel.api,
+					baseUrl: currentModel.baseUrl,
+					config,
 					forceRefresh: true,
 				});
 				updateUi(ctx);
 				if (ctx.hasUI) {
 					ctx.ui.notify(
-						`↻ Re-checked ${currentProvider ?? "?"}/${currentModelId ?? "?"} (${assessment.source}: ${assessment.support}). gear:${activeGear} armed for next turn.`,
+						`↻ Re-checked ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} (${assessment.source}: ${assessment.support}). gear:${activeGear} armed for next turn.`,
 						assessment.support === "unsupported" ? "warning" : "info",
 					);
 				}

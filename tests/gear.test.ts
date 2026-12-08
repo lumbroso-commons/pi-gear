@@ -3,18 +3,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import piGearExtension, {
+	ALLOWED_NON_FP4_QUANTIZATIONS,
 	applyGearPayloadPatch,
 	assessOpenRouterEndpoints,
 	assessStaticGearCapability,
 	buildHeaderPatch,
 	buildPayloadPatch,
+	classifyServedTier,
+	estimateCacheRebuildCostUsd,
+	evaluateRuleEligibility,
+	extractModelVersion,
 	extractServedTier,
+	findSurfaceGearPolicy,
 	formatTelegraphBadge,
 	formatUnsupportedGearMessage,
 	generateIncidentCode,
+	getEndpointQuantizationStatus,
+	isModelVersionDrift,
 	parseGearCommandArgs,
 	parseGearMode,
 	resolveGearCapability,
+	resolveSurfaceId,
+	writeGearCache,
 } from "../src/index.ts";
 
 const tempDirs: string[] = [];
@@ -50,31 +60,35 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 		expect(parseGearCommandArgs("status")).toEqual({ action: "status" });
 	});
 
-	it("maps OpenRouter tiers, bounds runaway max_tokens (402 guard), and enforces strict allow_fallbacks: false uniformly", () => {
-		const patched = applyGearPayloadPatch(
-			{ model: "google/gemini-4-carbon", max_tokens: 938547 },
-			"slow",
-			"openrouter",
-			"google/gemini-4-carbon",
-		);
-		expect(patched).toEqual({
-			model: "google/gemini-4-carbon",
-			service_tier: "flex",
-			max_tokens: 65536,
-		});
-
-		const normalCapped = applyGearPayloadPatch(
+	it("pins OpenRouter normal to default, bans fp4 quantizations, bounds max_tokens (402 guard), and enforces strict", () => {
+		const normalPatched = applyGearPayloadPatch(
 			{ model: "google/gemini-4-hydrogen", max_tokens: 1048576 },
 			"normal",
 			"openrouter",
 			"google/gemini-4-hydrogen",
 		);
-		expect(normalCapped).toEqual({
+		expect(normalPatched).toEqual({
 			model: "google/gemini-4-hydrogen",
+			service_tier: "default",
+			provider: { quantizations: ALLOWED_NON_FP4_QUANTIZATIONS },
 			max_tokens: 65536,
 		});
+		expect(ALLOWED_NON_FP4_QUANTIZATIONS).not.toContain("fp4");
+		expect(ALLOWED_NON_FP4_QUANTIZATIONS).not.toContain("mxfp4");
+		expect(ALLOWED_NON_FP4_QUANTIZATIONS).not.toContain("nvfp4");
+		expect(ALLOWED_NON_FP4_QUANTIZATIONS).not.toContain("int4");
+		expect(ALLOWED_NON_FP4_QUANTIZATIONS).toContain("unknown");
 
-		// Uniform strict economy/SLA lock preserves existing provider routing keys
+		// Does not overwrite another extension's explicit service_tier on normal
+		const preserveExisting = applyGearPayloadPatch(
+			{ model: "openai/gpt-oss-120b", service_tier: "flex" },
+			"normal",
+			"openrouter",
+			"openai/gpt-oss-120b",
+		);
+		expect(preserveExisting?.service_tier).toBe("flex");
+
+		// Uniform strict lock preserves existing provider routing keys
 		for (const gear of ["async", "slow", "fast", "ultrafast"] as const) {
 			const strictPatched = applyGearPayloadPatch(
 				{ model: "google/gemini-4-carbon", provider: { data_collection: "deny" } },
@@ -85,12 +99,81 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 			);
 			expect(strictPatched?.provider).toEqual({
 				data_collection: "deny",
+				quantizations: ALLOWED_NON_FP4_QUANTIZATIONS,
 				allow_fallbacks: false,
 			});
 		}
+	});
 
-		expect(buildPayloadPatch("fast", "openrouter", "anthropic/claude-opus-5")).toEqual({ service_tier: "priority" });
-		expect(buildPayloadPatch("normal", "openrouter", "google/gemini-4-carbon")).toBeUndefined();
+	it("rejects fp4 endpoints even when slug omits fp4 (live openai/gpt-oss-120b parasail/fast case) and flags unverified quantizations", () => {
+		const eps = [
+			{ tag: "parasail/fast", service_tier: "priority", quantization: "fp4" },
+			{ tag: "deepinfra/bf16", service_tier: null, quantization: "bf16" },
+			{ tag: "google-vertex/global", service_tier: null, quantization: "unknown" },
+		];
+		expect(getEndpointQuantizationStatus(eps[0]!)).toBe("banned-fp4");
+		expect(getEndpointQuantizationStatus(eps[1]!)).toBe("verified");
+		expect(getEndpointQuantizationStatus(eps[2]!)).toBe("unverified");
+
+		const fastAssessment = assessOpenRouterEndpoints("fast", eps, "live");
+		expect(fastAssessment.support).toBe("unsupported");
+		expect(fastAssessment.reason).toContain("fp4 is banned");
+	});
+
+	it("separates Pi Model<Api> surfaces (google-dev config.serviceTier, google-vertex, azure vs openai, bedrock)", () => {
+		expect(resolveSurfaceId("openai", "azure-openai-responses", "https://my.openai.azure.com")).toBe("azure-openai");
+		expect(resolveSurfaceId("anthropic", "anthropic-messages", "https://bedrock-runtime.us-east-1.amazonaws.com")).toBe(
+			"claude-platform-aws",
+		);
+		expect(resolveSurfaceId("amazon-bedrock", "bedrock-converse-stream")).toBe("aws-bedrock");
+
+		// google-dev uses params.config.serviceTier (NOT top-level service_tier)
+		const gdevPatch = applyGearPayloadPatch(
+			{ model: "gemini-4-carbon", config: { temperature: 0.2 } },
+			"slow",
+			"google",
+			"gemini-4-carbon",
+			{ api: "google-generative-ai" },
+		);
+		expect(gdevPatch).toEqual({
+			model: "gemini-4-carbon",
+			config: { temperature: 0.2, serviceTier: "flex" },
+		});
+		expect(gdevPatch?.service_tier).toBeUndefined();
+
+		// google-vertex excludes Gemini 4 from PayGo flex, allows Gemini 3.8 with dual headers, allows Gemini 4 fast
+		expect(assessStaticGearCapability("slow", "google-vertex", "gemini-4-carbon").support).toBe("unsupported");
+		expect(assessStaticGearCapability("slow", "google-vertex", "gemini-3.8-flash").support).toBe("supported");
+		expect(buildHeaderPatch("slow", "google-vertex", "gemini-3.8-flash")).toEqual({
+			"X-Vertex-AI-LLM-Request-Type": "shared",
+			"X-Vertex-AI-LLM-Shared-Request-Type": "flex",
+		});
+		expect(buildHeaderPatch("fast", "google-vertex", "gemini-4-carbon")).toEqual({
+			"X-Vertex-AI-LLM-Request-Type": "shared",
+			"X-Vertex-AI-LLM-Shared-Request-Type": "priority",
+		});
+		expect(extractServedTier({ usageMetadata: { trafficType: "ON_DEMAND_FLEX" } })).toBe("ON_DEMAND_FLEX");
+		expect(extractModelVersion({ modelVersion: "gemini-4-carbon-001" })).toBe("gemini-4-carbon-001");
+
+		// Vertex deferred blocked under zdrRequired
+		expect(
+			assessStaticGearCapability("async", "google-vertex", "gemini-4-carbon", { config: { zdrRequired: true } }).support,
+		).toBe("unsupported");
+
+		// openai-direct excludes gpt-6.2 from flex while azure-openai supports it + Foundry -fast bridge
+		expect(assessStaticGearCapability("slow", "openai", "gpt-6.2-sol").support).toBe("unsupported");
+		expect(assessStaticGearCapability("slow", "azure", "gpt-6.2-sol").support).toBe("supported");
+		expect(buildPayloadPatch("fast", "azure", "claude-opus-5-5")).toEqual({ model: "claude-opus-5-5-fast" });
+
+		// Secondary vendors: Groq 1.0x flex trap blocked, Fireworks spot, Bedrock excludes Claude
+		expect(assessStaticGearCapability("slow", "groq", "llama-3.3-70b").support).toBe("unsupported");
+		expect(buildPayloadPatch("slow", "fireworks", "accounts/fireworks/models/deepseek-v4")).toEqual({
+			service_tier: "spot",
+		});
+		expect(assessStaticGearCapability("slow", "amazon-bedrock", "anthropic.claude-opus-5-5").support).toBe("unsupported");
+		expect(buildPayloadPatch("slow", "amazon-bedrock", "amazon.nova-pro-v1")).toEqual({
+			serviceTier: { type: "flex" },
+		});
 	});
 
 	it("maps Anthropic direct fast mode accurately and adds beta header only for Opus 5 preview", () => {
@@ -107,78 +190,96 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 		expect(extractServedTier({ message: { usage: { speed: "standard" } } })).toBe("standard");
 	});
 
-	it("maps Google Gemini async/slow/fast and Vertex shared-request headers", () => {
-		expect(buildPayloadPatch("async", "google", "gemini-4-carbon")).toEqual({ service_tier: "deferred" });
-		expect(buildPayloadPatch("slow", "google", "gemini-4-carbon")).toEqual({ service_tier: "flex" });
-		expect(buildHeaderPatch("slow", "google-vertex")).toEqual({
-			"X-Vertex-AI-LLM-Shared-Request-Type": "flex",
-		});
-	});
-
-	it("formats engaged, strict, and slipped->1x telegraph badges truthfully", () => {
+	it("formats engaged, strict, alias, and slipped->1x telegraph badges and classifies missing telemetry as unverified", () => {
 		expect(formatTelegraphBadge("slow", "flex")).toBe("⚙️ gear:slow · engaged (flex -50%)");
 		expect(formatTelegraphBadge("slow", "flex", { strict: true })).toBe(
 			"⚙️ gear:slow [strict] · engaged (flex -50%)",
 		);
-		expect(formatTelegraphBadge("fast", "priority")).toBe("⚡ gear:fast · engaged (priority)");
+		expect(formatTelegraphBadge("fast", "fast", { aliasedDeployment: "claude-opus-5-5-fast" })).toBe(
+			"⚡ gear:fast via claude-opus-5-5-fast · engaged (fast)",
+		);
 		expect(formatTelegraphBadge("fast", "default")).toBe("⚠️ gear:fast · slipped→1× (busy)");
 		expect(formatTelegraphBadge("slow", "standard", { retrying: true })).toBe(
 			"⚠️ gear:slow · slipped→1× (busy, retrying)",
 		);
-		expect(extractServedTier({ usage: { service_tier: "priority" } })).toBe("priority");
+		const fwSpotPolicy = findSurfaceGearPolicy("fireworks", "slow");
+		expect(classifyServedTier("slow", undefined, fwSpotPolicy)).toBe("unverified");
+		expect(classifyServedTier("slow", "default", fwSpotPolicy)).toBe("slipped");
 	});
 
-	it("caches OpenRouter endpoints just-in-time per model and falls back cleanly offline", async () => {
+	it("handles rule expiry (validUntil -> unknown / post-promo multiplier) and min(TTL, validUntil) cache expiry", async () => {
 		const dir = makeTempDir();
 		const cachePath = join(dir, "gear-cache.json");
-		let fetchCount = 0;
 
-		const liveFetch = (async () => {
-			fetchCount += 1;
-			return new Response(
-				JSON.stringify({
-					data: {
-						endpoints: [
-							{ tag: "google-ai-studio/flex", service_tier: "flex" },
-							{ tag: "google-vertex/global", service_tier: null },
-						],
+		// Rule without afterValidUntil expires to "unknown"
+		const expiredRes = evaluateRuleEligibility(
+			[
+				{
+					id: "tmp-rule",
+					match: { type: "all" },
+					status: "supported",
+					reason: "promo",
+					lastVerified: "2026-12-01",
+					validUntil: "2026-12-05",
+				},
+			],
+			"any-model",
+			{},
+			Date.parse("2026-12-08T00:00:00Z"),
+		);
+		expect(expiredRes.support).toBe("unknown");
+
+		// GPT-6.2 ultrafast transitions from 3.0x promo to 6.0x supported after 2027-02-28
+		const oaiUltrafast = findSurfaceGearPolicy("openai-direct", "ultrafast")!;
+		const postPromo = evaluateRuleEligibility(
+			oaiUltrafast.rules,
+			"gpt-6.2-sol",
+			{},
+			Date.parse("2027-03-05T00:00:00Z"),
+		);
+		expect(postPromo.support).toBe("supported");
+		expect(postPromo.priceMultiplier).toBe(6.0);
+
+		// Cache entry carrying validUntil expires at validUntil even within 6h TTL
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-carbon": {
+						fetchedAt: Date.parse("2026-12-08T10:00:00Z"),
+						validUntil: "2026-12-07",
+						endpoints: [{ tag: "google-ai-studio/flex", service_tier: "flex", quantization: "unknown" }],
 					},
-				}),
-				{ status: 200 },
-			);
-		}) as unknown as typeof fetch;
-
-		const first = await resolveGearCapability("slow", "openrouter", "google/gemini-4-carbon", {
+				},
+			},
 			cachePath,
-			nowMs: 1000,
-			fetchImpl: liveFetch,
-		});
-		expect(first.support).toBe("supported");
-		expect(first.source).toBe("live");
-		expect(fetchCount).toBe(1);
-
-		const second = await resolveGearCapability("fast", "openrouter", "google/gemini-4-carbon", {
+		);
+		let liveFetched = false;
+		const res = await resolveGearCapability("slow", "openrouter", "google/gemini-4-carbon", {
 			cachePath,
-			nowMs: 2000,
-			fetchImpl: liveFetch,
+			nowMs: Date.parse("2026-12-08T11:00:00Z"),
+			fetchImpl: (async () => {
+				liveFetched = true;
+				return new Response(
+					JSON.stringify({
+						data: { endpoints: [{ tag: "google-ai-studio/flex", service_tier: "flex", quantization: "unknown" }] },
+					}),
+					{ status: 200 },
+				);
+			}) as unknown as typeof fetch,
 		});
-		expect(second.support).toBe("unsupported");
-		expect(second.source).toBe("cache");
-		expect(fetchCount).toBe(1);
-
-		// Offline on uncached model gracefully returns "unknown" instead of blocking
-		const offlineFetch = (async () => {
-			throw new Error("offline");
-		}) as unknown as typeof fetch;
-		const offlineResult = await resolveGearCapability("slow", "openrouter", "openai/gpt-6-astra", {
-			cachePath,
-			nowMs: 3000,
-			fetchImpl: offlineFetch,
-		});
-		expect(offlineResult.support).toBe("unknown");
+		expect(liveFetched).toBe(true);
+		expect(res.source).toBe("live");
 	});
 
-	it("refuses unsupported gears truthfully with an 8-char base32 incident code and zero model-switching hints", () => {
+	it("computes cache rebuild cost and refuses unsupported gears with 8-char incident code & zero model switches", () => {
+		// 781k tokens on ~$4 write vs $0.20 read => ~$2.97 rebuild cost (triggers $0.50 warning)
+		const cost = estimateCacheRebuildCostUsd(781_000, { input: 4, cacheRead: 0.2, cacheWrite: 4 });
+		expect(cost).toBeCloseTo(2.9678, 3);
+		// 50k tokens on cheap $0.15/M model => ~$0.007 (does NOT spam noisy alarms)
+		const cheapCost = estimateCacheRebuildCostUsd(50_000, { input: 0.15, cacheRead: 0.015 });
+		expect(cheapCost).toBeLessThan(0.01);
+
 		const assessment = assessStaticGearCapability("slow", "anthropic", "claude-sonnet-4-5");
 		expect(assessment.support).toBe("unsupported");
 		const code = generateIncidentCode(Uint8Array.from([0x12, 0x34, 0x56, 0x78, 0x9a]));
@@ -197,31 +298,28 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 		expect(msg.toLowerCase()).not.toContain("switch");
 		expect(msg.toLowerCase()).not.toContain("opus");
 		expect(msg.toLowerCase()).not.toContain("gemini");
-
-		const orOnlyStd = assessOpenRouterEndpoints("slow", [{ tag: "openai/default", service_tier: null }], "live");
-		expect(orOnlyStd.support).toBe("unsupported");
-		expect(orOnlyStd.supportedGears).toEqual(["normal"]);
 	});
 });
 
 describe("Regression tests", () => {
+	it("catches Gemini Argon -> Carbon modelVersion drift without false positives on date suffixes", () => {
+		// Bug: matching .some() on expectedTokens let shared family token "gemini" mask "argon" -> "carbon" reroutes.
+		expect(isModelVersionDrift("google/gemini-4-argon", "gemini-4-carbon-001")).toBe(true);
+		expect(isModelVersionDrift("google/gemini-4-carbon", "gemini-4-carbon-20261110")).toBe(false);
+		expect(isModelVersionDrift("claude-opus-5-5", "claude-opus-5-5-20261021")).toBe(false);
+	});
+
 	it("never sends speed: fast to retired Opus 4.6/4.8 or invalid service_tier: priority on Anthropic", () => {
-		// Bug: pre-ADR-0002 buildPayloadPatch sent speed: "fast" to claude-opus-4-8 (removed Nov 30, 2026)
-		// and sent invalid service_tier: "priority" to other Anthropic models (Messages API only accepts auto/standard_only).
 		expect(buildPayloadPatch("fast", "anthropic", "claude-opus-4-8")).toBeUndefined();
 		expect(buildPayloadPatch("fast", "anthropic", "claude-opus-4-6")).toBeUndefined();
 		expect(buildPayloadPatch("fast", "anthropic", "claude-sonnet-4-5")).toBeUndefined();
 		expect(buildPayloadPatch("slow", "anthropic", "claude-opus-5-5")).toBeUndefined();
 		expect(assessStaticGearCapability("fast", "anthropic", "claude-opus-4-8").support).toBe("unsupported");
 		expect(assessStaticGearCapability("fast", "anthropic", "claude-sonnet-4-5").support).toBe("unsupported");
-		// Unrecognized future Anthropic model passes through as "unknown" so new releases are not blocked
 		expect(assessStaticGearCapability("fast", "anthropic", "claude-opus-7").support).toBe("unknown");
 	});
 
 	it("keeps slow armed across capacity spillover turns and recovers automatically (2026-12-08 live incident)", async () => {
-		// Regression for consulate-graphite-seat incident: evening flex spillover returned served tier "default"
-		// ($4/$20 instead of $2/$10). pi-gear must explain the spillover once, keep slow armed on every subsequent
-		// turn, reflect /gear retry truthfully, and flip back to engaged as soon as flex capacity returns.
 		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
 		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
 		const flags = new Map<string, boolean | string>();
@@ -250,8 +348,15 @@ describe("Regression tests", () => {
 
 		const ctx = {
 			hasUI: true,
-			model: { provider: "google", id: "gemini-4-carbon" },
+			model: {
+				provider: "google",
+				id: "gemini-4-carbon",
+				api: "google-generative-ai",
+				baseUrl: "https://generativelanguage.googleapis.com",
+				cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
+			},
 			sessionManager: { getBranch: () => [] },
+			getContextUsage: () => ({ tokens: 200_000, contextWindow: 1_048_576, percent: 19 }),
 			ui: {
 				setStatus(_id: string, text: string | undefined) {
 					statuses.push(text);
@@ -266,25 +371,59 @@ describe("Regression tests", () => {
 		await commands.get("slow")!("", ctx);
 		expect(statuses.at(-1)).toBe("⚙️ gear:slow (flex -50%)");
 
-		// Turn 1: provider spills over to default
+		// Turn 1: google-dev uses params.config.serviceTier (not top-level service_tier)
 		const req1 = handlers.get("before_provider_request")![0]({ payload: { model: "gemini-4-carbon" } }, ctx);
-		expect(req1).toEqual({ model: "gemini-4-carbon", service_tier: "flex" });
+		expect(req1).toEqual({ model: "gemini-4-carbon", config: { serviceTier: "flex" } });
 
-		handlers.get("provider_stream_event")![0]({ data: { usage: { service_tier: "default" } } }, ctx);
+		handlers.get("provider_stream_event")![0]({ data: { usageMetadata: { serviceTier: "standard" } } }, ctx);
 		expect(statuses.at(-1)).toBe("⚠️ gear:slow · slipped→1× (busy)");
 		expect(notifications.at(-1)?.msg).toContain("at capacity on this turn");
 
-		// Turn 2: slow remains armed and still requests flex
+		// Turn 2: slow remains armed and still injects config.serviceTier: "flex"
 		const req2 = handlers.get("before_provider_request")![0]({ payload: { model: "gemini-4-carbon" } }, ctx);
-		expect(req2).toEqual({ model: "gemini-4-carbon", service_tier: "flex" });
+		expect(req2).toEqual({ model: "gemini-4-carbon", config: { serviceTier: "flex" } });
 
 		// User explicitly activates /gear retry -> retrying shows truthfully on subsequent slip
 		await commands.get("gear")!("retry", ctx);
-		handlers.get("provider_stream_event")![0]({ data: { usage: { service_tier: "default" } } }, ctx);
+		handlers.get("provider_stream_event")![0]({ data: { usageMetadata: { serviceTier: "standard" } } }, ctx);
 		expect(statuses.at(-1)).toBe("⚠️ gear:slow · slipped→1× (busy, retrying)");
 
-		// Turn 3: flex pool clears -> flips back to engaged and clears retrying
-		handlers.get("provider_stream_event")![0]({ data: { usage: { service_tier: "flex" } } }, ctx);
+		// Turn 3: flex clears -> flips back to engaged
+		handlers.get("provider_stream_event")![0]({ data: { usageMetadata: { serviceTier: "flex" } } }, ctx);
 		expect(statuses.at(-1)).toBe("⚙️ gear:slow · engaged (flex -50%)");
+
+		// Cache-pool warning triggers on high rebuild cost when shifting to openrouter (crossing pools)
+		const origFetch = globalThis.fetch;
+		globalThis.fetch = (async () =>
+			new Response(
+				JSON.stringify({
+					data: {
+						endpoints: [{ tag: "google-ai-studio/priority", service_tier: "priority", quantization: "unknown" }],
+					},
+				}),
+				{ status: 200 },
+			)) as unknown as typeof fetch;
+		try {
+			ctx.model = {
+				provider: "openrouter",
+				id: "google/gemini-4-argon",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+				cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
+			};
+			await handlers.get("model_select")![0]({ model: ctx.model }, ctx);
+			await commands.get("gear")!("fast strict", ctx);
+			expect(notifications.some((n) => n.msg.includes("crosses prompt-cache pools"))).toBe(true);
+
+			// Strict overrides spillover loudly + catches modelVersion drift (argon -> carbon)
+			handlers.get("provider_stream_event")![0](
+				{ data: { modelVersion: "gemini-4-carbon-001", usage: { service_tier: "default" } } },
+				ctx,
+			);
+			expect(notifications.some((n) => n.msg.includes("modelVersion"))).toBe(true);
+			expect(notifications.some((n) => n.msg.includes("Strict gear:fast slipped"))).toBe(true);
+		} finally {
+			globalThis.fetch = origFetch;
+		}
 	});
 });

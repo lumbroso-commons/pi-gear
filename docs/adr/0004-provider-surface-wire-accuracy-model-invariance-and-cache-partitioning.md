@@ -9,8 +9,9 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0004: Provider-surface wire accuracy, Pi SDK mappings, distribution invariance, and cache partitioning
 
 - **Date**: 2026-12-08
-- **Iteration**: 4
-- **Status**: Accepted
+- **Iteration**: 5
+- **Status**: Partially Implemented
+**Scope Remaining**: 1-hop `/batch` (`docs/inbox/`) tool and cache-TTL-guarded `async.deferred` (`QST-ASYNC-SPLIT-SCOPE`) queued after v0.3.0 wire/policy core.
 - **Deciders**: Jérémie Lumbroso; Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Shipwright 5 (Claude Fable 5, `shipwright@adrs4ai-hq`, Fable-class RFC)
 
 **TL;DR**: Reconcile `pi-gear`'s wire adapters and capability matrix with the December 2026 Model Council synthesis and `@earendil-works/pi-ai` / `@google/genai` SDK source (fixing `params.config.serviceTier`, Vertex dual headers + Gemini 4 `flex` exclusion, OpenAI `gpt-6.2` vs. Azure `flex`, Groq `flex` trap, and Fireworks `spot`), while deciding policy rules on `-fast` suffixes, OpenRouter `default`/`fp4` pinning, cache-partition warnings, and `async.batch` vs. `async.deferred`.
@@ -259,7 +260,8 @@ export interface SurfaceGearPolicy {
 - [x] Carbon peer-review `ADR-0004` capability & wire schema blueprint and route to Fable-class reviewer (`shipwright@adrs4ai-hq`, Claude Fable 5, cc `consul@adrs4ai-hq`) — Owner: Graphite 4
 - [x] Fable-class architectural review (`shipwright@adrs4ai-hq`) — Owner: Shipwright 5 (`fb69d1a`)
 - [x] Answer `ADR-0004` open questions (`QST-DEPLOYMENT-ALIAS-RULE`, `QST-OPENROUTER-DEFAULT-AND-FP4`, `QST-CACHE-PARTITION-WARNING`, `QST-ASYNC-SPLIT-SCOPE`) — Owner: Jérémie Lumbroso (`1f762ec`)
-- [ ] Implement `SurfaceId × GearMode` policy engine, SDK-verified wire fixes (`google` `params.config.serviceTier`, `google-vertex` dual headers + Gemini 4 `flex` exclusion + `usageMetadata.trafficType`, `openai` `gpt-6.2` vs. `azure`, `groq`/`fireworks`/`xai`/`amazon-bedrock`), verified deployment-alias bridge (`Option B`), OpenRouter `default`/`fp4`/unverified-quant guard, cost-based `cachePool` warning, and `tests/gear.test.ts` coverage — Owner: Pinion 4 / Graphite 4
+- [x] Implement `SurfaceId × GearMode` policy engine, SDK-verified wire fixes (`google` `params.config.serviceTier`, `google-vertex` dual headers + Gemini 4 `flex` exclusion + `usageMetadata.trafficType`, `openai` `gpt-6.2` vs. `azure`, `groq`/`fireworks`/`xai`/`amazon-bedrock`), verified deployment-alias bridge (`Option B`), OpenRouter `default`/`fp4`/unverified-quant guard, cost-based `cachePool` warning, and `tests/gear.test.ts` coverage — Owner: Pinion 4 / Graphite 4
+- [ ] Implement 1-hop `/batch` (`docs/inbox/`) tool with cold-cache math display (`QST-ASYNC-SPLIT-SCOPE`) — Owner: Pinion 4 / Graphite 4
 
 ---
 
@@ -298,6 +300,12 @@ export interface SurfaceGearPolicy {
 - Contributors: Jérémie Lumbroso, Shipwright 5 (Claude Fable 5), Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Folded Shipwright 5's 5 refinements + 3 failure-mode guards into `COD` (mandatory expiry→`unknown`, `probe` contract, full `WireBinding` replacement, `AccountPredicate` seam, `"documented-downgrade"` + `cachePool`, required `modelCheckField`, `strict` > `spillover` precedence) and recorded Jérémie's Option B (`QST-DEPLOYMENT-ALIAS-RULE`) + Option A (`QST-OPENROUTER-DEFAULT-AND-FP4`, `QST-CACHE-PARTITION-WARNING`, `QST-ASYNC-SPLIT-SCOPE`) rulings in `Decision` and `Validation`.
 - Outcome: `Draft → Accepted` (ready for v0.3.0 implementation).
+
+### Iteration 5 (2026-12-08)
+- Trigger: Implementation of `ADR-0004` v0.3.0 core + live OpenRouter `openai/gpt-oss-120b` `parasail/fast` (`fp4`) verification + Jérémie's explicit `BAN FP4` mandate.
+- Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Implemented `SurfaceId × GearMode` policy matrix (`SURFACE_GEAR_POLICIES`), `resolveSurfaceId(provider, api, baseUrl)`, `BAN FP4` (`ALLOWED_NON_FP4_QUANTIZATIONS` + endpoint quantization checks), OpenRouter `normal` `service_tier: "default"` pinning, Pi-SDK wire adapters (`google-dev` `config.serviceTier`, `google-vertex` dual headers + Gemini 4 `flex` exclusion, `azure` vs. `openai` `gpt-6.2`, `aws-bedrock`, `fireworks`, `groq`), Foundry `-fast` same-checkpoint table, rule/cache `validUntil` expiry, `modelVersion` drift guard, cost-based `cachePool` warning, and `tests/gear.test.ts` coverage; synced `~/.pi/agent/extensions/pi-gear.ts`.
+- Outcome: `Accepted → Partially Implemented` (wire/policy core live; `/batch` queued next).
 
 ---
 

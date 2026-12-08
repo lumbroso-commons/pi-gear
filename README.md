@@ -30,8 +30,9 @@ Rather than exposing vendor marketing names (`flex`, `nitro`, `priority`, `turbo
 - **`pi --gear slow [--strict] [--auto-retry]`** — Start a Pi process directly in a chosen gear (with optional strict lock and active-retrying footer indicator)
 
 ### Built-in Safeguards
+- **FP4 Quantization Ban (`BAN FP4`)**: Automatically filters out `fp4`, `mxfp4`, `nvfp4`, and `int4` endpoints on OpenRouter (`provider.quantizations` allowlist + endpoint inspection) and pins `service_tier: "default"` on `normal` gear so priority/fast tiers never trade away model precision. Unlabeled endpoints are surfaced honestly as `quantization unverified` in `/gear status`.
 - **OpenRouter daily-cap pre-authorization guard**: Large-window models (e.g., `google/gemini-4-carbon` with a ~938k max output ceiling) can fail OpenRouter's upfront `max_tokens × rate` balance check on `flex`/`priority`/`ultrafast` routes with HTTP `402` unless bounded; `pi-gear` automatically caps unbounded `max_tokens` to a generous `65,536` per-turn ceiling when a non-normal gear is engaged.
-- **Branch-aware persistence**: Gear changes persist in Pi's `CustomEntry` session tree across `/resume`, `/tree`, and `/fork` without entering LLM context.
+- **Branch-aware persistence & cache-pool notice**: Gear changes persist in Pi's `CustomEntry` session tree across `/resume`, `/tree`, and `/fork` without entering LLM context, and mid-session shifts that cross prompt-cache pools warn when estimated rebuild cost exceeds `$0.50` (configurable in `~/.pi/agent/gear.json`).
 
 ## Credits & License
 
