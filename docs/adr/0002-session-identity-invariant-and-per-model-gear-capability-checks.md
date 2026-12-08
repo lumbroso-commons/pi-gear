@@ -54,7 +54,7 @@ Jérémie's invariant (verbatim principle):
 ## Questions
 
 ### QST-UNSUPPORTED-GEAR-UX: How should `pi-gear` behave when the user requests a gear unsupported by the active `(provider, modelId)`?
-- Status: unanswered
+- Status: answered
 - Why asking: Right now, `src/index.ts` lets a user toggle `/slow` on `anthropic` (which has no synchronous `flex` tier), leaving the footer falsely reading `⚙️ gear:slow (flex -50%)` while sending standard-rate requests. At the same time, any error or warning must strictly obey the no-model-switching taboo (never suggesting another model).
 - Need: pick a letter (or override — any shape answers)
 
@@ -68,12 +68,12 @@ Options:
 **A — refuse-shift-and-stay-truthful.** *Rationale*: Allowing `/slow` to set `activeGear = "slow"` on a provider/model that never sends a `flex` field (`src/index.ts` lines 88–103) creates a false `-50%` indicator in the footer, whereas refusing the shift upfront prevents accidental full-price runs under the illusion of economy mode while keeping the user cleanly on their current model. *Confidence*: 0.82 — because `src/index.ts` already omits `service_tier` on unsupported Anthropic `slow`, so a truthful refusal fixes a real silent-full-billing hazard; needs confirmation on whether users prefer strict refusal over warning-only (**B**). *If wrong*: if users rely on `--gear slow` at startup across heterogeneous sessions and prefer soft degradation over refusal, this flips to **B** (or **A** for interactive `/slow` + **B** for `--gear`).
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, Option A. Epistemic honesty and accuracy, always. Speaking of which, it's possible we may be wrong, or have outdated information — and there's nothing more frustrating for a user than being handed a stale verdict. There is prior art, see the ADR: `adr://v1/repo/ADRs4AI/pneumatic/adr/0033-the-report-channel-one-line-from-any-seat-to-the-resident.md` The short: `pneumatic` has errors occasionally, and they are logged with a short 8 character base32 code, and a copy-pastable line to log a report associated with the error. So for instance, in this context, when there is an error message about an unavailable gear, that message would have a short code associated, and the user could use this to log feedback (possibly that gets surfaced to us), about this problem. To take Anthropic as an example, they have been changing regularly which of their models are available in Fast mode or not — my understanding is that it requires allocating a lot more computational power, or different cluster perhaps? Perhaps I'm wrong.
 
 ---
 
 ### QST-CAPABILITY-SOURCE: Where should per-model gear capability truth come from across providers?
-- Status: unanswered
+- Status: answered
 - Why asking: Provider tiers change frequently per model (OpenRouter endpoints come and go; Anthropic/OpenAI/Google roll out `fast`/`flex`/`deferred` per model family). We need a reliable way to know whether the active `(provider, modelId)` supports `slow`, `fast`, or `async` without blocking turns or falsely rejecting brand-new models.
 - Need: pick a letter (or override — any shape answers)
 
@@ -87,7 +87,7 @@ Options:
 **A — hybrid-live-catalog-plus-curated-matrix.** *Rationale*: `src/index.ts` already contains `describeOpenRouterTiers()` querying OpenRouter's live endpoints catalog, so caching that lookup gives exact per-model OpenRouter truth while a small static matrix covers direct vendors (`anthropic`, `openai`, `google`, `google-vertex`) where no public per-tier endpoints API exists, and an `unknown` pass-through avoids breaking newly released models before a package update. *Confidence*: 0.86 — verified directly against existing `describeOpenRouterTiers()` in `src/index.ts` and Anthropic's documented model-specific `fast` mode. *If wrong*: if live OpenRouter endpoint fetches introduce noticeable latency on `/slow` or `/fast` even when cached asynchronously, this flips to **B** (sync matrix on shift, async live check only in `/gear status`).
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, Option A. We should cache the latest version as a static backup, but also fetch live updates — since we are going to be connected to the Internet and making calls to OpenRouter, and since these calls cost nothing, there's no harm in making them. I think we should probably as a baseline: Use static caching (which maybe we can update locally we latest information so if there's a change from the latest static dump, we don't keep rediscovering it), and make a check before a user actually makes a request. I think it would be a bit out of line for an extension claiming to be giving access to the "gear" to be making all these eager requests. I don't think users want 20 models' status to be updated every hour if they are using only one model, and this information could be fetched just-in-time in a non-wasteful way.
 
 ---
 
