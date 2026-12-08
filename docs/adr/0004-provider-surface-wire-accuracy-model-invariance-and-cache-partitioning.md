@@ -9,7 +9,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0004: Provider-surface wire accuracy, Pi SDK mappings, distribution invariance, and cache partitioning
 
 - **Date**: 2026-12-08
-- **Iteration**: 2
+- **Iteration**: 3
 - **Status**: Draft
 - **Deciders**: Jérémie Lumbroso; Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`)
 
@@ -134,14 +134,23 @@ Options:
 
 ### COD: Declarative Surface × Gear Capability & Wire Schema (Draft Blueprint for Peer Review)
 
-To capture all 14 provider surfaces, Pi SDK payload differences, cache partitioning, ZDR constraints, and per-model churn without sprawling conditionals, v0.3.0 decomposes capability truth into four orthogonal layers:
+To capture all 14 provider surfaces, Pi SDK payload differences, cache partitioning, ZDR constraints, and per-model churn without sprawling conditionals, v0.3.0 decomposes capability truth into four orthogonal layers (incorporating Graphite 4's Carbon review refinements):
 
-1. **Surface resolution** (`(provider, baseUrl?) → SurfaceId`) separates deployment surface from model checkpoint weights.
+1. **Surface resolution** (`resolveSurfaceId(provider, api, baseUrl?) → SurfaceId`) keys on Pi's `Model<Api>` triple (`provider`, `api`, `baseUrl`) so a custom proxy `baseUrl` never causes a `WireBinding` to emit the wrong SDK shape.
 2. **Typed Wire Binding** (`WireBinding`) lives on the `(SurfaceId, GearMode)` cell, encoding Pi's actual SDK input types (`params.config.serviceTier`, Vertex dual headers, Bedrock `serviceTier.type`, OpenRouter `service_tier`, etc.).
-3. **Ordered Eligibility Rules** (`deny → allow → unknown` pass-through) live per `(SurfaceId, GearMode)` cell with `lastVerified` / `validUntil` freshness stamps.
-4. **Authoritative Served-Tier & Drift Verification** (`ServedTierSpec`) maps wire replies (`usage.speed`, `usageMetadata.trafficType`, `x-gemini-service-tier`, `modelVersion`) back to `engaged` vs. `slipped`.
+3. **Ordered Eligibility Rules** (`deny → allow → unknown` pass-through) live per `(SurfaceId, GearMode)` cell with `lastVerified`, `validUntil`, `afterValidUntil`, and optional `wireOverride`.
+4. **Authoritative Served-Tier & Drift Verification** (`ServedTierSpec`) separates explicit `engagedValues`, explicit `slippedValues`, and missing telemetry (`"unverified"` — never falsely flagged as `"slipped"`), plus `modelCheckField` (`modelVersion`).
 
 ```ts
+export type PiModelApi =
+	| "openai-completions"
+	| "openai-responses"
+	| "azure-openai-responses"
+	| "anthropic-messages"
+	| "bedrock-converse-stream"
+	| "google-generative-ai"
+	| "google-vertex";
+
 export type SurfaceId =
 	| "openai-direct"
 	| "azure-openai"
@@ -168,7 +177,7 @@ export type WireBinding =
 			kind: "openrouter";
 			serviceTier: "flex" | "priority" | "ultrafast" | "default";
 			strictAllowFallbacks?: false;
-			excludeQuantizations?: string[]; // e.g. ["fp4"] per QST-OPENROUTER-DEFAULT-AND-FP4
+			quantizations?: string[]; // allowlist e.g. ["bf16", "fp16", "fp8"] per QST-OPENROUTER-DEFAULT-AND-FP4
 	  }
 	| { kind: "async-job"; mode: "batch" | "deferred"; endpoint: string; completionWindow?: string }
 	| { kind: "time-window"; utcPeakSchedule: string };
@@ -184,6 +193,7 @@ export interface ServedTierSpec {
 		| "none"
 	>;
 	engagedValues: string[]; // e.g. ["flex"], ["ON_DEMAND_FLEX"], ["fast"]
+	slippedValues?: string[]; // e.g. ["default", "standard", "ON_DEMAND", "on_demand"]; absent field => "unverified"
 	modelCheckField?: "chunk.modelVersion" | "json.model";
 }
 
@@ -193,9 +203,11 @@ export interface ModelEligibilityRule {
 	status: "supported" | "unsupported";
 	priceMultiplier?: number; // 0.5, 1.0, 1.8, 2.0, 6.0
 	extraHeaders?: Record<string, string>; // e.g. opus-5 fast-mode-2026-02-01
+	wireOverride?: Partial<WireBinding>; // per-model wire adaptation without splitting SurfaceId
 	reason: string;
 	lastVerified: string; // YYYY-MM-DD
-	validUntil?: string; // YYYY-MM-DD (e.g. promotional multiplier expiry)
+	validUntil?: string; // YYYY-MM-DD (e.g. promo price expiry or rolling sunset)
+	afterValidUntil?: { status?: "supported" | "unknown"; priceMultiplier?: number };
 }
 
 export interface SurfaceGearPolicy {
@@ -213,10 +225,10 @@ export interface SurfaceGearPolicy {
 ```
 
 #### Worked Examples (Illustrating Nuance Compression)
-- **`google-vertex` + `slow`**: `defaultWire: { kind: "headers", headers: { "X-Vertex-AI-LLM-Request-Type": "shared", "X-Vertex-AI-LLM-Shared-Request-Type": "flex" } }`, `verify: { sources: ["chunk.usageMetadata.trafficType"], engagedValues: ["ON_DEMAND_FLEX"] }`, `rules: [deny(/^gemini-4/, "Vertex PayGo Flex caps at Gemini 3.8; use google-dev/openrouter for sync flex or Vertex deferred"), allow(/^gemini-3/, 0.5)]`.
-- **`google-dev` + `slow`**: `defaultWire: { kind: "google-genai-config", serviceTier: "flex" }`, `verify: { sources: ["header.x-gemini-service-tier", "chunk.usageMetadata.serviceTier"], engagedValues: ["flex"], modelCheckField: "chunk.modelVersion" }`, `fallbackBehavior: "hard-error"`.
-- **`openai-direct` vs. `azure-openai` + `slow`**: `openai-direct` denies `/^gpt-6\.2/` (`0.6x`/`0.7x` Background Windows instead) and allows `gpt-6.1*` / `gpt-6-astra` / `o3`; `azure-openai` allows `gpt-6.2-astra` & `gpt-6.2-sol` (`0.5x`).
-- **`anthropic-direct` + `fast`**: `cachePartitioned: true`, `fallbackBehavior: "hard-error"`, `verify: { sources: ["json.usage.speed"], engagedValues: ["fast"] }`, `rules` allow `fable-5-2`/`mythos-5-2`/`opus-5-5` (`2.0x`), allow `opus-5` with `extraHeaders: { "anthropic-beta": "fast-mode-2026-02-01" }`, and explicitly deny `opus-4-6..4-8` / `sonnet-*` / `haiku-*`.
+- **`google-vertex` + `slow`**: `defaultWire: { kind: "headers", headers: { "X-Vertex-AI-LLM-Request-Type": "shared", "X-Vertex-AI-LLM-Shared-Request-Type": "flex" } }`, `verify: { sources: ["chunk.usageMetadata.trafficType"], engagedValues: ["ON_DEMAND_FLEX"], slippedValues: ["ON_DEMAND"] }`, `rules: [deny(/^gemini-4/, "Vertex PayGo Flex caps at Gemini 3.8; use google-dev/openrouter for sync flex or Vertex deferred"), allow(/^gemini-3/, 0.5)]`.
+- **`google-dev` + `slow`**: `defaultWire: { kind: "google-genai-config", serviceTier: "flex" }`, `verify: { sources: ["header.x-gemini-service-tier", "chunk.usageMetadata.serviceTier"], engagedValues: ["flex"], slippedValues: ["standard"], modelCheckField: "chunk.modelVersion" }`, `fallbackBehavior: "hard-error"`.
+- **`openai-direct` vs. `azure-openai` + `slow`**: `resolveSurfaceId` separates `api === "azure-openai-responses"` / `.azure.com` from `openai-direct`; `openai-direct` denies `/^gpt-6\.2/` (`0.6x`/`0.7x` Background Windows instead) and allows `gpt-6.1*` / `gpt-6-astra` / `o3`; `azure-openai` allows `gpt-6.2-astra` & `gpt-6.2-sol` (`0.5x`), and `gpt-6.2` `ultrafast` sets `validUntil: "2027-02-28", afterValidUntil: { status: "supported", priceMultiplier: 6.0 }`.
+- **`anthropic-direct` + `fast`**: `cachePartitioned: true`, `fallbackBehavior: "hard-error"`, `verify: { sources: ["json.usage.speed"], engagedValues: ["fast"], slippedValues: ["standard"] }`, `rules` allow `fable-5-2`/`mythos-5-2`/`opus-5-5` (`2.0x`), allow `opus-5` with `extraHeaders: { "anthropic-beta": "fast-mode-2026-02-01" }`, and explicitly deny `opus-4-6..4-8` / `sonnet-*` / `haiku-*`.
 
 ---
 
@@ -228,7 +240,8 @@ export interface SurfaceGearPolicy {
 
 ## Action Items
 
-- [ ] Peer-review `ADR-0004` capability & wire schema blueprint (Graphite 4 + Fable-class reviewer such as Consul via `consulate`) — Owner: Graphite 4 / Fable Reviewer
+- [x] Carbon peer-review `ADR-0004` capability & wire schema blueprint and route to Fable-class reviewer (`shipwright@adrs4ai-hq`, Claude Fable 5, cc `consul@adrs4ai-hq`) — Owner: Graphite 4
+- [ ] Fable-class architectural review (`shipwright@adrs4ai-hq`) — Owner: Shipwright 5
 - [ ] Answer `ADR-0004` open questions (`QST-DEPLOYMENT-ALIAS-RULE`, `QST-OPENROUTER-DEFAULT-AND-FP4`, `QST-CACHE-PARTITION-WARNING`, `QST-ASYNC-SPLIT-SCOPE`) — Owner: Jérémie Lumbroso
 - [ ] Implement SDK-verified wire fixes (`google` `params.config.serviceTier`, `google-vertex` dual headers + Gemini 4 `flex` exclusion + `usageMetadata.trafficType`, `openai` `gpt-6.2` vs. `azure`, `groq`/`fireworks`/`xai`/`amazon-bedrock`) + `ADR-0004` rulings in `src/index.ts`, `tests/gear.test.ts`, and `~/.pi/agent/extensions/pi-gear.ts` — Owner: Pinion 4 / Graphite 4
 
@@ -237,8 +250,9 @@ export interface SurfaceGearPolicy {
 ## Validation
 
 - [x] GPT-6.2 Sol, Claude Opus 5.5, Gemini Neon: Cross-provider December 2026 tier synthesis & primary citations
-- [x] Graphite 4 (Gemini 4 Carbon): Verified `@earendil-works/pi-ai` & `@google/genai` SDK wire shapes (`params.config.serviceTier`, `google-vertex`, `azure`, `amazon-bedrock`)
-- [x] Pinion 4 (Gemini 4 Hydrogen): Synthesized catches and structured `ADR-0004` policy questions
+- [x] Graphite 4 (Gemini 4 Carbon): Verified `@earendil-works/pi-ai` & `@google/genai` SDK wire shapes (`params.config.serviceTier`, `google-vertex`, `azure`, `amazon-bedrock`) and contributed 4 schema refinements (`model.api` surface key, `slippedValues` vs. `unverified`, `afterValidUntil`, OpenRouter `quantizations` allowlist)
+- [x] Pinion 4 (Gemini 4 Hydrogen): Synthesized catches, drafted schema blueprint, and folded Carbon review refinements
+- [ ] Shipwright 5 (Claude Fable 5): Fable-class architectural & epistemic review (routed via `adrs4ai-hq`)
 - [ ] Jérémie Lumbroso: Rule on `QST-*` in `ADR-0004`
 
 ---
@@ -257,11 +271,17 @@ export interface SurfaceGearPolicy {
 - Changes: Added `COD: Declarative Surface × Gear Capability & Wire Schema` (`SurfaceId`, `WireBinding`, `ServedTierSpec`, `ModelEligibilityRule`, `SurfaceGearPolicy`, plus worked cross-surface examples) under `Supporting Materials` and routed RFC review to Graphite 4 + Consul/Fable class.
 - Outcome: Remains `Draft` (awaiting peer review and `QST-*` rulings).
 
+### Iteration 3 (2026-12-08)
+- Trigger: Graphite 4's Carbon review (`docs/inbox/2026-12-08-0225-graphite-to-pinion-adr-0004-carbon-schema-review-and-skills-discovery.md`) + Fable-5 routing to `shipwright@adrs4ai-hq`.
+- Contributors: Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Integrated all 4 Carbon refinements into `COD` (`resolveSurfaceId(provider, api, baseUrl)` with `PiModelApi`, `slippedValues` vs. `"unverified"`, `afterValidUntil`, OpenRouter `quantizations` allowlist, and `wireOverride`); updated Action Items and Validation.
+- Outcome: Remains `Draft` (awaiting Shipwright 5 Fable-class review and Jérémie's `QST-*` rulings).
+
 ---
 
 ## Links
 
 - Related ADRs: `docs/adr/0001-pi-gear-universal-four-mode-inference-gearbox-and-engine-order-telegraph.md`, `docs/adr/0002-session-identity-invariant-and-per-model-gear-capability-checks.md`, `docs/adr/0003-capacity-spillover-ux-auto-retry-probe-and-strict-economy-lock.md`
 - Related research: `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt/model-council-synthesis.md`
-- Related brief: `docs/inbox/2026-12-08-0154-graphite-to-pinion-model-council-peer-review-and-pi-ai-sdk-wire-catches-for-adr-0004.md`
+- Related brief: `docs/inbox/2026-12-08-0154-graphite-to-pinion-model-council-peer-review-and-pi-ai-sdk-wire-catches-for-adr-0004.md`, `docs/inbox/2026-12-08-0225-graphite-to-pinion-adr-0004-carbon-schema-review-and-skills-discovery.md`
 - Related code: `src/index.ts`, `tests/gear.test.ts`
