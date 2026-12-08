@@ -244,6 +244,7 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 		);
 		expect(zdrSlipToast).toContain("[non-ZDR]");
 		expect(zdrSlipToast).toContain("google-ai-studio/flex");
+		expect(zdrSlipToast).toContain("Google ZDR");
 		expect(zdrSlipToast).toContain("https://openrouter.ai/settings/privacy");
 		expect(zdrSlipToast).toContain('data_collection: "deny"');
 
@@ -259,6 +260,7 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 			liveZdr.tags,
 		);
 		expect(busySlipToast).toContain("at capacity on this turn");
+		expect(busySlipToast).toContain("/gear probe");
 	});
 
 	it("rejects fp4 endpoints even when slug omits fp4 (live openai/gpt-oss-120b parasail/fast case) and flags unverified quantizations", () => {
@@ -346,7 +348,9 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 		expect(extractServedTier({ message: { usage: { speed: "standard" } } })).toBe("standard");
 	});
 
-	it("formats engaged, strict, alias, and slipped->1x telegraph badges and classifies missing telemetry as unverified", () => {
+	it("formats engaged, strict, alias, and slipped->1x telegraph badges (never wearing wire words when armed)", () => {
+		expect(formatTelegraphBadge("slow")).toBe("⚙︎ gear:slow (-50%)");
+		expect(formatTelegraphBadge("fast")).toBe("⚡︎ gear:fast");
 		expect(formatTelegraphBadge("slow", "flex")).toBe("⚙︎ gear:slow · engaged (flex -50%)");
 		expect(formatTelegraphBadge("slow", "flex", { strict: true })).toBe(
 			"⚙︎ gear:slow [strict] · engaged (flex -50%)",
@@ -355,6 +359,7 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 			"⚡︎ gear:fast via claude-opus-5-5-fast · engaged (fast)",
 		);
 		expect(formatTelegraphBadge("fast", "default")).toBe("⚠︎ gear:fast · slipped→1× (busy)");
+		expect(formatTelegraphBadge("slow", "default", { slipCause: "zdr" })).toBe("⚠︎ gear:slow · slipped→1× (zdr)");
 		expect(formatTelegraphBadge("slow", "standard", { retrying: true })).toBe(
 			"⚠︎ gear:slow · slipped→1× (busy, retrying)",
 		);
@@ -648,7 +653,7 @@ describe("Regression tests", () => {
 		expect(req1?.provider?.order).toEqual(["google-ai-studio"]);
 		expect(extractStreamProvider({ provider: "Google" })).toBe("Google");
 		handlers.get("provider_stream_event")![0]({ data: { provider: "Google" } }, ctx);
-		expect(notifications.some((n) => n.msg.includes("Served by Google ([ZDR])"))).toBe(true);
+		expect(notifications.some((n) => n.msg.includes("Served by Google [ZDR]"))).toBe(true);
 
 		// User runs /gear slow strict unlock -> Turn 2 strips Turn 1 Vertex reasoning, keeps Turn 2 AI Studio tool loop
 		await commands.get("gear")!("slow strict unlock", ctx);
@@ -696,12 +701,13 @@ describe("Regression tests", () => {
 			"ABCD2345",
 			["google-ai-studio/flex"],
 		);
-		expect(direct).toContain("Zero Data Retention (ZDR)");
+		expect(direct).toContain("Zero Data Retention setting excludes");
 		expect(direct).toContain("google-ai-studio/flex");
+		expect(direct).toContain("Google ZDR OFF");
 		expect(direct).toContain("https://openrouter.ai/settings/privacy");
 		expect(direct).toContain("https://openrouter.ai/settings/guardrails");
 		expect(direct).toContain('data_collection: "deny"');
-		expect(direct).toContain("/slow nostrict");
+		expect(direct).toContain("/slow nostrict · /gear normal");
 		expect(direct).toContain("Incident ABCD2345");
 
 		// Verify message_end replaces event.message.errorMessage cleanly without touching ~/.pi
@@ -787,9 +793,9 @@ describe("Regression tests", () => {
 			"ENCR1234",
 			["google-ai-studio/flex"],
 		);
-		expect(friendly).toContain("encrypted reasoning blocks bound to google-vertex/global");
+		expect(friendly).toContain("encrypted reasoning is bound to google-vertex/global");
 		expect(friendly).toContain("pi --gear slow --strict");
-		expect(friendly).toContain("/slow nostrict or /gear normal");
+		expect(friendly).toContain("/slow nostrict · /gear normal");
 		expect(friendly).toContain("Incident ENCR1234");
 	});
 
@@ -895,7 +901,7 @@ describe("Regression tests", () => {
 
 		await handlers.get("session_start")![0]({}, ctx);
 		await commands.get("slow")!("", ctx);
-		expect(statuses.at(-1)).toBe("⚙︎ gear:slow (flex -50%)");
+		expect(statuses.at(-1)).toBe("⚙︎ gear:slow (-50%)");
 
 		// Turn 1: google-dev uses params.config.serviceTier (not top-level service_tier)
 		const req1 = handlers.get("before_provider_request")![0]({ payload: { model: "gemini-4-carbon" } }, ctx);
@@ -909,8 +915,8 @@ describe("Regression tests", () => {
 		const req2 = handlers.get("before_provider_request")![0]({ payload: { model: "gemini-4-carbon" } }, ctx);
 		expect(req2).toEqual({ model: "gemini-4-carbon", config: { serviceTier: "flex" } });
 
-		// User explicitly activates /gear retry -> retrying shows truthfully on subsequent slip
-		await commands.get("gear")!("retry", ctx);
+		// User explicitly activates /gear probe (or alias retry) -> retrying shows truthfully on subsequent slip
+		await commands.get("gear")!("probe", ctx);
 		handlers.get("provider_stream_event")![0]({ data: { usageMetadata: { serviceTier: "standard" } } }, ctx);
 		expect(statuses.at(-1)).toBe("⚠︎ gear:slow · slipped→1× (busy, retrying)");
 

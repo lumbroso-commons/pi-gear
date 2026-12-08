@@ -1408,7 +1408,7 @@ export function formatUnsupportedGearMessage(
 	const target = `${provider ?? "?"}/${modelId ?? "?"}`;
 	const supported = assessment.supportedGears.join(", ");
 	return [
-		`⛔ ${target} does not support gear:${requestedGear} (${assessment.reason}).`,
+		`⚠︎ ${target} does not support gear:${requestedGear} (${assessment.reason}).`,
 		`Supported gears on this model: ${supported}. Staying in gear:${activeGear}.`,
 		`Incident ${incidentCode} — stale verdict? Report with code ${incidentCode}: https://github.com/jlumbroso/pi-gear/issues/new?title=Capability+verdict+${incidentCode}`,
 	].join("\n");
@@ -1836,10 +1836,31 @@ export function classifyServedTier(
 	return "slipped";
 }
 
+export function inferVendorZdrToggleLabel(modelId: string | undefined): string {
+	const m = normalizeModelId(modelId);
+	if (m.startsWith("google/") || m.includes("gemini-")) return "Google ZDR";
+	if (m.startsWith("anthropic/") || m.includes("claude-")) return "Anthropic ZDR";
+	if (m.startsWith("openai/") || m.includes("gpt-") || /^o[134]/.test(m)) return "OpenAI ZDR";
+	return "provider ZDR";
+}
+
+export function isZdrPrunedTier(
+	gear: GearMode,
+	endpoints?: OpenRouterEndpoint[],
+	zdrTags?: string[],
+): { pruned: boolean; tierTags: string[] } {
+	if (!endpoints || !zdrTags) return { pruned: false, tierTags: [] };
+	const zdrSet = new Set(zdrTags);
+	const tierTags = getTierEndpointTags(gear, endpoints);
+	const allTierNonZdr = tierTags.length > 0 && tierTags.every((tag) => !zdrSet.has(tag));
+	const hasZdrDefault = endpoints.some((ep) => !ep.service_tier && ep.tag && zdrSet.has(ep.tag));
+	return { pruned: allTierNonZdr && hasZdrDefault, tierTags };
+}
+
 export function formatTelegraphBadge(
 	gear: GearMode,
 	servedTier?: string,
-	options?: { strict?: boolean; retrying?: boolean; aliasedDeployment?: string },
+	options?: { strict?: boolean; retrying?: boolean; aliasedDeployment?: string; slipCause?: "busy" | "zdr" },
 ): string | undefined {
 	if (gear === "normal") return undefined;
 	const strictTag = options?.strict ? " [strict]" : "";
@@ -1853,16 +1874,18 @@ export function formatTelegraphBadge(
 		}
 		const s = servedTier.toLowerCase();
 		const servedLabel = s === "default" || s === "standard" || s === "on_demand" ? "1×" : servedTier;
+		const cause = options?.slipCause ?? "busy";
 		const retryNote = options?.retrying ? ", retrying" : "";
-		return `⚠︎ gear:${gear}${strictTag}${aliasTag} · slipped→${servedLabel} (busy${retryNote})`;
+		return `⚠︎ gear:${gear}${strictTag}${aliasTag} · slipped→${servedLabel} (${cause}${retryNote})`;
 	}
+	// Strike №147: The armed label never wears the wire's word; the engaged label always does.
 	switch (gear) {
 		case "async":
 			return `☾ gear:async${strictTag}${aliasTag} (overnight freight -50%)`;
 		case "slow":
-			return `⚙︎ gear:slow${strictTag}${aliasTag} (flex -50%)`;
+			return `⚙︎ gear:slow${strictTag}${aliasTag} (-50%)`;
 		case "fast":
-			return `⚡︎ gear:fast${strictTag}${aliasTag} (priority)`;
+			return `⚡︎ gear:fast${strictTag}${aliasTag}`;
 		case "ultrafast":
 			return `⚡︎⚡︎ gear:ultrafast${strictTag}${aliasTag}`;
 	}
@@ -1993,17 +2016,18 @@ export function formatFriendlyOpenRouterError(
 	const gearLabel = `gear:${gear}${strict ? " [strict]" : ""}`;
 	const target = modelId ?? "this model";
 	const endpointHint = tierEndpointTags && tierEndpointTags.length > 0 ? ` (${tierEndpointTags.join(", ")})` : "";
-	const relaxCmd = strict && gear !== "normal" ? `/${gear} nostrict or /gear normal` : "/gear normal";
+	const relaxCmd = strict && gear !== "normal" ? `/${gear} nostrict · /gear normal` : "/gear normal";
+	const vendorZdrToggle = inferVendorZdrToggleLabel(modelId);
 
 	if (parsed.kind === "zdr") {
-		const url = parsed.configureUrl ?? "https://openrouter.ai/settings/privacy";
+		const privacyUrl = parsed.configureUrl ?? "https://openrouter.ai/settings/privacy";
+		const guardrailsUrl = "https://openrouter.ai/settings/guardrails";
 		return [
-			`⚠︎ ${gearLabel} blocked: OpenRouter Zero Data Retention (ZDR) excludes ${target}'s ${gear} endpoint${endpointHint}.`,
-			`To enable ${gear} WITHOUT turning on model training or human review:`,
-			`  1. Open ${url} (note: "Allow Safety Retention" inside Google ZDR STILL disables AI Studio — turn the Google ZDR toggle itself OFF; Guardrails can re-enforce ZDR on sensitive keys at https://openrouter.ai/settings/guardrails)`,
-			`  2. Keep "Train on inputs / Data collection" OFF — Paid AI Studio retains abuse logs up to 55d with NO training, and pi-gear enforces data_collection: "deny" (blockHumanReview: true)`,
-			`Or keep strict ZDR and return to standard: ${relaxCmd}`,
-			`Incident ${incidentCode} logged.`,
+			`⚠︎ ${gearLabel} blocked: your Zero Data Retention setting excludes ${target}'s ${gear} endpoint${endpointHint}.`,
+			`To use ${gear} without enabling training or human review:`,
+			`  1. Turn ${vendorZdrToggle} OFF at ${privacyUrl} — "Allow Safety Retention" is not enough; pi-gear keeps data_collection: "deny" (no training, no human review) regardless.`,
+			`  2. Optional: re-enforce ZDR per sensitive key at ${guardrailsUrl}.`,
+			`Or keep strict ZDR: ${relaxCmd}. Incident ${incidentCode} logged.`,
 		].join("\n");
 	}
 
@@ -2011,18 +2035,18 @@ export function formatFriendlyOpenRouterError(
 		const pinned = parsed.pinnedProviderSlug ?? "the initial provider";
 		const unlockCmd = gear !== "normal" ? `/gear ${gear}${strict ? " strict" : ""} unlock` : "/gear slow unlock";
 		return [
-			`⚠︎ ${gearLabel} blocked: This conversation already contains encrypted reasoning blocks bound to ${pinned}, so it cannot switch mid-session to ${target}'s ${gear} endpoint${endpointHint}.`,
-			`Next steps:`,
-			`  • Unlock mid-session migration (omits pre-unlock outbound encrypted blobs while keeping saved history intact; triggers 1-turn cache rebuild): ${unlockCmd}`,
-			`  • Or start fresh directly in ${gear}: pi --gear ${gear}${strict ? " --strict" : ""}`,
-			`  • Or continue this session on ${pinned}: ${relaxCmd}`,
+			`⚠︎ ${gearLabel} blocked: this conversation's encrypted reasoning is bound to ${pinned}; it cannot migrate mid-session to ${target}'s ${gear} endpoint${endpointHint}.`,
+			`Paths:`,
+			`  • Migrate anyway: ${unlockCmd} — pre-unlock encrypted blobs are omitted outbound (saved history intact; one-turn cache rebuild)`,
+			`  • Start fresh in ${gear}: pi --gear ${gear}${strict ? " --strict" : ""}`,
+			`  • Stay on ${pinned}: ${relaxCmd}`,
 			`Incident ${incidentCode} logged.`,
 		].join("\n");
 	}
 
 	return [
 		`⚠︎ ${gearLabel} blocked (${parsed.status ?? "routing"}): ${parsed.message}`,
-		`Next steps: retry with /gear retry, or shift via ${relaxCmd}.`,
+		`Next steps: probe with /gear probe, or shift via ${relaxCmd}.`,
 		`Incident ${incidentCode} logged.`,
 	].join("\n");
 }
@@ -2059,16 +2083,14 @@ export function buildSpilloverToastMessage(
 	zdrTags?: string[],
 ): string {
 	const target = `${provider ?? "?"}/${modelId ?? "?"}`;
-	if (provider?.toLowerCase() === "openrouter" && endpoints && zdrTags) {
-		const zdrSet = new Set(zdrTags);
-		const tierTags = getTierEndpointTags(activeGear, endpoints);
-		const allTierNonZdr = tierTags.length > 0 && tierTags.every((tag) => !zdrSet.has(tag));
-		const hasZdrDefault = endpoints.some((ep) => !ep.service_tier && ep.tag && zdrSet.has(ep.tag));
-		if (allTierNonZdr && hasZdrDefault) {
-			return `Note: ${modelId}'s ${activeGear} endpoint(s) (${tierTags.join(", ")}) are [non-ZDR]. Under OpenRouter Google ZDR (even with "Allow Safety Retention" selected), AI Studio endpoints stay disabled and OpenRouter routes to [ZDR] standard (1×). To allow ${activeGear} without enabling training/human review: toggle Google ZDR OFF at https://openrouter.ai/settings/privacy (re-enforce ZDR on sensitive keys via https://openrouter.ai/settings/guardrails) while keeping training OFF (pi-gear enforces data_collection: "deny").`;
+	if (provider?.toLowerCase() === "openrouter") {
+		const { pruned, tierTags } = isZdrPrunedTier(activeGear, endpoints, zdrTags);
+		if (pruned) {
+			const vendorZdrToggle = inferVendorZdrToggleLabel(modelId);
+			return `Note: ${modelId}'s ${activeGear} endpoints (${tierTags.join(", ")}) are [non-ZDR], and your ${vendorZdrToggle} privacy setting keeps them disabled — so the route served [ZDR] standard (1×). To allow ${activeGear} without enabling training or human review: turn ${vendorZdrToggle} OFF at https://openrouter.ai/settings/privacy (re-enforce per key: https://openrouter.ai/settings/guardrails); pi-gear keeps data_collection: "deny".`;
 		}
 	}
-	return `Note: ${target}'s ${activeGear} pool was at capacity on this turn (served ${servedTier}, 1×). gear:${activeGear} remains armed for subsequent turns; run /gear retry to re-check capacity.`;
+	return `Note: ${target}'s ${activeGear} pool was at capacity on this turn (served ${servedTier}, 1×). gear:${activeGear} remains armed for subsequent turns; run /gear probe to re-check capacity.`;
 }
 
 export interface ReceiptTurnItem {
@@ -2295,12 +2317,17 @@ async function describeOpenRouterTiers(
 	if (eps.length === 0) return "(no endpoint metadata listed)";
 	const lines = formatOpenRouterEndpointLines(eps, zdrResult.tags);
 	const zdrSet = zdrResult.tags ? new Set(zdrResult.tags) : undefined;
-	const hasNonZdrTier =
-		zdrSet !== undefined &&
-		eps.some((ep) => Boolean(ep.service_tier) && ep.tag && !zdrSet.has(ep.tag) && !isBannedQuantizationEndpoint(ep));
-	const guidance = hasNonZdrTier
-		? `\nNote: [non-ZDR] tiers (such as AI Studio flex) are disabled whenever Google ZDR is enabled — even with "Allow Safety Retention" selected. Toggle Google ZDR OFF at https://openrouter.ai/settings/privacy (and re-enforce ZDR per sensitive key via https://openrouter.ai/settings/guardrails); training stays blocked via data_collection: "deny" (blockHumanReview: true).`
-		: "";
+	const nonZdrTierTags =
+		zdrSet !== undefined
+			? eps
+					.filter((ep) => Boolean(ep.service_tier) && ep.tag && !zdrSet.has(ep.tag) && !isBannedQuantizationEndpoint(ep))
+					.map((ep) => ep.tag!)
+			: [];
+	const vendorZdrToggle = inferVendorZdrToggleLabel(modelId);
+	const guidance =
+		nonZdrTierTags.length > 0
+			? `\nNote: ${modelId}'s tiered endpoints (${nonZdrTierTags.join(", ")}) are [non-ZDR] — disabled when ${vendorZdrToggle} is enabled (even with "Allow Safety Retention"). To allow them without enabling training or human review: turn ${vendorZdrToggle} OFF at https://openrouter.ai/settings/privacy (re-enforce per key: https://openrouter.ai/settings/guardrails); pi-gear keeps data_collection: "deny".`
+			: "";
 	return `(${sourceLabel})\n${lines.join("\n")}${guidance}`;
 }
 
@@ -2323,6 +2350,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	let lastServedTier: string | undefined;
 	let activeAliasedDeployment: string | undefined;
 	let lastOrderedSwitchable: SwitchableProviderPreference | undefined;
+	let slipCause: "busy" | "zdr" = "busy";
 	let shownSpilloverToast = false;
 	let shownDriftToast = false;
 	let shownZdrPassiveNotice = false;
@@ -2334,7 +2362,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	});
 	pi.registerFlag("strict", {
 		type: "boolean",
-		description: "Strict economy/SLA lock: disallow standard-rate fallback on OpenRouter",
+		description: "Strict economy/SLA lock: disallow standard-rate fallback where the surface supports a tier lock",
 		default: false,
 	});
 	pi.registerFlag("auto-retry", {
@@ -2355,6 +2383,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				strict: strictMode,
 				retrying: isRetryingVisible(),
 				aliasedDeployment: activeAliasedDeployment,
+				slipCause,
 			}),
 		);
 	}
@@ -2537,9 +2566,12 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		});
 		updateUi(ctx);
 		if (ctx.hasUI) {
+			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
 			const label =
 				next === "normal"
-					? "● gear:normal (standard tier; fp4 banned on OpenRouter)"
+					? surface === "openrouter"
+						? "● gear:normal (standard tier; fp4 banned on OpenRouter)"
+						: "● gear:normal (standard tier)"
 					: (formatTelegraphBadge(next, undefined, {
 							strict: strictMode,
 							aliasedDeployment: activeAliasedDeployment,
@@ -2547,7 +2579,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			ctx.ui.notify(label, "info");
 			if (unlockRequested) {
 				ctx.ui.notify(
-					"🔓 Unlock armed: pre-unlock outbound encrypted reasoning will be omitted on the next turn so this session can migrate across endpoints (your saved session log stays intact; expect a one-turn cache rebuild).",
+					"Unlock armed: pre-unlock outbound encrypted reasoning will be omitted on the next turn so this session can migrate across endpoints (your saved session log stays intact; expect a one-turn cache rebuild).",
 					"info",
 				);
 			}
@@ -2563,6 +2595,13 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		const outcome = classifyServedTier(activeGear, tier, policy);
 
 		if (outcome === "slipped") {
+			const cache = surface === "openrouter" ? readGearCache(cachePath) : undefined;
+			const cachedEps = currentModel.id && cache ? cache.models[currentModel.id]?.endpoints : undefined;
+			const zdrTags = currentModel.id && cache?.zdr ? (cache.zdr.tagsByModel[currentModel.id] ?? []) : undefined;
+			const { pruned } =
+				surface === "openrouter" ? isZdrPrunedTier(activeGear, cachedEps, zdrTags) : { pruned: false };
+			slipCause = pruned ? "zdr" : "busy";
+
 			// Shipwright 5 Missed Mode 2: strict ALWAYS overrides spillover
 			if (strictMode && changed) {
 				const code = logGearIncident(
@@ -2580,15 +2619,12 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				);
 				if (ctx.hasUI) {
 					ctx.ui.notify(
-						`⛔ Strict gear:${activeGear} slipped to ${tier} on ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"}. Incident ${code} logged.`,
+						`⚠︎ Strict gear:${activeGear} slipped to ${tier} on ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"}. Incident ${code} logged.`,
 						"warning",
 					);
 				}
 			} else if (!shownSpilloverToast && ctx.hasUI) {
 				shownSpilloverToast = true;
-				const cache = readGearCache(cachePath);
-				const cachedEps = currentModel.id ? cache.models[currentModel.id]?.endpoints : undefined;
-				const zdrTags = currentModel.id && cache.zdr ? (cache.zdr.tagsByModel[currentModel.id] ?? []) : undefined;
 				ctx.ui.notify(
 					buildSpilloverToastMessage(
 						currentModel.provider,
@@ -2603,6 +2639,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			}
 		} else if (outcome === "engaged") {
 			retryArmed = false;
+			slipCause = "busy";
 		}
 		updateUi(ctx);
 	}
@@ -2629,7 +2666,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			);
 			if (ctx.hasUI) {
 				ctx.ui.notify(
-					`⚠️ Upstream response reported modelVersion "${observed}" for ${currentModel.id} (incident ${code}).`,
+					`⚠︎ Upstream response reported modelVersion "${observed}" for ${currentModel.id} (incident ${code}).`,
 					"warning",
 				);
 			}
@@ -2851,8 +2888,9 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			const config = readGearConfig(configPath);
 			if (!config.quietNotices && !config.quietZdrNotice) {
 				shownZdrPassiveNotice = true;
+				const vendorZdrToggle = inferVendorZdrToggleLabel(currentModel.id);
 				ctx.ui.notify(
-					`Note: Served by ${observedProvider} ([ZDR]) instead of switchable ${lastOrderedSwitchable.providerName} ([non-ZDR]) — typically because OpenRouter Google ZDR privacy settings are active (or temporary AI Studio fallback). This session stays on ${observedProvider} unless unlocked (/gear slow unlock). Set quietZdrNotice: true in ~/.pi/agent/gear.json to silence.`,
+					`Note: Served by ${observedProvider} [ZDR] instead of switchable ${lastOrderedSwitchable.providerName} [non-ZDR] — usually your ${vendorZdrToggle} privacy setting, or a temporary fallback. This session stays on ${observedProvider} unless you unlock: /gear slow unlock. Silence this notice: quietZdrNotice: true in ~/.pi/agent/gear.json.`,
 					"info",
 				);
 			}
@@ -2915,7 +2953,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	});
 
 	pi.registerCommand("slow", {
-		description: "Toggle 50%-off slow gear on or off for this session (optional: strict, unlock)",
+		description: "Toggle slow gear — the economy tier (typically -50%, by provider) — for this session (optional: strict, unlock)",
 		handler: async (args, ctx) => {
 			const parsed = parseGearCommandArgs(args);
 			const wantStrict = parsed.strict ?? strictMode;
@@ -2946,7 +2984,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 	pi.registerCommand("gear", {
 		description:
-			"Shift or inspect inference gear: /gear [async | slow | normal | fast | ultrafast | strict | unlock | retry | receipt [N] | status | off]",
+			"Shift or inspect inference gear: /gear [async | slow | normal | fast | ultrafast | strict | unlock | probe | receipt [N] | status | off]",
 		handler: async (args, ctx) => {
 			syncModelContext(ctx);
 			const parsed = parseGearCommandArgs(args);
@@ -2963,11 +3001,14 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			if (parsed.action === "status") {
 				const telegraph =
 					activeGear === "normal"
-						? "normal (standard · fp4 banned on OpenRouter)"
+						? surface === "openrouter"
+							? "normal (standard · fp4 banned on OpenRouter)"
+							: "normal (standard)"
 						: (formatTelegraphBadge(activeGear, lastServedTier, {
 								strict: strictMode,
 								retrying: isRetryingVisible(),
 								aliasedDeployment: activeAliasedDeployment,
+								slipCause,
 							}) ?? activeGear);
 				let msg = `Telegraph: ${telegraph}\nActive model: ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} [surface: ${surface ?? "generic"}]`;
 				if (surface === "openrouter" && currentModel.id) {
@@ -2992,6 +3033,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				}
 				retryArmed = true;
 				lastServedTier = undefined;
+				slipCause = "busy";
 				shownSpilloverToast = false;
 				const assessment = await resolveGearCapability(activeGear, currentModel.provider, currentModel.id, {
 					api: currentModel.api,
@@ -3013,7 +3055,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			if (parsed.action === "invalid") {
 				if (ctx.hasUI) {
 					ctx.ui.notify(
-						`Unknown gear "${parsed.raw}". Choose: async, slow (flex), normal, fast (priority), ultrafast, strict, unlock, retry, receipt [N], or status.`,
+						`Unknown gear "${parsed.raw}". Choose: async, slow (economy), normal, fast (priority), ultrafast, probe, receipt [N], or status.`,
 						"warning",
 					);
 				}

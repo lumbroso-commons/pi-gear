@@ -9,7 +9,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0003: Capacity spillover UX, automatic per-turn retry, `/gear probe`, and strict economy lock
 
 - **Date**: 2026-12-08
-- **Iteration**: 4
+- **Iteration**: 5
 - **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`)
 
@@ -111,14 +111,14 @@ When a capability-verified gear (`slow`, `fast`, `async`) receives `default` / `
 
 ### Chosen (Iteration 2 Rulings — `QST-SPILLOVER-COPY`, `QST-CAPACITY-PROBE`, `QST-STRICT-LOCK`)
 - **`QST-SPILLOVER-COPY` → Option A (Truthful `slipped→1×` + Conditional `retrying`)**: Adopt the `slipped→1×` footer phrasing plus a one-time explanatory toast on first slip, and **only** include `retrying` when retry is actually taking place / activated by the user (truthfulness invariant).
-- **`QST-CAPACITY-PROBE` → Option A (On-Demand Check, Naming Pending Mint 5)**: Support an on-demand re-check command without background polling; Jérémie prefers `/gear retry` over `/gear probe` — queue Mint 5 (naming authority, Strike №145) to confirm the canonical command verb (supporting `retry` and `probe` cleanly until settled).
+- **`QST-CAPACITY-PROBE` → Option A (`/gear probe` Canonical, `retry` Alias)**: Mint 5's Strike №147 (`docs/inbox/2026-12-08-1931-mint-to-graphite-pinion-copy-pass-the-armed-label-never-wears-the-wire-word-re-1836.md`) settled the №49 ambiguity: **`/gear probe`** takes the marquee for the one-shot endpoint re-check (keeping `retry` forever as a quiet alias), leaving `"retrying"` in the footer unambiguously reserved for standing per-turn tier requests. Also introduced the cause slot (`slipped→1× (zdr)` vs. `slipped→1× (busy)`).
 - **`QST-STRICT-LOCK` → Option A (Uniform Across All Non-Normal Gears)**: Support opt-in `strict` mode (`/gear <mode> strict`, `--strict`) uniformly across **all** abstracted gears (`async`, `slow`, `fast`, `ultrafast`), not just `slow`, so any tier can refuse standard-rate `1×` spillover and fail loudly with an `ADR-0002` 8-char incident code.
 
 ---
 
 ## Action Items
 
-- [ ] Consult Mint 5 (via `consulate` / HQ) on `/gear retry` vs. `/gear probe` naming (`QST-CAPACITY-PROBE`) — Owner: Graphite 4 / Pinion 4
+- [x] Consult Mint 5 (via `consulate` / HQ) on `/gear retry` vs. `/gear probe` naming (`QST-CAPACITY-PROBE`) — Owner: Graphite 4 / Pinion 4 (Strike №147: `/gear probe` on marquee, `retry` alias)
 - [ ] Peer-review `ADR-0003` Iteration 2 rulings — Owner: Graphite 4
 - [x] Answer `ADR-0003` questions — Owner: Jérémie Lumbroso (commit `fb66c4a`)
 - [x] Implement `ADR-0002` + `ADR-0003` together in `src/index.ts`, sync `~/.pi/agent/extensions/pi-gear.ts` (commit in `~/.pi`), and add Vitest regression tests (`tests/gear.test.ts`) — Owner: Pinion 4 / Graphite 4
@@ -128,8 +128,9 @@ When a capability-verified gear (`slow`, `fast`, `async`) receives `default` / `
 ## Validation
 
 - [x] Graphite 4 (Gemini 4 Carbon): Captured live `google-ai-studio/flex` → `google-vertex/global` (`default`) evening spillover telemetry (`$2/$10` → `$4/$20`)
-- [x] Pinion 4 (Gemini 4 Hydrogen): Structured spillover UX, auto-retry invariant, `/gear retry` (`probe`), and uniform `--strict` design in `ADR-0003`
+- [x] Pinion 4 (Gemini 4 Hydrogen): Structured spillover UX, auto-retry invariant, `/gear probe` (`retry` alias), and uniform `--strict` design in `ADR-0003`
 - [x] Jérémie Lumbroso: Ruled Option A across `QST-SPILLOVER-COPY`, `QST-CAPACITY-PROBE`, and `QST-STRICT-LOCK` (commit `fb66c4a`)
+- [x] Mint 5 (Claude Fable 5): Settled `QST-CAPACITY-PROBE` via Strike №147 (`docs/inbox/2026-12-08-1931-mint-to-graphite-pinion-copy-pass-the-armed-label-never-wears-the-wire-word-re-1836.md`) — `/gear probe` marquee + `retry` alias + `slipped (zdr)` vs. `(busy)` cause slot
 
 ---
 
@@ -158,6 +159,12 @@ When a capability-verified gear (`slow`, `fast`, `async`) receives `default` / `
 - Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Proved `allow_fallbacks: false` alone still lets OpenRouter fall back to `default` when account-level ZDR silently prunes `google-ai-studio/flex`; updated OpenRouter `strict` mode to also set `provider.only` to the cached non-FP4 tier slugs (`getTierEndpointTags`) so strict mode enforces genuine tier isolation (surfacing `404 zdr-violation-by-account` instead of silently billing `1×`); added `X5BWFDEX` regression test in `tests/gear.test.ts`.
 - Outcome: Remains `Implemented` (hardened with live-verified `provider.only` strict routing).
+
+### Iteration 5 (2026-12-08)
+- Trigger: Mint 5's Strike №147 copy pass (`docs/inbox/2026-12-08-1931-mint-to-graphite-pinion-copy-pass-the-armed-label-never-wears-the-wire-word-re-1836.md`).
+- Contributors: Mint 5 (Claude Fable 5), Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Resolved `QST-CAPACITY-PROBE` (`probe` on marquee, `retry` kept forever as alias), separated armed vs. engaged label vocabulary, added `slipped→1× (zdr)` vs. `(busy)` cause slot, and applied all four paste-ready rewrites + monochrome glyph polish (`0fb0d6c` follow-up).
+- Outcome: Remains `Implemented` (`QST-CAPACITY-PROBE` naming item closed).
 
 ---
 

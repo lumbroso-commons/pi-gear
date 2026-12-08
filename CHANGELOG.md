@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Strike №147 copy-editing pass (Mint 5)**:
+  - **Telegraph label doctrine**: Armed footer labels never wear the wire's word (`⚙︎ gear:slow (-50%)`, `⚡︎ gear:fast`); engaged footer labels always wear the provider's confirmed word (`· engaged (flex -50%)`, `· engaged (spot -50%)`).
+  - **`/gear probe` takes the marquee**: Promoted `/gear probe` as the canonical one-shot capacity/capability re-check verb while keeping `retry` forever as a quiet alias (disambiguating it from standing per-turn `retrying`).
+  - **Cause-specific slip & zero color emoji**: Separated `slipped→1× (zdr)` vs. `slipped→1× (busy)` in the footer, replaced remaining color emoji (`⛔`, `🔓`, `⚠️`) with crisp monochrome glyphs (`⚠︎` / plain text), generalized vendor ZDR guidance (`Google ZDR` / `OpenAI ZDR` / `Anthropic ZDR`), and conditionalized OpenRouter-only notes (`fp4 banned`) away from direct surfaces.
+
 ### Added
 - **Verifiable `/gear receipt [N]` audit readout**: Reads the active branch's session entries (`ctx.sessionManager.getBranch()`) to report session totals, current-gear totals, and the last `N` turns with exact uncached input + cached (`%`) + output token counts and sticker vs. provider-billed ratios (`0.500× · provider-verified` vs. `estimate only`).
 - **Cross-endpoint encrypted reasoning bridge & Diaeresis routing (`ADR-0005`)**:
