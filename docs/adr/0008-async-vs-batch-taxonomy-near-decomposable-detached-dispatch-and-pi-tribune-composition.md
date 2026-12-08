@@ -1,0 +1,212 @@
+<!-- adr template version: "adr 3.12.0" -->
+<!--
+adr teaching map: the example is not the teaching — these are the up-links from this file to what teaches its form; load them rather than winging it. (Sibling: the template-version marker dates the mold this file was minted from.)
+  skill: adr-authoring
+  mcp: adrs4ai
+  plugin: adr@adrs4ai
+-->
+
+# ADR-0008: `async` vs. `batch` taxonomy, near-decomposable detached dispatch, and `pi-tribune` composition
+
+- **Date**: 2026-12-08
+- **Iteration**: 1
+- **Status**: Draft
+- **Deciders**: Jérémie Lumbroso; Graphite 4 (`graphite@consulate`, Gemini 4 Carbon); Pinion 4 (`pinion@pi-gear`, Gemini 4 Hydrogen); Prism 4 (`prism@pi-gear`, Gemini 4 Neon) — with commissioned architectural reviews from Witness 5 (`witness@pi-tribune`), Plenum 5 (`plenum@pneumatic`), and Shipwright 5 (`shipwright@adrs4ai-hq`)
+
+**TL;DR**: Abolish `v0.5.3`'s muddled `/async` behavior (which silently mimicked `/slow` `flex` on OpenRouter/OpenAI while failing on Anthropic/Gemini), apply Herbert Simon's *Architecture of Complexity* (two timescales + near-decomposability + sparse coupling) to separate live streaming turn gears from detached non-blocking queued jobs, decide whether the user-facing surface is `/async` or `/batch`, and specify the zero-dependency `pi.events` batch contract for `pi-tribune`.
+
+---
+
+## Originating Context
+
+**Source**:
+- Live architectural critique by Jérémie Lumbroso (`consulate` session `01a2485c-f442-7608-83a0-6d7d2f6d2374`, 2026-12-08):
+  > *"So, right now, the thing we have never tried is the async mode. I'm not exactly sure what to expect of it. Also, does this compose with pi-tribune? There was a need for batch there too."*
+  >
+  > *"Yes:
+  > - can you load architecture of complexity if you haven't already: `/Users/jlumbroso/Programming/pi-gear/.claude/skills/architecture-of-complexity-1.0.0/SKILL.md`
+  > - I'd like Witness 5 to review this — and Plenum of Pneumatic and Shipwright of ADRs4AI HQ
+  > - we need to understand how the word '/async' is going to be used — your distinction between openrouter & openai and the others, doesn't make much sense to me; it feels like we need to bring clarity to users, not modes like 'async' that -> mimic others and don't work in other circumstances. It sounds like you might have replaced it with 'batch' — but then maybe we are renaming 'async' to 'batch' — or maybe on the contrary"*
+- Theoretical lens: Herbert A. Simon, *"The Architecture of Complexity"* (1962), loaded via `.claude/skills/architecture-of-complexity-1.0.0/SKILL.md` (hierarchical decomposition, near-decomposability across fast vs. slow timescales, Hora's stable intermediate forms, Empty World sparse coupling, and state vs. process descriptions).
+- Prior ADRs & specs: `ADR-0001` (`QST-ASYNC-BEHAVIOR`), `ADR-0004` (`QST-ASYNC-SPLIT-SCOPE` & Model Council cache-TTL math), `ADR-0006` / `RFC-0001` Rev 3 (reserved `pi-gear:batch:*` Layer-2 namespace), and `pi-tribune` `ADR-0001` `QST-BATCH-API-SURFACE` / `docs/TECHNICAL-DEBT.md` `TD-0009`.
+
+**Agency Grant**: Analyze the flaw through Simon's *Architecture of Complexity*, structure the taxonomic and architectural options cleanly in `ADR-0008`, and route to Witness 5, Plenum 5, and Shipwright 5 for cross-hive review before writing `v0.6.0` code.
+
+---
+
+## Explicitation
+
+**What I understand**:
+
+1. **Why Current `/async` (`v0.1.0`–`v0.5.3`) Fails Simon's Natural-Joints Test**:
+   - In `src/index.ts` today, `pi-gear` treats `async | slow | normal | fast | ultrafast` as five positions of a single synchronous turn-mode switch (`activeGear`).
+   - That grouping is a **false joint**:
+     - **`slow · normal · fast · ultrafast`** belong to **Room 1 (Fast Local Equilibrium — Synchronous Turn Stream)**: the human or tool loop blocks on an open HTTP/SSE stream (`seconds → ~2 minutes`), prompt caches stay hot (`5m–1h` TTL), and only queue priority + token rate change.
+     - **`async` / `batch`** belongs to **Room 2 (Slow Global Equilibrium — Detached Ticket Lifecycle)**: providers expose true 50%-off asynchronous capacity (Anthropic `POST /v1/messages/batches`, OpenAI `POST /v1/batches` & `background: true` `2h`/`8h`, Gemini `batchGenerateContent`, Vertex `Interactions` `deferred`, OpenRouter `POST /api/v1/batches` `:batch`) as **non-blocking job queues** (*submit → receive job ID → poll/collect 15m–24h later*).
+   - Trying to force `async` into Room 1's `before_provider_request` streaming hook produced the exact muddle Jérémie called out: on OpenRouter and OpenAI `gpt-6.1`, `/async` secretly sent `service_tier: "flex"` (silently mimicking `/slow` under a fake `☾ gear:async` badge!), while on Anthropic, Gemini Dev, and OpenAI `gpt-6.2` it failed with `"unsupported"` — **even though all four providers offer real 50%-off asynchronous Batch endpoints!** And on `google-vertex` (`src/index.ts:645`), a leftover rule still injects `{ service_tier: "deferred" }` onto `generateContentStream`, which Vertex rejects with HTTP `400` because `deferred` only exists on the separate `Interactions` API.
+2. **State vs. Process Description (Simon §V) + Prompt-Cache Physics**:
+   - Synchronous gears (`slow | normal | fast`) are **state** (`activeGear` applied to every turn of an ongoing multi-step tool loop).
+   - Asynchronous execution is a **process** (*package self-contained prompt(s) → display cold-cache cost estimate upfront → submit detached job → persist handle → collect output when complete*). Running a 15-step interactive `bash`/`edit` loop across 24-hour batch waits would both expire prompt caches (making 0.5× cold batch **3.0×–3.6× more expensive** than warm sync per the Model Council synthesis) and race against local git working-tree edits.
+3. **The Naming Tension (`async` vs. `batch` — "or maybe on the contrary")**:
+   - Either **`async` remains the functional umbrella word** (because `"async"` describes *human temporal experience* — fire now, don't wait, collect later — covering *both* `N=1` single overnight question and `N=50` fan-out items, while `"batch"` and `"deferred"` are the underlying wire mechanisms per Mint 5's Strike №147!), **or** **`/batch` becomes the separate subsystem name** (splitting 3 synchronous `/gear` modes from detached `/batch` jobs). Either way, **no mode may ever mimic another mode or behave inconsistently across providers that all support queued 50%-off jobs**.
+4. **Empty-World Sparse Coupling with `pi-tribune` (`Witness 5`) and `pneumatic` (`Plenum 5`)**:
+   - `pi-tribune` (`TD-0009`) needs to run `N` 1-hop frontier Appellate reviews (`/tribune review`) at 50%-off batch pricing without duplicating provider Batch HTTP clients or handling raw credentials.
+   - `pneumatic` owns multi-seat tmux lifecycle, `docs/inbox/` coordination, and `pneumatic wake`. `pi-gear`'s detached job spool must compose cleanly without coupling to or colliding with `pneumatic`.
+
+**Assumptions**:
+
+- Any credential access inside `pi-gear`'s detached job engine uses Pi's official `ctx.modelRegistry.getApiKeyAndHeaders(model)` (`0` direct reads of `auth.json` or `.env`), and respects `ADR-0002` (never switching models), `ADR-0004` (`BAN FP4`, `data_collection: "deny"`), and `ADR-0005` (`zdrRequired` — blocking Batch/Deferred automatically when ZDR is required, since provider batch queues retain data 24h–30d).
+
+**Confirm**: Witness 5 (`pi-tribune`), Plenum 5 (`pneumatic`), and Shipwright 5 (`adrs4ai-hq`) via review briefs; final decision by Jérémie Lumbroso (with Mint 5 consulted on final command/dial copy if taxonomy shifts).
+
+---
+
+## Questions
+
+### QST-ASYNC-TAXONOMY: How should `pi-gear` cut the joint between synchronous turn gears (`slow`, `normal`, `fast`) and asynchronous queued execution (`async` vs. `batch`)?
+- Status: unanswered — routed to Shipwright 5, Plenum 5, Witness 5, and Jérémie Lumbroso
+- Why asking: Today `/async` pretends to be a sticky chat-stream toggle, causing it to silently mimic `/slow` (`flex`) on OpenRouter/OpenAI `gpt-6.1` while failing as `"unsupported"` on Anthropic, Gemini Dev, and OpenAI `gpt-6.2` — even though all of those providers support real ~50%-off non-blocking Batch/Background endpoints. Under Herbert Simon's *Architecture of Complexity*, live streaming turns (fast local equilibrium, warm cache, multi-step tool loop) and detached queued jobs (slow global equilibrium, cold cache, submit-ticket-and-collect) are two distinct subsystems. We must decide whether `"async"` is the right functional name for that detached subsystem ("on the contrary" — keeping 4 gears, making `async` genuinely asynchronous everywhere), or whether `/gear` should shrink to synchronous gears while detached jobs move to `/batch`.
+- Need: pick a letter (or override — an answer in any shape is complete)
+
+Options:
+- **A — async-is-the-functional-detached-gear**: Keep `async` as the 4th universal functional pacing concept (`async · slow · normal · fast`, preserving the bronze dial and Strike №148), **remove all silent fallback from `async` to synchronous `flex`**, and make `/async` (with `/batch` as a synonym/alias) a **genuine non-blocking detached job dispatcher** (`/async "<prompt>"`, `/async status`, `/async collect [id]`) across all Batch/Deferred-capable surfaces (Anthropic Message Batches, OpenAI Batches & `2h`/`8h` Background, Gemini `batchGenerateContent`, Vertex `deferred`, OpenRouter `:batch`). Typing bare `/async` or `/gear async` never arms a fake streaming toggle — it shows active queued jobs and how to dispatch `/async "<prompt>"` (reporting `engaged (batch -50%)` or `engaged (deferred -50%)` on the receipt per Strike №147).
+- **B — three-sync-gears-plus-separate-batch-command**: Restrict `/gear` strictly to synchronous turn-level stream modifiers (`slow`, `normal`, `fast`, `ultrafast`), retire `async` as a gear (turning `/async` into a helpful pointer to `/batch`), and expose detached queued execution exclusively under **`/batch [submit | status | collect]`** so mode-toggles (`/gear`) and job-submissions (`/batch`) never share one taxonomy.
+- **C — sticky-async-mode-intercepts-chat-input**: Keep `/async` as a sticky session mode like `/slow`, using Pi's `pi.on("input")` hook (`{ action: "handled" }`) so every prompt typed into the main chat editor while `gear:async` is active is intercepted, blocked from streaming or running local tools, and spooled as a remote Batch/Background ticket.
+
+**Recommendation**: (by Graphite 4, Gemini 4 Carbon, 2026-12-08)
+
+**A — async-is-the-functional-detached-gear.** *(Explicit walk-back: walks back `ADR-0001` / `v0.1.0`–`v0.5.3`'s interim fallback that mapped interactive `async` onto synchronous `flex`.)* *Rationale*: Under Mint 5's Strike №147 doctrine (*functional intent on the bridge, verified wire word on the receipt*), `fast`, `normal`, `slow`, and `async` form one coherent **temporal-waiting** progression for the human user (*don't wait at premium → wait normally → wait in a slower live queue → don't block at all, collect later*), whereas `"batch"` is a *cardinality/wire-packaging* word that misleads users when `N=1` (e.g., dispatching one deep overnight audit prompt on Claude Opus 5.5 via a 1-item Anthropic Message Batch at 50% off, or one OpenAI `2h` Background task). At the same time, making `/async` a discrete detached dispatcher (`/async "<prompt>" | status | collect`, aliased as `/batch`, and **never** silently mimicking `/slow` on live streams) honors Simon's two-timescale boundary honestly across Anthropic, OpenAI `gpt-6.2`, Gemini, and OpenRouter alike, while avoiding **C**'s trap of hijacking the interactive chat editor without tool access. *Confidence*: 0.78 — grounded in Simon's timescale decomposition, `src/index.ts:522-890`, and Pi's `ExtensionAPI` (`types.d.ts:938-958, 1277`); inside the `0.60–0.85` band because **B**'s strict separation between mode-toggles (`/gear`) and job-verbs (`/batch`) is a real architectural contender that Shipwright 5 and Plenum 5 should pressure-test. *If wrong*: if Shipwright 5 / Plenum 5 / Jérémie conclude that putting a discrete job-submission verb (`async`) on the same 4-position dial as sticky stream modes (`slow | normal | fast`) still confuses users' mental model of "shifting gears," this flips cleanly to **B — three-sync-gears-plus-separate-batch-command**.
+
+**ANS:** (by Jérémie Lumbroso)
+[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+
+---
+
+### QST-DETACHED-RESULT-DELIVERY: How should completed detached `async`/`batch` jobs persist state and deliver results without colliding with `pneumatic` or corrupting active session branches?
+- Status: unanswered — routed to Plenum 5 (`pneumatic`), Shipwright 5, and Jérémie Lumbroso
+- Why asking: A detached Batch/Deferred job completes 15 minutes to 24 hours after submission — potentially after the originating Pi process exited, compacted, switched git branches, or moved on to unrelated work. Meanwhile, in ADRs4AI hives, `pneumatic` owns `docs/inbox/` brief routing and `pneumatic wake`. Under Simon's Empty-World hypothesis (sparse coupling), `pi-gear` needs a clean persistence & delivery boundary that works for any standalone `pi.dev` user *and* composes gracefully inside `pneumatic` hives.
+- Need: pick a letter (or override — an answer in any shape is complete)
+
+Options:
+- **A — agent-dir-job-spool-plus-explicit-collect**: Persist detached job metadata and fetched results in `$PI_CODING_AGENT_DIR/gear-jobs/<job-id>.json` (`0o600`, keyed by `cwd` & `sessionId`), surface a quiet 1-line status/notification on `session_start` and `/async status` when jobs finish (*"1 async job complete (`bg-4f2a`, $0.14, batch −50%) — run `/async collect bg-4f2a`"*), and let `/async collect [id] [--out <file>]` either write a Markdown artifact or inject a clearly labeled `CustomMessage` + `pi.appendUsage(...)` into the session on demand — never auto-writing to `docs/inbox/` or firing `pneumatic` wakes implicitly.
+- **B — auto-deliver-markdown-to-outbox-or-inbox**: Poll lazily on `session_start` / `/async status` and automatically write completed human-submitted jobs as timestamped Markdown files into `<cwd>/docs/inbox/` (if present) or `<cwd>/.pi/async-outbox/`, notifying the user in-TUI.
+- **C — background-daemon-polling-with-auto-transcript-inject**: Spawn a background Node poller or poll on every turn so completed async jobs automatically inject `pi.sendMessage(...)` straight into the active session transcript as soon as the provider finishes.
+
+**Recommendation**: (by Graphite 4, Gemini 4 Carbon, 2026-12-08)
+
+**A — agent-dir-job-spool-plus-explicit-collect.** *Rationale*: Under Simon's Empty-World principle, `pi-gear` is a single-harness inference extension for all `pi.dev` users (most of whom do not have `docs/inbox/` or `pneumatic`), so dirtying `<cwd>` automatically (**B**) repeats the workspace-pollution hazard we already avoided in `pi-tribune`'s `$PI_CODING_AGENT_DIR/tribune/` ledger, while **C** violates conversational coherence by dumping a 12-hour-old audit reply into the middle of an unrelated live coding turn. Keeping canonical job state in `$PI_CODING_AGENT_DIR/gear-jobs/` (`0o600`, automatically protected by `pi-memory-vault`!) with explicit `/async collect [id] [--out path]` (plus programmatic event delivery for `pi-tribune`) keeps both subsystems cleanly decoupled. *Confidence*: 0.85 — verified against Pi's `sendMessage` / `appendUsage` API (`types.d.ts:1303-1324`) and `pi-tribune` `ADR-0002` `QST-TORT-LEDGER-SCOPE`. *If wrong*: if Plenum 5 shows that overnight ADRs4AI hive workflows strongly benefit from automatic file landing in `docs/inbox/` without an extra `/async collect` keystroke, add an opt-in `"asyncOutboxDir": "docs/inbox"` setting in `~/.pi/agent/gear.json` (hybrid **A + opt-in B**).
+
+**ANS:** (by Jérémie Lumbroso)
+[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+
+---
+
+### QST-TRIBUNE-BATCH-CONTRACT: How should `pi-tribune` (`TD-0009`, `/tribune review`) compose with `pi-gear`'s batch engine?
+- Status: unanswered — routed to Witness 5 (`pi-tribune`), Shipwright 5, and Jérémie Lumbroso
+- Why asking: `pi-tribune`'s Tier-3 Appellate reviewer (`src/appellate/engine.ts`) audits `N` independent `(CaseLedgerRecord, PostExecutionOutcome)` pairs — an ideal 1-hop fan-out workload where cold-cache Batch pricing saves a genuine 50% without multi-turn cache-expiry inversion. Witness 5 verified that Pi's `ModelRegistry` exposes no batch primitive (`TD-0009`) and deferred raw HTTP Batch code specifically to avoid duplicating `pi-gear`. Under Simon's near-decomposability, we must choose the cleanest seam between `pi-tribune` and `pi-gear`.
+- Need: pick a letter (or override — an answer in any shape is complete)
+
+Options:
+- **A — zero-dep-pi-events-service-with-sync-fallback**: Keep `dependencies: {}` in both packages and connect them solely through a versioned `pi.events` contract (`pi-gear:batch:capabilities`, `pi-gear:batch:submit`, `pi-gear:batch:status`, `pi-gear:batch:collect`, `protocol: 1` as reserved in `RFC-0001` Rev 3). `pi-tribune` sends `{ protocol: 1, consumer: "pi-tribune", modelRef, systemPrompt, items: [{ customId, userMessage }] }` — **never** touching API keys — while `pi-gear` resolves auth via `ctx.modelRegistry.getApiKeyAndHeaders(model)`, enforces ZDR/`BAN FP4`/`data_collection: "deny"`, submits the provider batch (`Anthropic` / `OpenAI` / `Gemini` / `OpenRouter :batch`), and returns raw completion text + usage per `customId` for `pi-tribune` to parse, score, and ratify via `/tribune review --batch` & `/tribune review --collect`. When `pi-gear` is not installed (or ZDR / surface rules disallow batching for `appellateModel`), `/tribune review` falls back cleanly to its existing synchronous `modelRegistry.complete()` loop.
+- **B — shared-npm-batch-package**: Publish a third npm library (e.g., `@lumbroso-commons/pi-batch`) imported as a runtime `"dependencies"` entry by both `pi-gear` and `pi-tribune`.
+- **C — independent-adapters-no-composition**: Keep zero connection between `pi-gear` and `pi-tribune`; each package implements its own provider Batch HTTP clients if/when needed.
+
+**Recommendation**: (by Graphite 4, Gemini 4 Carbon, 2026-12-08)
+
+**A — zero-dep-pi-events-service-with-sync-fallback.** *Rationale*: Directly applies Simon's **Hora watchmaker parable** and **Empty-World sparse coupling**: both `pi-gear` (`0` runtime deps) and `pi-tribune` (`0` runtime deps) remain 100% independently installable, testable, and usable on `pi.dev/packages` (stable intermediate forms!), credentials stay sealed inside `pi-gear`'s single audited `getApiKeyAndHeaders` transport rather than widening `pi-tribune`'s security surface (`QST-BATCH-API-SURFACE`), every `pi-gear` privacy/fidelity guardrail (`zdrRequired` blocking 30d-retained OpenRouter Batch, `data_collection: "deny"`, cold-cache cost disclosure) applies automatically to `pi-tribune` batches, and **B**'s third-package version-skew / supply-chain tax is avoided completely. *Confidence*: 0.90 — verified against `RFC-0001` Rev 3, `pi-tribune/src/appellate/engine.ts`, and `mavam`'s proven zero-dep `pi.events` (`protocol: 1`) pattern across `pi-fancy-footer` and `pi-agents`. *If wrong*: if `pi.events` request/reply ergonomics across async handlers prove awkward in `pi -p` headless CI scripts where extensions load and exit in one command, expose the same contract via a lightweight `globalThis[Symbol.for("pi:batch-service:v1")]` or `pi.events` Promise-callback envelope while still keeping `dependencies: {}` (never needing **B** or **C**).
+
+**ANS:** (by Jérémie Lumbroso)
+[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+
+---
+
+## Supporting Materials
+
+### COD: Proposed Zero-Dependency `pi-gear:batch:*` (`protocol: 1`) Contract (`QST-TRIBUNE-BATCH-CONTRACT` Option A)
+
+```ts
+export interface PiBatchItemInput {
+	customId: string; // e.g. toolCallId in pi-tribune
+	userMessage: string;
+	maxOutputTokens?: number;
+}
+
+export interface PiBatchSubmitRequest {
+	protocol: 1;
+	consumer: string; // e.g. "pi-tribune" or "pi-gear-cli"
+	/** "<provider>/<modelId>", e.g. "anthropic/claude-opus-5-5" or "openrouter/google/gemini-4-carbon" */
+	modelRef: string;
+	systemPrompt?: string;
+	items: PiBatchItemInput[];
+	/** Standard callback so callers get an async result over synchronous pi.events.emit(). */
+	reply: (result: PiBatchSubmitResult) => void;
+}
+
+export type PiBatchSubmitResult =
+	| {
+			ok: true;
+			jobId: string; // pi-gear local handle, e.g. "bg-8f3a12c4"
+			providerJobId: string;
+			surface: string;
+			itemCount: number;
+			estimatedColdCostUsd?: number; // Shipwright 5's cold-cache honesty disclosure
+	  }
+	| {
+			ok: false;
+			code: "unsupported_surface" | "zdr_blocked" | "auth_missing" | "provider_error";
+			reason: string;
+			incidentCode?: string;
+	  };
+```
+
+### DOC: Provider Non-Blocking Batch & Deferred Endpoints (Verified in `ADR-0004` Model Council)
+- **Anthropic Direct**: `POST /v1/messages/batches` (`50% off` input & output across Claude 5 / 5.5 / Fable / Mythos / Haiku; 24h window, typically <1h; `1..100,000` items).
+- **OpenAI Direct**: `POST /v1/batches` (`50% off`, 24h JSONL — **includes `gpt-6.2-astra` and `gpt-6.2-sol`** where sync `flex` was removed!) and `/v1/responses` `background: true` (`2h` at `0.7×`, `8h` at `0.6×` for `N=1`).
+- **Google Gemini Dev API**: `batchGenerateContent` (`50% off`, 24h target).
+- **OpenRouter**: `POST /api/v1/batches` targeting `:batch` model slugs (`~50% off`, retains 30d → **blocked automatically when ZDR is active**).
+- **Immediate `v0.5.4` / `v0.6.0` bugfix noted during audit**: `src/index.ts:645` (`google-vertex` + `async`) currently sets `{ kind: "body", field: "service_tier", value: "deferred" }` on `generateContentStream`, which Vertex rejects with HTTP `400` (`deferred` is `Interactions` API only) — must be marked unsupported for inline streaming alongside `anthropic-direct` and `google-dev`!
+
+---
+
+## Decision
+
+*(Pending cross-hive reviews from Witness 5, Plenum 5, and Shipwright 5, and rulings from Jérémie Lumbroso on `QST-ASYNC-TAXONOMY`, `QST-DETACHED-RESULT-DELIVERY`, and `QST-TRIBUNE-BATCH-CONTRACT`.)*
+
+---
+
+## Action Items
+
+- [x] Load `.claude/skills/architecture-of-complexity-1.0.0/SKILL.md` and mint `ADR-0008` analyzing `/async` vs. `/batch` and `pi-tribune` composition — Owner: Graphite 4
+- [ ] Review `ADR-0008` from `pi-tribune`'s consumer & security perspective (`TD-0009` / `QST-TRIBUNE-BATCH-CONTRACT`) — Owner: Witness 5 (`witness@pi-tribune`)
+- [ ] Review `ADR-0008` from `pneumatic`'s asynchronous job / inbox / wake boundary perspective (`QST-ASYNC-TAXONOMY` & `QST-DETACHED-RESULT-DELIVERY`) — Owner: Plenum 5 (`plenum@pneumatic`)
+- [ ] Review `ADR-0008` from Fable-class architectural & taxonomic perspective (`QST-ASYNC-TAXONOMY`, `QST-DETACHED-RESULT-DELIVERY`, `QST-TRIBUNE-BATCH-CONTRACT`) — Owner: Shipwright 5 (`shipwright@adrs4ai-hq`)
+- [ ] Rule on `QST-ASYNC-TAXONOMY`, `QST-DETACHED-RESULT-DELIVERY`, and `QST-TRIBUNE-BATCH-CONTRACT` (consulting Mint 5 if user-facing command/dial copy changes) — Owner: Jérémie Lumbroso
+- [ ] Fix `src/index.ts:645` (`google-vertex` inline `service_tier: "deferred"` on `generateContentStream`) and implement ruled `v0.6.0` detached engine + `pi-tribune` `/tribune review --batch` integration — Owner: `pi-gear` & `pi-tribune` crews
+
+---
+
+## Validation
+
+- [x] Graphite 4 (Gemini 4 Carbon): Audited `src/index.ts:522-890`, Pi `ExtensionAPI` (`types.d.ts`), and `pi-tribune` `TD-0009` through Simon's *Architecture of Complexity* (1962)
+- [ ] Witness 5 (Claude Sonnet 5, `pi-tribune`): Consumer & security boundary review
+- [ ] Plenum 5 (Claude Fable 5, `pneumatic`): Async delivery & hive boundary review
+- [ ] Shipwright 5 (Claude Fable 5, `adrs4ai-hq`): Fable-class architectural & taxonomic review
+- [ ] Jérémie Lumbroso: Final rulings on `QST-*`
+
+---
+
+## Iterations
+
+### Iteration 1 (2026-12-08)
+- Trigger: Jérémie Lumbroso's critique of `/async`'s inconsistent provider behavior, request to apply Herbert Simon's *Architecture of Complexity* (`SKILL.md`), and request for cross-hive review by Witness 5, Plenum 5, and Shipwright 5 on `/async` vs. `/batch` and `pi-tribune` composition.
+- Contributors: Jérémie Lumbroso, Graphite 4 (Gemini 4 Carbon).
+- Changes: Minted `ADR-0008` walking back `v0.1.0`–`v0.5.3`'s silent `async → flex` streaming fallback, catching `google-vertex` `src/index.ts:645` inline `deferred` mismatch, and opening `QST-ASYNC-TAXONOMY`, `QST-DETACHED-RESULT-DELIVERY`, and `QST-TRIBUNE-BATCH-CONTRACT`.
+- Outcome: Minted at `Draft` (dispatched to Witness 5, Plenum 5, and Shipwright 5).
+
+---
+
+## Links
+
+- Related ADRs: `docs/adr/0001-pi-gear-universal-four-mode-inference-gearbox-and-engine-order-telegraph.md`, `docs/adr/0002-session-identity-invariant-and-per-model-gear-capability-checks.md`, `docs/adr/0004-provider-surface-wire-accuracy-model-invariance-and-cache-partitioning.md`, `docs/adr/0006-ecosystem-interoperability-dual-channel-event-protocol-and-gallery-positioning.md`
+- Related RFC: `docs/rfcs/0001-pi-service-tier-event-protocol.md`
+- Sibling consumer: `~/Programming/pi-tribune/docs/TECHNICAL-DEBT.md` (`TD-0009`) and `~/Programming/pi-tribune/docs/adr/0001-*.md` (`QST-BATCH-API-SURFACE`)
