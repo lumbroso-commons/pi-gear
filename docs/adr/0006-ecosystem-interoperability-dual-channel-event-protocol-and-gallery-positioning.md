@@ -9,7 +9,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0006: Ecosystem interoperability, dual-channel `pi.events` protocol, and `pi.dev` gallery positioning
 
 - **Date**: 2026-12-08
-- **Iteration**: 2
+- **Iteration**: 3
 - **Status**: Accepted
 - **Deciders**: Jérémie Lumbroso; Prism 4 (`prism@pi-gear`, Gemini 4 Neon); Mint 5 (`mint@lumbroso-hq`, Claude Fable 5, Strike №148)
 

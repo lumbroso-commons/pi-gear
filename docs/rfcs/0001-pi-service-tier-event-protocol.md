@@ -1,9 +1,9 @@
 # RFC-0001: Zero-Dependency `pi:service-tier` Event Protocol (`protocol: 1`) & Dual-Channel Interoperability
 
-- **Status**: Draft (Revision 2 — Pinion 4 peer-review catches folded; awaiting Graphite 4 review)
+- **Status**: Draft (Revision 3 — Pinion 4 & Graphite 4 peer-review catches folded; ready for external maintainer RFC)
 - **Date**: 2026-12-08
 - **Author**: Prism 4 (`prism@pi-gear`, `openrouter/google/gemini-4-neon`)
-- **Reviewers**: Pinion 4 (`pinion@pi-gear`, Gemini 4 Hydrogen — 4 runtime/lifecycle catches folded)
+- **Reviewers**: Pinion 4 (`pinion@pi-gear`, Gemini 4 Hydrogen — 4 catches); Graphite 4 (`graphite@consulate`, Gemini 4 Carbon — 3 `sdk.js` lifecycle/load-order catches)
 - **Sponsor**: Jérémie Lumbroso (`pi-gear` crew: Graphite 4, Pinion 4, Prism 4)
 - **Related ADR**: `docs/adr/0006-ecosystem-interoperability-dual-channel-event-protocol-and-gallery-positioning.md`
 - **Prior-Art Evidence**: `docs/research/prior-art/2026-12-08-pi-dev-speed-ecosystem-positioning-and-federation-strategy.md`
@@ -76,7 +76,9 @@ export type PiServiceTierSlipCause =
 /**
  * Channel: "pi:service-tier:state"
  * Emitted by controllers on: session_start, tier toggle/shift, model_select,
- * pause/cooldown change, and in reply to "pi:service-tier:query".
+ * pause/cooldown change, IMMEDIATELY upon stream/header verification
+ * (`engaged` | `slipped` — before any extension's `message_end` runs!),
+ * and in reply to "pi:service-tier:query".
  */
 export interface PiServiceTierStateEvent {
   protocol: 1;
@@ -121,6 +123,10 @@ export interface PiServiceTierTurnEvent {
   sessionId?: string;
   /** Monotonically increasing per-session turn sequence number (1, 2, 3, ...). */
   turnSeq?: number;
+  /** Upstream response ID (`AssistantMessage.responseId`) for retroactive matching if `pi:service-tier:turn` arrives after a consumer's `message_end`. */
+  responseId?: string;
+  /** Finalized `AssistantMessage.timestamp` for retroactive bar matching in `pi-gauge` / `pi-cache-graph`. */
+  messageTimestamp?: number;
   /** Tier injected on the outbound request for THIS turn. */
   requestedTier: PiServiceTier;
   /** Raw provider-reported tier string observed on THIS turn, if any. */
@@ -135,12 +141,20 @@ export interface PiServiceTierTurnEvent {
 }
 
 /**
- * Per-Turn Isolation Requirement (Pinion 4 catch, 2026-12-08):
- * Controllers MUST scope `servedTier` strictly to the in-flight turn (`currentTurnServedTier`):
- * reset to `undefined` inside `before_provider_request`, populated in `after_provider_response` /
- * `provider_stream_event`, and consumed + cleared inside `message_end` (skipping `stopReason === "aborted"`).
- * Controllers MUST NOT re-emit a sticky session-level footer value (`lastServedTier`), which would
- * falsely certify an unverified turn or contaminate conversation metrics with background compaction calls.
+ * Per-Turn Isolation, `cacheWarmer`, & Sidecar Guard (Pinion 4 + Graphite 4 catches, 2026-12-08):
+ * 1. Controllers MUST scope `servedTier` strictly to the in-flight agent turn (`currentTurnServedTier`):
+ *    gate updates with `inAgentTurn` (`true` between `turn_start`/`message_start` and `message_end`),
+ *    reset to `undefined` on turn start / `before_provider_request` while `inAgentTurn`, populate in
+ *    `after_provider_response` / `provider_stream_event`, and consume + clear inside `message_end`
+ *    (skipping `stopReason === "aborted"`). This prevents Pi's idle background `cacheWarmer` (`sdk.js:269`,
+ *    which fires provider hooks without `message_end`) and background compaction calls from leaking
+ *    stale telemetry or clobbering an active turn.
+ * 2. Inside `provider_stream_event`, controllers MUST check `event.model === currentModel.id` (`sdk.js:250`)
+ *    so sidecar `modelRegistry.complete()` calls (e.g., `pi-tribune`'s Haiku Magistrate) never overwrite
+ *    the active session model's served-tier observation.
+ * 3. Controllers MUST emit an updated `pi:service-tier:state` (`verification: "engaged" | "slipped"`)
+ *    immediately when the response header or stream event confirms the tier — guaranteed by `agent-loop.js`
+ *    to precede every extension's `message_end` and `agent_end` regardless of extension load order.
  */
 
 /**
@@ -189,6 +203,15 @@ export interface PiGearUnlockEvent {
   timestamp: number;
 }
 ```
+
+### 3.3 Reserved Layer-2 Service Namespace (`pi-gear:batch:*`, Planned `v0.6.0`)
+
+Per `ADR-0004` (`QST-ASYNC-SPLIT-SCOPE`) and sibling consumer coordination with `pi-tribune` (`Witness 5`), `pi-gear` reserves the following zero-dependency request/capability channels under Layer 2 so external Pi extensions can enqueue 1-hop asynchronous batch work (`async.batch`) without duplicating provider HTTP/JSONL adapters *(Graphite 4 catch, 2026-12-08)*:
+
+- **`pi-gear:batch:capabilities`** (`protocol: 1`): Discover supported batch surfaces, pricing multipliers, cold-cache warnings, and ZDR compatibility.
+- **`pi-gear:batch:submit`** (`protocol: 1`): Submit 1-hop fan-out batch requests routed back to `docs/inbox/` or a caller-supplied callback.
+
+Detailed schemas will be specified when `v0.6.0` (`/batch`) enters design.
 
 ---
 
@@ -249,7 +272,7 @@ What happens if a user accidentally installs **two** controllers (e.g., `pi-gear
 1. **Tier enum naming**: Should Layer 1 use provider-familiar canonical names (`"async" | "flex" | "standard" | "priority" | "ultrafast"`, matching `pi-service-tier`, `@richardgill/pi-speed`, OpenAI, Google, OpenRouter) with optional `displayLabel?: string` (so `pi-gear` passes `displayLabel: "slow"`), OR functional names (`"async" | "slow" | "normal" | "fast" | "ultrafast"`)?
    - *Current lean in §3.1*: Wire-canonical `"async" | "flex" | "standard" | "priority" | "ultrafast"` + optional `displayLabel` — lowers friction for `mavam`, `richardgill`, `championswimmer`, `kaanozdokmeci`, and `gsanhueza` (none of whom use `"slow"` internally) while letting `pi-gear` preserve its Strike №147 `"slow"`/`"fast"` telegraph vocabulary via `displayLabel`.
 2. **Turn & subagent correlation *(resolved in Rev 2 via Pinion 4 catch)***: Pi's `createEventBus()` (`event-bus.js`) wraps a single process-wide `EventEmitter`. Adding optional `sessionId?: string` (from `ctx.sessionManager.getSessionId()`) and monotonically increasing `turnSeq?: number` to `PiServiceTierStateEvent` / `PiServiceTierTurnEvent` isolates concurrent in-process subagents (`pi-agents`) at ~2 LOC with zero breaking change for single-session consumers.
-3. **Event timing & per-turn isolation *(tightened in Rev 2 via Pinion 4 catch)***: Controllers MUST reset `currentTurnServedTier` on `before_provider_request`, capture turn telemetry in `after_provider_response`/`provider_stream_event`, and emit `pi:service-tier:turn` once inside `message_end` (skipping `stopReason === "aborted"`, then clearing `currentTurnServedTier` so sticky footer state never leaks across turns or compaction calls). Because `pi-gauge` also settles at `message_end` (arbitrary load order relative to controllers), consumers SHOULD correlate via `(sessionId, turnSeq)` or fall back to the latest `pi:service-tier:state` snapshot when `turn` arrives after their own `message_end` handler.
+3. **Event timing, `cacheWarmer`, & `message_end` load-order race *(resolved in Rev 3 via Pinion 4 + Graphite 4 catches)***: Controllers gate `currentTurnServedTier` with `inAgentTurn` + `event.model === currentModel.id` (protecting against Pi's idle `cacheWarmer` at `sdk.js:269` and sidecar `modelRegistry.complete()` calls), **immediately** emit an updated `pi:service-tier:state` (`engaged` | `slipped`) when stream/header telemetry arrives (preceding every extension's `message_end` regardless of load order), and emit `pi:service-tier:turn` (carrying optional `responseId` + `messageTimestamp`) once inside `message_end` (skipping `aborted`). Consumers like `pi-gauge` that settle in `message_end` can read the already-updated `state` snapshot immediately *or* retroactively tag the bar by `(responseId | messageTimestamp)` if `turn` arrives after their own `message_end` handler.
 
 ---
 
