@@ -50,7 +50,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 ## Questions
 
 ### QST-ENCRYPTED-REASONING-BRIDGE: Should `pi-gear` allow migrating an existing session across incompatible OpenRouter encrypted-reasoning endpoints by stripping outbound `reasoning_details`?
-- Status: unanswered
+- Status: answered
 - Why asking: Right now, any OpenRouter session that ran Turn 1 on `google-vertex/global` cannot switch mid-session to `google-ai-studio/flex` because OpenRouter sees `reasoning_details` bound to Vertex (`400 Filter by Encrypted Payload Endpoint`). Our live probe proved stripping outbound `reasoning_details` from `payload.messages` lets the session continue on `google-ai-studio/flex` (`200 OK`, 50% off) while leaving `$PI_SESSION_FILE` intact — at the cost of a one-turn cache rebuild and dropping encrypted thought continuity for pre-switch turns.
 - Need: pick a letter (or override — any shape answers)
 
@@ -64,12 +64,12 @@ Options:
 **A — opt-in-unlock-command-and-config.** *Rationale*: Stripping encrypted reasoning drops continuation state (including OpenRouter deferred-tool state if ever active) and triggers a full prompt-cache rebuild (`$0.69+` on 450k tokens), so doing it silently/automatically (**B**) could surprise users or break active tool-use continuations, whereas an explicit `/gear unlock` (or guided prompt right inside the `400` notice!) gives full power to migrate a long session onto `flex` intentionally while preserving `$PI_SESSION_FILE` intact. *Confidence*: 0.87 — grounded in live probe `d1c8f32` and Anthropic/Gemini/OpenRouter tool-continuation docs. *If wrong*: if users running `/slow strict` almost always want mid-session migration to "just work" without typing a second command (`unlock`), this flips to **B** (gated so it only strips completed turns and never strips mid-tool-loop).
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, absolutely, Option A: This is an opportunity to explain precisely to the human user the side-effects of this operation, and let them object to it. We are doing the opposite of what Google is doing: Whereas Google is doing a three-card monty to make everything impossible to figure out, part of our contribution is educational, we are trying to put epistemic order in these concepts. So the "encryption unlocking" feature is useful, and appropriate, and by surfacing its existence we are both equipping the human user with a feature and with knowledge. This is a great recommendation, Pinion 4 — I want to note how deeply pleased I've been to work with the first Gemini 4 Hydrogen seat of this constellation.
 
 ---
 
 ### QST-SWITCHABLE-PROVIDER-ORDER: Should `pi-gear` help keep new sessions switchable (e.g., preferring `google-ai-studio` over `google-vertex/global` on `normal`) when ZDR is not required?
-- Status: unanswered
+- Status: answered
 - Why asking: Live Test C (`d1c8f32`) proved `google-ai-studio` (`standard`), `google-ai-studio/flex` (`slow`), and `google-ai-studio/priority` (`fast`) share one encrypted-reasoning domain (`200 OK` without stripping). However, OpenRouter defaults `normal` on Gemini 4 to `google-vertex/global`, which immediately pins the session away from AI Studio `flex`! At the same time, unconditionally ordering `google-ai-studio` first would surprise users who still keep Google ZDR enabled.
 - Need: pick a letter (or override — any shape answers)
 
@@ -83,7 +83,17 @@ Options:
 **A — opt-in-switchable-mode-plus-status-guidance.** *Rationale*: Respects ZDR-by-default users without surprise while letting any user who turned Google ZDR off opt into `"preferSwitchableFamily": true` (or `--switchable`) once in `~/.pi/agent/gear.json` so every future session starts in `google-ai-studio` and shifts `normal ↔ slow ↔ fast` effortlessly. *Confidence*: 0.88 — verified by Test C (`d1c8f32`) and OpenRouter `provider.order` semantics. *If wrong*: if we probe/confirm account ZDR status reliably and users expect seamless mid-session shifting out of the box without touching `gear.json`, this flips to **B**.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+This is a tough one! I appreciate your respect of consent. I'm tempted by Option B, because I think part of the problem is that "ZDR" is the only identifiable term from the perspective of the human end-user; but as such, as you can see, companies are trying very hard to fight it. They are doing so by imposing extreme conditions on ZDR endpoints to encourage people to switch out of it; they are also making it sound like either you have ZDR or you give up control of your data — while in practice, as we've seen, there's a lot many more tiers. I switched on ZDR because I was working with confidential information in another project, however my default need is to avoid my data being **trained on**, first and foremost, and to avoid my data being **reviewed by humans** as much as possible (within the limits of requirements for dual-use). I think `pi-gear` can support the human user by helping them get what they need as opposed to what they (think they) want. So what this means is:
+- Option B;
+- we should detect whether ZDR is turned on in the platform (whether that's OpenRouter or another), and if so, we should adhere strictly to it (obviously, since we can't do otherwise);
+- we should also have our own "zdrRequired" setting (which I think we already have) that would make use adhere to ZDR even if it's not enforced on the provider's side.
+
+When `pi-gear` is activated, it detects the current model, detects the capabilities (i.e., are there batch/slow/fast tiers of the same weights available?), detects the human user's requirements (whether ZDR, or some other granular requirement), then:
+- by default, if it can auto-switch without side-effects it does so;
+- if it can't auto-switch because of settings, it says so, and invites a change;
+- the message can be turned off so the user doesn't ever see it.
+
+The promise of `pi-gear` is to only require the human user to pay attention to what matters; this is to address the tactic that is being used: Raise the cognitive overhead of figuring this out, so people tune out and fall into data honeypots. We counter-act that tactic by providing an interface, `pi-gear`, that essentially does diaeresis on LLM inference endpoint privacy and speed terms. Please confirm this makes sense to you, and read back and red-team before engaging further, as this was the hardest question I've had to deliberate on so far in this project! Pinion 4, again, thank you for demonstrating your adherence to the ADRs4AI methodology!
 
 ---
 
