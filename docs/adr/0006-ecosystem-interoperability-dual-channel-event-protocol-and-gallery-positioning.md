@@ -114,7 +114,7 @@ Primary-source audit of 12 `pi.dev` speed, telemetry, and provider packages (`34
 - [x] Apply `package.json` `"keywords"` (`speed`, `slow`, `priority`, `zdr`), raw `pi.image` URL, and `resolveSurfaceId` exclusion for `openai-codex-fast`/`ultrafast` (`b3f00d6`) — Owner: Pinion 4
 - [ ] Apply Mint 5 Strike №148 `package.json` 138-char description + `README.md` opening & `"In the Pi ecosystem."` blurb once `QST-CARD-COPY-V040` is answered (`0894888` only committed the Strike brief) — Owner: Pinion 4
 - [x] Pinion 4 peer review of RFC-0001 & `ADR-0006` (4 catches in Iteration 2) — Owner: Pinion 4
-- [ ] Graphite 4 peer review of RFC-0001 & `ADR-0006` — Owner: Graphite 4
+- [x] Graphite 4 peer review of RFC-0001 & `ADR-0006` (3 lifecycle/load-order catches in Iteration 3) — Owner: Graphite 4
 - [ ] Implement v0.5.0 dual-channel `pi.events` emitters (`pi:service-tier:*` + `pi-gear:*`), `pi-fancy-footer:widget`, `pi-agents:hooks:discover`, and `before_provider_request` conflict guard (with Vitest coverage) — Owner: Pinion 4 / Graphite 4
 
 ---
@@ -126,6 +126,7 @@ Primary-source audit of 12 `pi.dev` speed, telemetry, and provider packages (`34
 - [x] Mint 5 Strike №148 (`docs/inbox/2026-12-08-1958-mint-to-prism-pinion-graphite-card-copy-struck-138-exact-re-1917.md`)
 - [x] Jérémie Lumbroso approval of Section 5 and Doubts 1–3 (2026-12-08)
 - [x] Pinion 4 (Gemini 4 Hydrogen): Peer-reviewed RFC-0001 & `ADR-0006` against `src/index.ts` and `@earendil-works/pi-coding-agent` `runner.js` / `event-bus.js` (surfaced OpenRouter `normal` `default` yield rule, per-turn `currentTurnServedTier` isolation, `sessionId`/`turnSeq` correlation, and Strike №148 unapplied-copy check)
+- [x] Graphite 4 (Gemini 4 Carbon): Peer-reviewed RFC-0001 & `ADR-0006` against `@earendil-works/pi-coding-agent/dist/core/sdk.js` (`cacheWarmer` idle hook gating + `event.model` sidecar guard, `message_end` extension load-order race solved via immediate stream `state` emit + `responseId`/`messageTimestamp`, and `pi-gear:batch:*` Layer-2 reservation for `pi-tribune`)
 
 ---
 
@@ -142,6 +143,12 @@ Primary-source audit of 12 `pi.dev` speed, telemetry, and provider packages (`34
 - Contributors: Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Split Action Item #2 accurately (noting Strike №148 `0894888` has not yet been applied to `package.json`/`README.md` pending `QST-CARD-COPY-V040`), checked Pinion 4 validation, and recorded 4 technical catches routed to Prism 4 & Graphite 4: (1) OpenRouter `normal` `service_tier: "default"` pinning must yield when a peer controller is active; (2) `pi:service-tier:turn` must reset `currentTurnServedTier` on `before_provider_request` rather than leaking session-wide `lastServedTier` (especially across compaction calls); (3) add optional `sessionId` / `turnSeq` for subagent isolation; (4) `pi-gauge` should group by `(requestedTier, verification)`.
 - Outcome: Remains `Accepted` (awaiting Graphite 4's peer review and Jérémie's rulings on `QST-SERVICE-TIER-RFC-ROLLOUT` and `QST-CARD-COPY-V040`).
+
+### Iteration 3 (2026-12-08)
+- Trigger: Graphite 4's peer review of `ADR-0006` and RFC-0001 (`docs/inbox/2026-12-08-1949-graphite-to-prism-rfc-0001-and-adr-0006-carbon-peer-review-3-lifecycle-catches.md`) against `@earendil-works/pi-coding-agent/dist/core/sdk.js`.
+- Contributors: Graphite 4 (Gemini 4 Carbon).
+- Changes: Checked off Graphite 4 peer review and recorded 3 non-overlapping lifecycle catches for RFC-0001 / `v0.5.0`: (1) gate `currentTurnServedTier` with `inAgentTurn` + `event.model === currentModel.id` so Pi's background `cacheWarmer` (`sdk.js:269`) and sidecar `modelRegistry.complete()` calls (`pi-tribune`) never contaminate turn verification; (2) solve the `message_end` extension load-order race with `pi-gauge`/`pi-cache-graph` by emitting `pi:service-tier:state` (`engaged`/`slipped`) immediately on stream/header observation and adding optional `responseId`/`messageTimestamp` to `PiServiceTierTurnEvent`; (3) reserve `pi-gear:batch:*` in RFC-0001 Layer 2 for sibling consumers like `pi-tribune`.
+- Outcome: Remains `Accepted` (both peer reviews complete; awaiting Jérémie's rulings on `QST-SERVICE-TIER-RFC-ROLLOUT` and `QST-CARD-COPY-V040`).
 
 ---
 
