@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1310"/>
+      <stop offset="55%" stop-color="#0E1915"/>
+      <stop offset="100%" stop-color="#131917"/>
+    </linearGradient>
+    <linearGradient id="pineAccent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1E5631"/>
+      <stop offset="100%" stop-color="#2B7C47"/>
+    </linearGradient>
+    <linearGradient id="copperAccent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#A85820"/>
+      <stop offset="100%" stop-color="#D48246"/>
+    </linearGradient>
+    <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse">
+      <path d="M 30 0 L 0 0 0 30" fill="none" stroke="#182922" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <!-- Background + blueprint grid -->
+  <rect width="1200" height="630" fill="url(#bgGrad)"/>
+  <rect width="1200" height="630" fill="url(#grid)" opacity="0.75"/>
+
+  <!-- Outer chronometer frame -->
+  <rect x="24" y="24" width="1152" height="582" rx="14" fill="none" stroke="#244234" stroke-width="1.5"/>
+
+  <!-- Top header bar -->
+  <rect x="24" y="24" width="1152" height="106" rx="14" fill="#101E19"/>
+  <rect x="24" y="114" width="1152" height="16" fill="#101E19"/>
+  <line x1="24" y1="130" x2="1176" y2="130" stroke="#264738" stroke-width="1.5"/>
+
+  <!-- Pine & Copper pill badges top-right -->
+  <rect x="866" y="46" width="142" height="30" rx="6" fill="#173D25" stroke="#2B7C47" stroke-width="1"/>
+  <text x="937" y="66" text-anchor="middle" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#8CE2A9">v0.4.0 · MIT</text>
+  <rect x="1020" y="46" width="132" height="30" rx="6" fill="#352112" stroke="#A85820" stroke-width="1"/>
+  <text x="1086" y="66" text-anchor="middle" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#F0B17E">pi-package</text>
+
+  <!-- Title & subtitle -->
+  <g transform="translate(56, 76)">
+    <!-- Mechanical gear mark -->
+    <circle cx="0" cy="-6" r="17" fill="none" stroke="#D48246" stroke-width="3"/>
+    <circle cx="0" cy="-6" r="6" fill="#D48246"/>
+    <g stroke="#D48246" stroke-width="4" stroke-linecap="round">
+      <line x1="0" y1="-29" x2="0" y2="-23"/>
+      <line x1="0" y1="11" x2="0" y2="17"/>
+      <line x1="-23" y1="-6" x2="-17" y2="-6"/>
+      <line x1="17" y1="-6" x2="23" y2="-6"/>
+      <line x1="-16" y1="-22" x2="-12" y2="-18"/>
+      <line x1="12" y1="6" x2="16" y2="10"/>
+      <line x1="-16" y1="10" x2="-12" y2="6"/>
+      <line x1="12" y1="-18" x2="16" y2="-22"/>
+    </g>
+    <text x="36" y="4" font-family="Menlo, Monaco, Consolas, monospace" font-size="38" font-weight="700" fill="#ECF4EF" letter-spacing="-0.5">pi-gear</text>
+  </g>
+  <text x="56" y="112" font-family="Menlo, Monaco, Consolas, monospace" font-size="16" fill="#9BB6A7">Universal 4-Gear Inference Control · Engine-Order Telegraph · Endpoint Diaeresis</text>
+
+  <!-- Connector arrows between 3 columns -->
+  <path d="M 380 345 L 414 345" stroke="#4D8065" stroke-width="2.5" stroke-linecap="round"/>
+  <polygon points="414,339 426,345 414,351" fill="#4D8065"/>
+  <path d="M 776 345 L 810 345" stroke="#D48246" stroke-width="2.5" stroke-linecap="round"/>
+  <polygon points="810,339 822,345 810,351" fill="#D48246"/>
+
+  <!-- COLUMN 1: 4 UNIVERSAL GEARS -->
+  <rect x="48" y="156" width="330" height="390" rx="10" fill="#101B16" stroke="#284B3A" stroke-width="1.5"/>
+  <rect x="48" y="156" width="330" height="42" rx="10" fill="#173424"/>
+  <rect x="48" y="184" width="330" height="14" fill="#173424"/>
+  <text x="68" y="182" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#9DE3B6">1. FOUR UNIVERSAL GEARS</text>
+
+  <!-- Gear rows -->
+  <g font-family="Menlo, Monaco, Consolas, monospace">
+    <rect x="66" y="216" width="294" height="58" rx="7" fill="#13221C" stroke="#244234" stroke-width="1"/>
+    <text x="82" y="241" font-size="17" font-weight="700" fill="#9EC7F8">/async</text>
+    <text x="176" y="241" font-size="14" fill="#C9DBD0">overnight freight</text>
+    <text x="82" y="262" font-size="13" fill="#7EA391">batch / deferred · typically -50%</text>
+
+    <rect x="66" y="284" width="294" height="58" rx="7" fill="#162B20" stroke="#2E7D4B" stroke-width="1.5"/>
+    <text x="82" y="309" font-size="17" font-weight="700" fill="#7EE2A1">/slow</text>
+    <text x="176" y="309" font-size="14" fill="#E6F4EC">economy tier</text>
+    <text x="82" y="330" font-size="13" fill="#9CD8B0">sync flex / spot · -50% rate</text>
+
+    <rect x="66" y="352" width="294" height="58" rx="7" fill="#13221C" stroke="#244234" stroke-width="1"/>
+    <text x="82" y="377" font-size="17" font-weight="700" fill="#D9E5DF">normal</text>
+    <text x="176" y="377" font-size="14" fill="#C9DBD0">standard (1x)</text>
+    <text x="82" y="398" font-size="13" fill="#7EA391">switchable family · default pinned</text>
+
+    <rect x="66" y="420" width="294" height="58" rx="7" fill="#231912" stroke="#A85820" stroke-width="1.2"/>
+    <text x="82" y="445" font-size="17" font-weight="700" fill="#F4B27D">/fast</text>
+    <text x="176" y="445" font-size="14" fill="#F2E2D5">priority / speed</text>
+    <text x="82" y="466" font-size="13" fill="#C99772">up to 2.5x OTPS (+ ultrafast)</text>
+
+    <!-- Modifiers bar -->
+    <rect x="66" y="492" width="294" height="36" rx="6" fill="#0D1512" stroke="#244234" stroke-width="1"/>
+    <text x="213" y="515" text-anchor="middle" font-size="13" font-weight="700" fill="#A9C7B7">strict · unlock · probe · receipt</text>
+  </g>
+
+  <!-- COLUMN 2: 15 SURFACES + DIAERESIS -->
+  <rect x="428" y="156" width="346" height="390" rx="10" fill="#101B16" stroke="#284B3A" stroke-width="1.5"/>
+  <rect x="428" y="156" width="346" height="42" rx="10" fill="#173424"/>
+  <rect x="428" y="184" width="346" height="14" fill="#173424"/>
+  <text x="448" y="182" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#9DE3B6">2. 15 SURFACES &amp; DIAERESIS</text>
+
+  <g font-family="Menlo, Monaco, Consolas, monospace">
+    <!-- Surface tags -->
+    <rect x="446" y="216" width="310" height="96" rx="7" fill="#13221C" stroke="#244234" stroke-width="1"/>
+    <text x="460" y="239" font-size="13" font-weight="700" fill="#9EC7F8">SDK-Verified Surface × Gear Rules</text>
+    <text x="460" y="263" font-size="13" fill="#D7E6DD">OpenRouter · Anthropic · OpenAI</text>
+    <text x="460" y="283" font-size="13" fill="#D7E6DD">Azure · Gemini Dev · Vertex AI</text>
+    <text x="460" y="303" font-size="13" fill="#8FB19E">Bedrock · Fireworks · xAI · Groq</text>
+
+    <!-- Guardrail pills -->
+    <rect x="446" y="326" width="310" height="44" rx="7" fill="#2A1614" stroke="#B64B41" stroke-width="1.2"/>
+    <text x="460" y="353" font-size="14" font-weight="700" fill="#F29E96">BAN FP4</text>
+    <text x="546" y="353" font-size="13" fill="#E8C6C2">no fp4/mxfp4/int4 drift</text>
+
+    <rect x="446" y="380" width="310" height="44" rx="7" fill="#152B23" stroke="#2B7C47" stroke-width="1.2"/>
+    <text x="460" y="407" font-size="14" font-weight="700" fill="#8AE0A8">NO TRAIN</text>
+    <text x="546" y="407" font-size="13" fill="#C6E8D2">data_collection: "deny"</text>
+
+    <rect x="446" y="434" width="310" height="44" rx="7" fill="#132328" stroke="#287B89" stroke-width="1.2"/>
+    <text x="460" y="461" font-size="14" font-weight="700" fill="#7FD6E3">[ZDR]</text>
+    <text x="524" y="461" font-size="13" fill="#C5E4E8">vs [non-ZDR] clarity</text>
+
+    <rect x="446" y="488" width="310" height="40" rx="6" fill="#231912" stroke="#A85820" stroke-width="1"/>
+    <text x="601" y="513" text-anchor="middle" font-size="13" font-weight="700" fill="#F2B888">Session = Individual (no swap)</text>
+  </g>
+
+  <!-- COLUMN 3: ENGINE-ORDER TELEGRAPH -->
+  <rect x="824" y="156" width="328" height="390" rx="10" fill="#151916" stroke="#A85820" stroke-width="1.5"/>
+  <rect x="824" y="156" width="328" height="42" rx="10" fill="#352112"/>
+  <rect x="824" y="184" width="328" height="14" fill="#352112"/>
+  <text x="844" y="182" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#F3BE92">3. ENGINE-ORDER TELEGRAPH</text>
+
+  <g font-family="Menlo, Monaco, Consolas, monospace">
+    <!-- Engaged box -->
+    <rect x="842" y="216" width="292" height="82" rx="7" fill="#13291C" stroke="#369659" stroke-width="1.5"/>
+    <text x="856" y="240" font-size="13" font-weight="700" fill="#7CE3A1">ENGAGED (VERIFIED ON WIRE)</text>
+    <text x="856" y="265" font-size="14" fill="#ECF7F0">gear:slow [strict]</text>
+    <text x="856" y="286" font-size="14" font-weight="700" fill="#7CE3A1">· engaged (flex -50%)</text>
+
+    <!-- Slipped box -->
+    <rect x="842" y="310" width="292" height="82" rx="7" fill="#281F12" stroke="#C48A32" stroke-width="1.2"/>
+    <text x="856" y="334" font-size="13" font-weight="700" fill="#F0C375">SLIPPED (CAUSE-SPECIFIC)</text>
+    <text x="856" y="359" font-size="14" fill="#F5EBDC">gear:slow · slipped→1x</text>
+    <text x="856" y="380" font-size="13" fill="#E3BC78">(zdr) or (busy, retrying)</text>
+
+    <!-- Receipt box -->
+    <rect x="842" y="404" width="292" height="124" rx="7" fill="#0E1513" stroke="#284B3A" stroke-width="1.2"/>
+    <text x="856" y="428" font-size="13" font-weight="700" fill="#9DE3B6">/gear receipt</text>
+    <text x="856" y="454" font-size="13" fill="#C9DBD0">2.7k in + 590.1k cached</text>
+    <text x="856" y="474" font-size="13" fill="#8CE2A9">(99.6% cache hit)</text>
+    <text x="856" y="497" font-size="13" fill="#D7E6DD">sticker $0.0513</text>
+    <text x="856" y="517" font-size="14" font-weight="700" fill="#7CE3A1">→ billed $0.0257 (0.500x)</text>
+  </g>
+
+  <!-- Footer bar -->
+  <text x="56" y="582" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" fill="#7E9C8C">pi install npm:pi-gear   ·   github.com/jlumbroso/pi-gear</text>
+  <text x="1144" y="582" text-anchor="end" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" fill="#B58969">Mint 5 · Graphite 4 · Pinion 4 · Shipwright 5</text>
+</svg>

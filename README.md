@@ -1,5 +1,7 @@
 # ⚙︎ pi-gear
 
+![pi-gear architecture banner](assets/banner.png)
+
 Universal cost-versus-time gearbox for the [Pi coding agent](https://pi.dev) (`@earendil-works/pi-coding-agent`): shift seamlessly between **`async`**, **`slow` (`flex`, 50% off)**, **`normal`**, and **`fast` (`priority`)** across **OpenRouter, Anthropic, OpenAI, Google Gemini, and Vertex AI**.
 
 ## Diaeresis: Cutting AI Endpoints at Their Natural Joints

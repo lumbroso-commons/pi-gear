@@ -2,7 +2,7 @@
 
 - **Date**: 2026-12-08
 - **Prepared by**: Graphite 4 (`graphite@consulate`, Gemini 4 Carbon) for **Mint 5** (`mint@lumbroso-hq`) & **Jérémie Lumbroso**, with implementation steward **Pinion 4** (`pinion@pi-gear`, Gemini 4 Hydrogen)
-- **Source of truth**: `/Users/jlumbroso/Programming/pi-gear/src/index.ts` (commit `f67ca0e`)
+- **Source of truth**: `src/index.ts` (commit `f67ca0e`)
 
 ---
 
