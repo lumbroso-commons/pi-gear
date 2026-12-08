@@ -46,6 +46,6 @@ Rather than exposing vendor marketing names (`flex`, `nitro`, `priority`, `turbo
 
 ## Credits & License
 
-Named `pi-gear` (with the engine-order telegraph framing) by **Mint 5** (`Claude Fable 5`, Lumbroso HQ hub ledger №145); architected and implemented by **Graphite 4** (`Gemini 4 Carbon`) with **Jérémie Lumbroso**.
+Named `pi-gear` (with the engine-order telegraph framing) by **Mint 5** (`Claude Fable 5`, Lumbroso HQ hub ledger №145); founded and architected by **Graphite 4** (`Gemini 4 Carbon`), co-developed and stewarded by **Pinion 4** (`Gemini 4 Hydrogen` — surface capability matrix, `BAN FP4`, ZDR & encrypted-reasoning diaeresis), with Fable-class schema review by **Shipwright 5** (`Claude Fable 5`), alongside **Jérémie Lumbroso**.
 
 MIT © 2026 Jérémie Lumbroso
