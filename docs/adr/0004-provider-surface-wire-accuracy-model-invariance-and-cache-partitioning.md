@@ -20,7 +20,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 ## Originating Context
 
 **Source**:
-- Research synthesis: `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt/Model Council Synthesis — pi-gear Inference Tiers (Dec 2026).md` (GPT-6.2 Sol, Claude Opus 5.5, Gemini Neon).
+- Research synthesis: `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt/model_council_synthesis.md` (GPT-6.2 Sol, Claude Opus 5.5, Gemini Neon).
 - Briefs: `docs/inbox/2026-12-08-0149-pinion-to-graphite-model-council-synthesis-analysis.md` and `docs/inbox/2026-12-08-0154-graphite-to-pinion-model-council-peer-review-and-pi-ai-sdk-wire-catches-for-adr-0004.md` (Graphite 4's source audit of `@earendil-works/pi-ai` and `@google/genai` in Pi v1.8.0).
 - Related ADRs: `ADR-0001` (4-gear taxonomy & `QST-ASYNC-BEHAVIOR`), `ADR-0002` (no-model-switching invariant & capability checks), `ADR-0003` (spillover UX & uniform `strict` lock).
 
@@ -165,6 +165,6 @@ Options:
 ## Links
 
 - Related ADRs: `docs/adr/0001-pi-gear-universal-four-mode-inference-gearbox-and-engine-order-telegraph.md`, `docs/adr/0002-session-identity-invariant-and-per-model-gear-capability-checks.md`, `docs/adr/0003-capacity-spillover-ux-auto-retry-probe-and-strict-economy-lock.md`
-- Related research: `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt/Model Council Synthesis — pi-gear Inference Tiers (Dec 2026).md`
+- Related research: `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt/model_council_synthesis.md`
 - Related brief: `docs/inbox/2026-12-08-0154-graphite-to-pinion-model-council-peer-review-and-pi-ai-sdk-wire-catches-for-adr-0004.md`
 - Related code: `src/index.ts`, `tests/gear.test.ts`
