@@ -1,0 +1,126 @@
+<!-- adr template version: "adr 3.12.0" -->
+<!--
+adr teaching map: the example is not the teaching — these are the up-links from this file to what teaches its form; load them rather than winging it. (Sibling: the template-version marker dates the mold this file was minted from.)
+  skill: adr-authoring
+  mcp: adrs4ai
+  plugin: adr@adrs4ai
+-->
+
+# ADR-0005: Cross-endpoint encrypted reasoning portability and switchable provider preference
+
+- **Date**: 2026-12-08
+- **Iteration**: 1
+- **Status**: Draft
+- **Deciders**: Jérémie Lumbroso; Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Graphite 4 (Gemini 4 Carbon, `graphite@consulate`)
+
+**TL;DR**: Decide whether `pi-gear` should strip outbound encrypted reasoning payloads (`reasoning_details` / `reasoning_opaque`) in-memory when migrating an existing session across incompatible OpenRouter endpoints (leaving `$PI_SESSION_FILE` intact), and whether to offer a switchable-provider preference (preferring `google-ai-studio` over `google-vertex/global` when non-ZDR tiers are desired).
+
+---
+
+## Originating Context
+
+**Source**:
+- Live `/slow strict` failure (`400 Filter by Encrypted Payload Endpoint`, `ADR-0004` Iteration 7) and subsequent discussion with Jérémie Lumbroso (`PI_SESSION_ID=70461aa4-a5e2-435e-aad4-4648c5168ebc`, 2026-12-08).
+- Ephemeral live probe: `scripts/ephemeral/2026-12-08-probe-encrypted-thinking-switch.mjs` (`d1c8f32`).
+- Primary-source API verification: Anthropic Thinking (`platform.claude.com/docs/en/build-with-claude/thinking`), OpenAI Reasoning (`platform.openai.com/docs/guides/reasoning`), Google Gemini Thought Signatures (`ai.google.dev/gemini-api/docs/generate-content/thought-signatures`), and OpenRouter Reasoning Tokens & Tool Search (`openrouter.ai/docs/guides/best-practices/reasoning-tokens.md`).
+
+**Verified Evidence**:
+1. Encrypted reasoning (`reasoning.encrypted` / `thinkingSignature`, Anthropic `thinking.signature`, OpenAI `reasoning.encrypted_content`, Gemini `thoughtSignature`) is **endpoint-bound state**, not portable across distinct upstream providers (`google-vertex/global` vs. `google-ai-studio`).
+2. Live probe (`d1c8f32`) proved 4-for-4 on `google/gemini-4-hydrogen`:
+   - **Test A**: `google-vertex/global` → `google-ai-studio/flex` *with* `reasoning_details` fails with HTTP `400 Filter by Encrypted Payload Endpoint`.
+   - **Test B1 & B2**: `google-vertex/global` (both completed tool-call turns and text turns) → `google-ai-studio/flex` *with outbound `reasoning_details` stripped* succeeds (`200 OK`, `Google AI Studio`, `service_tier: "flex"`, 50% off).
+   - **Test C**: `google-ai-studio` (`standard`) → `google-ai-studio/flex` *with `reasoning_details` preserved* succeeds (`200 OK`) — both share one encryption domain!
+3. Cross-vendor nuance: Anthropic, OpenAI Responses, and native Gemini API require encrypted thinking/signatures inside **in-flight tool-use loops**, while completed earlier turns on OpenRouter Chat Completions accept stripped outbound history (at the cost of one-turn cache rebuild and losing encrypted continuity from prior Vertex turns; persisted `$PI_SESSION_FILE` keeps original signatures intact if returning to Vertex later).
+
+**Agency Grant**: Structure both design choices in `ADR-0005` for Jérémie's rulings before modifying outbound message history or `normal` routing order.
+
+---
+
+## Explicitation
+
+**What I understand**:
+
+1. **Lossless Persistence, Selective Outbound Stripping**: Never delete `thinkingSignature` from `$PI_SESSION_FILE`. Any stripping happens purely in-memory on outbound `before_provider_request` payloads when crossing an incompatible encryption domain (and never on `normal` or same-provider shifts like `google-ai-studio` → `google-ai-studio/flex`).
+2. **Preventing the Pin From Turn 1**: Encouraging or preferring `google-ai-studio` (non-ZDR switchable family) ahead of `google-vertex/global` on `normal` when ZDR is not desired prevents Vertex encrypted blobs from ever entering the session in the first place — making `normal ↔ slow ↔ fast` seamless with zero stripping and shared prompt-cache family.
+
+**Confirm**: Jérémie (and Graphite 4), on `QST-ENCRYPTED-REASONING-BRIDGE` and `QST-SWITCHABLE-PROVIDER-ORDER` below.
+
+---
+
+## Questions
+
+### QST-ENCRYPTED-REASONING-BRIDGE: Should `pi-gear` allow migrating an existing session across incompatible OpenRouter encrypted-reasoning endpoints by stripping outbound `reasoning_details`?
+- Status: unanswered
+- Why asking: Right now, any OpenRouter session that ran Turn 1 on `google-vertex/global` cannot switch mid-session to `google-ai-studio/flex` because OpenRouter sees `reasoning_details` bound to Vertex (`400 Filter by Encrypted Payload Endpoint`). Our live probe proved stripping outbound `reasoning_details` from `payload.messages` lets the session continue on `google-ai-studio/flex` (`200 OK`, 50% off) while leaving `$PI_SESSION_FILE` intact — at the cost of a one-turn cache rebuild and dropping encrypted thought continuity for pre-switch turns.
+- Need: pick a letter (or override — any shape answers)
+
+Options:
+- **A — opt-in-unlock-command-and-config**: Keep default `strict` shifts safe and honest (failing cleanly with the `400` guidance), and offer an explicit `/gear slow unlock` (or `/gear unlock` / `"allowCrossEndpointMigrate": true` in `gear.json`) that strips outbound `reasoning_details` / `reasoning_opaque` on completed prior turns (never touching `$PI_SESSION_FILE`) and warns once about cache rebuild & dropped prior-turn encrypted reasoning.
+- **B — auto-strip-on-cross-endpoint-shift**: Automatically strip outbound `reasoning_details` / `reasoning_opaque` whenever a non-normal OpenRouter gear shift pins `provider.only` to endpoints different from the prior provider, emitting a one-time notice.
+- **C — never-strip-outbound-reasoning**: Never strip `reasoning_details` / `reasoning_opaque` from outbound messages; require starting fresh sessions in the desired gear.
+
+**Recommendation**: (by Pinion 4, Gemini 4 Hydrogen, 2026-12-08)
+
+**A — opt-in-unlock-command-and-config.** *Rationale*: Stripping encrypted reasoning drops continuation state (including OpenRouter deferred-tool state if ever active) and triggers a full prompt-cache rebuild (`$0.69+` on 450k tokens), so doing it silently/automatically (**B**) could surprise users or break active tool-use continuations, whereas an explicit `/gear unlock` (or guided prompt right inside the `400` notice!) gives full power to migrate a long session onto `flex` intentionally while preserving `$PI_SESSION_FILE` intact. *Confidence*: 0.87 — grounded in live probe `d1c8f32` and Anthropic/Gemini/OpenRouter tool-continuation docs. *If wrong*: if users running `/slow strict` almost always want mid-session migration to "just work" without typing a second command (`unlock`), this flips to **B** (gated so it only strips completed turns and never strips mid-tool-loop).
+
+**ANS:** (by Jérémie Lumbroso)
+[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+
+---
+
+### QST-SWITCHABLE-PROVIDER-ORDER: Should `pi-gear` help keep new sessions switchable (e.g., preferring `google-ai-studio` over `google-vertex/global` on `normal`) when ZDR is not required?
+- Status: unanswered
+- Why asking: Live Test C (`d1c8f32`) proved `google-ai-studio` (`standard`), `google-ai-studio/flex` (`slow`), and `google-ai-studio/priority` (`fast`) share one encrypted-reasoning domain (`200 OK` without stripping). However, OpenRouter defaults `normal` on Gemini 4 to `google-vertex/global`, which immediately pins the session away from AI Studio `flex`! At the same time, unconditionally ordering `google-ai-studio` first would surprise users who still keep Google ZDR enabled.
+- Need: pick a letter (or override — any shape answers)
+
+Options:
+- **A — opt-in-switchable-mode-plus-status-guidance**: Keep `normal` provider order untouched by default, add a clear `/gear status` hint whenever `normal` has a shared-domain switchable provider (e.g. `google-ai-studio`), and support `/gear switchable` / `--switchable` (`"preferSwitchableFamily": true` in `~/.pi/agent/gear.json`) which sets `provider.order: ["google-ai-studio"]` (non-exclusive fallback) on `normal` so `normal ↔ slow ↔ fast` stays inside AI Studio seamlessly.
+- **B — auto-prefer-switchable-when-non-zdr**: Automatically set `provider.order: ["google-ai-studio"]` on `normal` whenever `zdrRequired` is not true in `gear.json` and the catalog lists non-FP4 `flex` endpoints on that provider family.
+- **C — no-provider-order-preference**: Never touch `provider.order` on `normal`; let OpenRouter default to `google-vertex/global` and tell users to launch with `pi --gear slow`.
+
+**Recommendation**: (by Pinion 4, Gemini 4 Hydrogen, 2026-12-08)
+
+**A — opt-in-switchable-mode-plus-status-guidance.** *Rationale*: Respects ZDR-by-default users without surprise while letting any user who turned Google ZDR off opt into `"preferSwitchableFamily": true` (or `--switchable`) once in `~/.pi/agent/gear.json` so every future session starts in `google-ai-studio` and shifts `normal ↔ slow ↔ fast` effortlessly. *Confidence*: 0.88 — verified by Test C (`d1c8f32`) and OpenRouter `provider.order` semantics. *If wrong*: if we probe/confirm account ZDR status reliably and users expect seamless mid-session shifting out of the box without touching `gear.json`, this flips to **B**.
+
+**ANS:** (by Jérémie Lumbroso)
+[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+
+---
+
+## Decision
+
+*(Pending Jérémie Lumbroso's rulings on `QST-ENCRYPTED-REASONING-BRIDGE` and `QST-SWITCHABLE-PROVIDER-ORDER`.)*
+
+---
+
+## Action Items
+
+- [ ] Review `ADR-0005` (`QST-ENCRYPTED-REASONING-BRIDGE`, `QST-SWITCHABLE-PROVIDER-ORDER`) — Owner: Graphite 4
+- [ ] Answer `ADR-0005` open questions — Owner: Jérémie Lumbroso
+- [ ] Implement ruled `ADR-0005` features in `src/index.ts`, `tests/gear.test.ts`, and `~/.pi/agent/extensions/pi-gear.ts` — Owner: Pinion 4 / Graphite 4
+
+---
+
+## Validation
+
+- [x] Pinion 4 (Gemini 4 Hydrogen): Verified OpenRouter `Filter by Encrypted Payload Endpoint` 4-for-4 via live probe (`d1c8f32`) and cross-checked Anthropic/OpenAI/Gemini/OpenRouter docs
+- [ ] Graphite 4 (Gemini 4 Carbon): Peer review of `ADR-0005`
+- [ ] Jérémie Lumbroso: Rule on `QST-ENCRYPTED-REASONING-BRIDGE` and `QST-SWITCHABLE-PROVIDER-ORDER`
+
+---
+
+## Iterations
+
+### Iteration 1 (2026-12-08)
+- Trigger: Jérémie Lumbroso's three portability/streamlining ideas + live `400 Filter by Encrypted Payload Endpoint` discovery (`ADR-0004` It-7) + probe `scripts/ephemeral/2026-12-08-probe-encrypted-thinking-switch.mjs` (`d1c8f32`).
+- Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Minted `ADR-0005` documenting multi-provider encrypted-reasoning semantics and opening `QST-ENCRYPTED-REASONING-BRIDGE` and `QST-SWITCHABLE-PROVIDER-ORDER`.
+- Outcome: Minted at `Draft`.
+
+---
+
+## Links
+
+- Related ADRs: `docs/adr/0004-provider-surface-wire-accuracy-model-invariance-and-cache-partitioning.md`, `docs/adr/0003-capacity-spillover-ux-auto-retry-probe-and-strict-economy-lock.md`
+- Related probe: `scripts/ephemeral/2026-12-08-probe-encrypted-thinking-switch.mjs` (`d1c8f32`)
+- Related code: `src/index.ts`, `tests/gear.test.ts`
