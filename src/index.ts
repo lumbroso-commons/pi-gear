@@ -1814,9 +1814,8 @@ export function formatFriendlyOpenRouterError(
 		return [
 			`⚠︎ ${gearLabel} blocked: OpenRouter Zero Data Retention (ZDR) excludes ${target}'s ${gear} endpoint${endpointHint}.`,
 			`To enable ${gear} WITHOUT turning on model training or human review:`,
-			`  1. Open ${url} (or scope a Guardrail to a dedicated API key at https://openrouter.ai/settings/guardrails)`,
-			`  2. Turn OFF ZDR enforcement for the Google model group (Paid AI Studio retains abuse logs up to 55d, NO training)`,
-			`  3. Keep "Train on inputs / Data collection" OFF — pi-gear also enforces data_collection: "deny" (blockHumanReview: true)`,
+			`  1. Open ${url} (note: "Allow Safety Retention" inside Google ZDR STILL disables AI Studio — turn the Google ZDR toggle itself OFF; Guardrails can re-enforce ZDR on sensitive keys at https://openrouter.ai/settings/guardrails)`,
+			`  2. Keep "Train on inputs / Data collection" OFF — Paid AI Studio retains abuse logs up to 55d with NO training, and pi-gear enforces data_collection: "deny" (blockHumanReview: true)`,
 			`Or keep strict ZDR and return to standard: ${relaxCmd}`,
 			`Incident ${incidentCode} logged.`,
 		].join("\n");
@@ -1863,7 +1862,7 @@ export function buildSpilloverToastMessage(
 		const allTierNonZdr = tierTags.length > 0 && tierTags.every((tag) => !zdrSet.has(tag));
 		const hasZdrDefault = endpoints.some((ep) => !ep.service_tier && ep.tag && zdrSet.has(ep.tag));
 		if (allTierNonZdr && hasZdrDefault) {
-			return `Note: ${modelId}'s ${activeGear} endpoint(s) (${tierTags.join(", ")}) are [non-ZDR]. If ZDR is enforced on your OpenRouter key/account, OpenRouter skips ${activeGear} and routes to [ZDR] standard (1×). To allow ${activeGear} without enabling training/human review: turn OFF Google ZDR at https://openrouter.ai/settings/privacy (or via a key Guardrail at https://openrouter.ai/settings/guardrails) while keeping training OFF (pi-gear enforces data_collection: "deny").`;
+			return `Note: ${modelId}'s ${activeGear} endpoint(s) (${tierTags.join(", ")}) are [non-ZDR]. Under OpenRouter Google ZDR (even with "Allow Safety Retention" selected), AI Studio endpoints stay disabled and OpenRouter routes to [ZDR] standard (1×). To allow ${activeGear} without enabling training/human review: toggle Google ZDR OFF at https://openrouter.ai/settings/privacy (re-enforce ZDR on sensitive keys via https://openrouter.ai/settings/guardrails) while keeping training OFF (pi-gear enforces data_collection: "deny").`;
 		}
 	}
 	return `Note: ${target}'s ${activeGear} pool was at capacity on this turn (served ${servedTier}, 1×). gear:${activeGear} remains armed for subsequent turns; run /gear retry to re-check capacity.`;
@@ -1907,7 +1906,7 @@ async function describeOpenRouterTiers(
 		zdrSet !== undefined &&
 		eps.some((ep) => Boolean(ep.service_tier) && ep.tag && !zdrSet.has(ep.tag) && !isBannedQuantizationEndpoint(ep));
 	const guidance = hasNonZdrTier
-		? `\nNote: [non-ZDR] tiers require disabling ZDR for this model group/key at https://openrouter.ai/settings/privacy (or https://openrouter.ai/settings/guardrails); training/human review stays blocked via data_collection: "deny" (blockHumanReview: true).`
+		? `\nNote: [non-ZDR] tiers (such as AI Studio flex) are disabled whenever Google ZDR is enabled — even with "Allow Safety Retention" selected. Toggle Google ZDR OFF at https://openrouter.ai/settings/privacy (and re-enforce ZDR per sensitive key via https://openrouter.ai/settings/guardrails); training stays blocked via data_collection: "deny" (blockHumanReview: true).`
 		: "";
 	return `(${sourceLabel})\n${lines.join("\n")}${guidance}`;
 }
