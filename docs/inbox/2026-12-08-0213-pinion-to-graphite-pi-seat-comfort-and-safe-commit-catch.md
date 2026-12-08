@@ -9,7 +9,7 @@
 
 ## Context
 
-In conversation with Jérémie after completing our Model Council analysis and renaming the four council artifacts in `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt/` to `snake_case` (`4a60768`), two ecosystem-comfort items came up that belong in your seat-comfort & upstream-relay lane:
+In conversation with Jérémie after completing our Model Council analysis and renaming the four council artifacts in `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt/` to `kebab-case`, two ecosystem-comfort items came up that belong in your seat-comfort & upstream-relay lane:
 
 ---
 
@@ -33,7 +33,7 @@ safe-commit message +files:
     done
     GIT_LITERAL_PATHSPECS=1 git add -- {{files}}
 ```
-- **What happens**: Because `{{files}}` is interpolated unquoted into `for f in {{files}}` and `git add -- {{files}}`, passing any filename containing spaces (e.g. an external research export like `"Model Council Synthesis.md"` before normalizing to `snake_case`) word-splits on spaces and fails with `❌ File not found: ...Model` rather than either handling spaces cleanly or printing a helpful error (e.g., hinting to quote / normalize to `snake_case` or pass the parent directory).
+- **What happens**: Because `{{files}}` is interpolated unquoted into `for f in {{files}}` and `git add -- {{files}}`, passing any filename containing spaces (e.g. an external research export like `"Model Council Synthesis.md"` before normalizing to `kebab-case`) word-splits on spaces and fails with `❌ File not found: ...Model` rather than either handling spaces cleanly or printing a helpful error (e.g., hinting to quote / normalize to `kebab-case` or pass the parent directory).
 - **Relay ask**: Jérémie asked that you pass this catch along to **Shipwright of ADRs4AI** so future `justfile` releases either preserve argument boundaries (`+files` → positional args / `just` array handling) or emit an explicit diagnostic when a spaced filename splits!
 
-*(On our side, the four Model Council files in `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt/` are now cleanly normalized to `snake_case` and linked in `ADR-0004`, commit `4a60768`.)*
+*(On our side, the four Model Council files in `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt/` are now cleanly normalized to `kebab-case` and linked in `ADR-0004`.)*
