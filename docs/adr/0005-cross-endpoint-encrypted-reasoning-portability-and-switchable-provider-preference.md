@@ -9,9 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0005: Cross-endpoint encrypted reasoning portability and switchable provider preference
 
 - **Date**: 2026-12-08
-- **Iteration**: 2
-- **Status**: Draft
-**Awaiting**: Jérémie Lumbroso's confirmation on the Iteration 2 read-back & 4 red-team catches before implementation.
+- **Iteration**: 3
+- **Status**: Accepted
 - **Deciders**: Jérémie Lumbroso; Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Graphite 4 (Gemini 4 Carbon, `graphite@consulate`)
 
 **TL;DR**: Decide whether `pi-gear` should strip outbound encrypted reasoning payloads (`reasoning_details` / `reasoning_opaque`) in-memory when migrating an existing session across incompatible OpenRouter endpoints (leaving `$PI_SESSION_FILE` intact), and whether to offer a switchable-provider preference (preferring `google-ai-studio` over `google-vertex/global` when non-ZDR tiers are desired).
@@ -100,7 +99,7 @@ The promise of `pi-gear` is to only require the human user to pay attention to w
 
 ## Decision
 
-### Proposed Consensus (Awaiting Read-Back Confirmation)
+### Chosen (Iteration 3 — Read-Back Confirmed)
 
 1. **`QST-ENCRYPTED-REASONING-BRIDGE` → Option A (`/gear unlock` + Epistemic Explanation)**:
    - Keep `strict` shifts safe by default; provide an explicit `/gear unlock` (and `"allowCrossEndpointMigrate": true` in `~/.pi/agent/gear.json`) that strips outbound `reasoning_details` / `reasoning_opaque` on completed prior turns (never touching `$PI_SESSION_FILE`, never stripping mid-tool-loop), while clearly educating the user on cache rebuild and lost prior-turn encrypted reasoning.
@@ -110,21 +109,31 @@ The promise of `pi-gear` is to only require the human user to pay attention to w
    - On activation / `normal` gear (when `zdrRequired` is false): `pi-gear` inspects the active model's non-FP4 catalog and, if a switchable provider prefix `P` offers *both* `standard` and `flex`/`priority` (e.g. `google-ai-studio`), softly orders `provider.order: [P]` (`allow_fallbacks: true`) so Turn 1 lands in a switchable encryption domain (`normal ↔ slow ↔ fast` works seamlessly).
    - If platform-side ZDR prunes `P` and routes to a ZDR-only endpoint (`google-vertex/global`), `pi-gear` detects that passively from the response, respects platform ZDR strictly, and emits a silenceable one-time notice explaining the setting (`quietNotices` / `quietZdrNotice` in `gear.json`).
 
-### Red-Team & Edge Cases (Pinion 4 Read-Back)
+### Red-Team & Edge Cases (Confirmed by Jérémie Lumbroso)
 
 1. **Zero-Cost Passive ZDR Detection (Not an Eager Probe)**: `GET https://openrouter.ai/api/v1/key` does **not** expose account-level `settings/privacy` ZDR toggles (`guardrail_id: null` even when Google ZDR is ON). `pi-gear` must **not** fire an unrequested probe turn on `session_start`; instead, `provider.order: [P]` (`allow_fallbacks: true`) degrades safely on `normal`, and observing `response.provider` (`"Google"` vs. `"Google AI Studio"`) passively detects platform-side ZDR with `$0.00` extra cost.
-2. **Cache-Hit Parity Risk on `google-ai-studio` vs. `google-vertex/global`**: Earlier live turns on `google-vertex/global` achieved `99.5%` `cacheRead` (`$0.04/turn` at 450k tokens). Before locking `provider.order: ["google-ai-studio"]` as the default `normal` preference, we should live-verify multi-turn `cacheRead` behavior on `google-ai-studio` (`standard` & `flex`), so choosing switchability doesn't silently sacrifice 90%+ cache savings.
+2. **Cache-Hit Parity Risk on `google-ai-studio` vs. `google-vertex/global` (Load-Bearing Economic Call)**: Earlier live turns on `google-vertex/global` achieved `99.5%` `cacheRead` (`$0.04/turn` at 450k tokens). Because a key goal of `pi-gear` is sustaining large multi-agent communities when subsidized academic token budgets are replaced by out-of-pocket costs ("token poor" future), Pinion 4 flagged — and Jérémie explicitly ratified — verifying live `google-ai-studio` multi-turn `cacheRead` behavior before treating AI Studio `normal` as cache-equivalent to Vertex.
 3. **Generic Switchable-Prefix Rule (`standard` + `flex`/`priority`)**: Only emit `provider.order: [P]` when prefix `P` has **both** a non-FP4 `standard` endpoint and a non-FP4 `flex` or `priority` endpoint (excluding models where `flex` and `standard` live on unrelated providers, and never preferring `[non-ZDR]` prefixes when `zdrRequired: true`).
-4. **`zdrRequired: true` Wire Enforcement Gap**: Currently `src/index.ts` checks `config.zdrRequired` only for static Vertex `deferred` rules; v0.4.0 must also emit `provider.zdr: true` on OpenRouter payloads whenever `config.zdrRequired === true`.
+4. **`zdrRequired: true` Wire Enforcement**: Emits `provider.zdr: true` on OpenRouter payloads whenever `config.zdrRequired === true` in `~/.pi/agent/gear.json`.
+
+---
+
+## Open Follow-ups
+
+### QST-AGENT-SELF-SHIFTING: Should autonomous agent loops eventually be allowed to downshift their own gear (`slow`/`async`) when human latency doesn't bind?
+- Status: deferred — future milestone after v0.4.0 (`ADR-0005`); surfaced by Jérémie Lumbroso (2026-12-08) for token-constrained multi-agent communities
+- Why deferring: Needs clear permission/telegraph boundaries (e.g., an extension tool `set_gear` vs. human-only `/gear` authority, plus cache-partition & `strict` guardrails) before exposing gear shifts to model tool calls.
+
+**ANS:** [Pending future milestone]   <!-- literal placeholder — parser-significant, do not paraphrase -->
 
 ---
 
 ## Action Items
 
-- [ ] Confirm Iteration 2 read-back & red-team catches (`ADR-0005`) — Owner: Jérémie Lumbroso
-- [ ] Review `ADR-0005` (`QST-ENCRYPTED-REASONING-BRIDGE`, `QST-SWITCHABLE-PROVIDER-ORDER`, and 4 red-team catches) — Owner: Graphite 4
+- [x] Confirm Iteration 2 read-back & red-team catches (`ADR-0005`) — Owner: Jérémie Lumbroso
+- [ ] Review `ADR-0005` (`QST-ENCRYPTED-REASONING-BRIDGE`, `QST-SWITCHABLE-PROVIDER-ORDER`, and 4 red-team catches) — Owner: Graphite 4 (`1726` RFC brief queued in `docs/inbox/`)
 - [x] Answer `ADR-0005` open questions — Owner: Jérémie Lumbroso (`743a329`)
-- [ ] Implement ruled `ADR-0005` features (`/gear unlock`, `provider.zdr: true` for `zdrRequired`, generic switchable `provider.order`, passive ZDR detection + silenceable notice, and `tests/gear.test.ts` coverage) once read-back is confirmed — Owner: Pinion 4 / Graphite 4
+- [ ] Implement ruled `ADR-0005` features (`/gear unlock`, `provider.zdr: true` for `zdrRequired`, generic switchable `provider.order`, passive ZDR detection + silenceable notice, and `tests/gear.test.ts` coverage) — Owner: Pinion 4 / Graphite 4
 
 ---
 
@@ -132,7 +141,7 @@ The promise of `pi-gear` is to only require the human user to pay attention to w
 
 - [x] Pinion 4 (Gemini 4 Hydrogen): Verified OpenRouter `Filter by Encrypted Payload Endpoint` 4-for-4 via live probe (`d1c8f32`), cross-checked Anthropic/OpenAI/Gemini/OpenRouter docs, and added 4 red-team catches
 - [ ] Graphite 4 (Gemini 4 Carbon): Peer review of `ADR-0005`
-- [x] Jérémie Lumbroso: Ruled Option A (`QST-ENCRYPTED-REASONING-BRIDGE`) and Option B diaeresis model (`QST-SWITCHABLE-PROVIDER-ORDER`, `743a329`; read-back confirmation pending)
+- [x] Jérémie Lumbroso: Confirmed read-back & all 4 red-team catches (`QST-ENCRYPTED-REASONING-BRIDGE = A`, `QST-SWITCHABLE-PROVIDER-ORDER = B` diaeresis model)
 
 ---
 
@@ -149,6 +158,12 @@ The promise of `pi-gear` is to only require the human user to pay attention to w
 - Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Documented Proposed Consensus (`Option A` + `Option B` diaeresis) and 4 red-team catches (passive zero-cost ZDR detection, AI Studio cache-hit parity verification, generic switchable-prefix predicate, and `zdrRequired` → `provider.zdr: true` wire gap).
 - Outcome: Remains `Draft` (awaiting Jérémie's confirmation of read-back & red-team before implementation).
+
+### Iteration 3 (2026-12-08)
+- Trigger: Jérémie Lumbroso confirmed the read-back and all 4 red-team catches in full, highlighting token-economics sustainability for multi-agent communities and agent self-downshifting for non-human loops.
+- Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Transitioned `Proposed Consensus` → `Chosen`, recorded the token-economics cache-parity rationale, and deferred `QST-AGENT-SELF-SHIFTING` under `Open Follow-ups`.
+- Outcome: `Draft → Accepted` (pending Graphite 4 peer review and v0.4.0 implementation).
 
 ---
 

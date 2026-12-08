@@ -1,6 +1,16 @@
-# ⚙️ pi-gear
+# ⚙︎ pi-gear
 
 Universal cost-versus-time gearbox for the [Pi coding agent](https://pi.dev) (`@earendil-works/pi-coding-agent`): shift seamlessly between **`async`**, **`slow` (`flex`, 50% off)**, **`normal`**, and **`fast` (`priority`)** across **OpenRouter, Anthropic, OpenAI, Google Gemini, and Vertex AI**.
+
+## Diaeresis: Cutting AI Endpoints at Their Natural Joints
+
+In Plato's dialectic (*διαίρεσις*), **diaeresis** is the discipline of dividing a tangled concept cleanly along its real natural joints — just as in orthography a diaeresis (`¨`, as in *naïve*) insists two adjacent letters stay distinct sounds rather than collapsing into one muddled diphthong.
+
+Inference providers routinely collapse unrelated axes into coercive binaries (*"enable ZDR and lose 50%-off `flex`, or give up your data"*; *"take `fp4` weight compression to get `priority` speed"*; *"take 50%-off `Contributor Tier` training rights"*). **`pi-gear` performs diaeresis on LLM inference endpoints**, separating three orthogonal concerns so you only decide what actually matters:
+
+1. **Data policy** (`blockHumanReview` / no training vs. abuse-log *Safety Retention* vs. strict zero-storage `ZDR`).
+2. **Model identity & fidelity** (the exact same model weights across gears — never swapping models mid-session and banning `fp4` compression).
+3. **Time-vs-cost gear** (`async`, `slow`, `normal`, `fast`, `ultrafast`), verified against what the upstream engine actually served.
 
 ## Two Ideas in One Instrument
 
