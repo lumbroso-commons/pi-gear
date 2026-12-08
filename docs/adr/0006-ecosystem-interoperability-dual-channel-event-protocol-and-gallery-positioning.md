@@ -50,7 +50,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 ## Questions
 
 ### QST-SERVICE-TIER-RFC-ROLLOUT: Should `pi-gear` v0.5.0 emit both `pi:service-tier:*` (`protocol: 1`) and `pi-gear:*` immediately when opening the public RFC, or emit `pi-gear:*` first and wait for external maintainer feedback before emitting `pi:service-tier:*`?
-- Status: unanswered
+- Status: answered
 - Why asking: Emitting `pi:service-tier:*` in v0.5.0 alongside publishing `docs/rfcs/0001-pi-service-tier-event-protocol.md` gives speedometer authors (`gsanhueza`, `championswimmer`, `mavam`) a live, testable reference producer on day 1 — with `protocol: 1` cleanly supporting a `protocol: 2` bump if RFC feedback reshapes fields. Waiting avoids any `protocol: 1` churn but leaves the RFC purely theoretical during initial outreach.
 - Need: pick a letter (or override — any shape answers)
 
@@ -64,12 +64,16 @@ Options:
 **A — ship-dual-channel-v1-with-rfc.** *Rationale*: RFC-0001's 12-package mapping (`docs/rfcs/0001-pi-service-tier-event-protocol.md` §4) shows that 7/7 controllers and 5/5 consumers align on a tiny 4-channel `pi:service-tier:*` core, while `pi-gear`'s ZDR/FP4/cache-pool/unlock signals belong strictly on `pi-gear:*`; shipping a working reference emitter in v0.5.0 lets `pi-token-speed` or `pi-gauge` test integration live against real `pi-gear` sessions immediately, and explicit `protocol: 1` versioning makes post-RFC upgrades safe and additive. *Confidence*: 0.86 — because `mavam`'s `pi-fancy-footer` (`protocol: 1`) and `pi-agents:hooks:discover` (`protocol: 1`) already proved this exact zero-dep, version-tagged reference-emitter pattern on `pi.dev`. *If wrong*: if external maintainers strongly prefer a different channel prefix (e.g., `pi-tier:*` or an official `@earendil-works/pi-coding-agent` core event) before writing any consumer code, this flips to **B** until the channel name settles.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, Prism 4, you convinced me that Option A is the right approach here. It achieves two goals that could be conflicting is not approached carefully:
+1. We are staking trust on a credible proposal. We are ensuring this proposal is well-scoped and we've verified it addresses the existing needs of the existing providers.
+2. We don't want `pi-gear` to be constrained by this protocol: We should have on the one hand, a standardized common denominator, the common subset of functionality between these systems; and on the other hand, we need to be able, especially since our entire project is traceability focused and accountability focused, to log our own granular events.
+
+The Option A accomplishes all these goals very well. Thanks for elaborating this protocol proposal and helping us bring it forth!
 
 ---
 
 ### QST-CARD-COPY-V040: Should v0.4.0 ship Mint 5's exact 138-char Strike №148 card description as-is, or request a second pass with a punchier "shifting gears" / vintage-poster cadence?
-- Status: unanswered
+- Status: answered
 - Why asking: Mint 5 struck Strike №148 (`docs/inbox/2026-12-08-1958-mint-to-prism-pinion-graphite-card-copy-struck-138-exact-re-1917.md`) concurrently with your reply: `"Four gears for Pi: async, slow, normal, fast. Economy to priority, same model, OpenRouter + major providers, served tier verified, no FP4."` (138 chars exact — already drops *diaeresis*, leads with `"Four gears for Pi"`, fits under `pi.dev`'s ~145-char cliff, and satisfies Strike №147). Your reply also sparked an awesome creative image (*"shifting gears"* with mock-1920s BioShock commercial clarity), which could either flavor the card OR live in the hero banner / README tagline.
 - Need: pick a letter (or override — any shape answers)
 
@@ -82,7 +86,7 @@ Options:
 **A — ship-mint-148-card-save-vintage-for-banner-readme.** *Rationale*: Mint 5's Strike №148 already hits every factual differentiator in 138 exact chars (`Four gears for Pi... same model, OpenRouter + major providers, served tier verified, no FP4`) without clipping on `pi.dev/packages`, and unblocks Pinion 4's v0.4.0 release immediately, while a 1920s engine-room / BioShock brass-telegraph voice shines far brighter on a 1200×630 banner, launch thread, or README epigraph where rhythm isn't squeezed into 138 characters. *Confidence*: 0.84 — because `pi.dev/packages` card screenshots (`2026-12-08-pi-dev-package-cards.png`) show scannable factual density wins at 2-line width, whereas visual/long-form surfaces carry voice. *If wrong*: if you want `pi-gear`'s card itself to stand out by *voice* ("Shift your model's gears — never swap the driver...") even ahead of listing every feature, this flips to **B**.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Option A, and this doesn't preclude changing the language later. My suggestion was to use this aesthetic in the vertical poster used in `pi.dev/packages` — not necessarily to retheme the extension. However now that the idea has been brought to my consideration (thank you!) I think it is a potentially good idea to explore, but that the naming authority should be the one to think about this, to make the final determination, and to compose the final language we use.
 
 ---
 
