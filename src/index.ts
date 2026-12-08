@@ -1036,6 +1036,33 @@ export function isBannedQuantizationEndpoint(ep: OpenRouterEndpoint): boolean {
 	return getEndpointQuantizationStatus(ep) === "banned-fp4";
 }
 
+const isFlexEndpoint = (ep: OpenRouterEndpoint) => ep.service_tier?.toLowerCase() === "flex";
+const isPriorityEndpoint = (ep: OpenRouterEndpoint) => {
+	const tier = ep.service_tier?.toLowerCase();
+	const tag = ep.tag?.toLowerCase() ?? "";
+	return (
+		tier === "priority" ||
+		tier === "fast" ||
+		tag.endsWith("/fast") ||
+		tag.endsWith("/turbo") ||
+		tag.endsWith("/highspeed") ||
+		tag.endsWith("/prime")
+	);
+};
+const isUltrafastEndpoint = (ep: OpenRouterEndpoint) => ep.service_tier?.toLowerCase() === "ultrafast";
+
+export function getTierEndpointTags(gear: GearMode, endpoints: OpenRouterEndpoint[]): string[] {
+	if (gear === "normal") return [];
+	const eligible = endpoints.filter((ep) => !isBannedQuantizationEndpoint(ep));
+	const matched = eligible.filter((ep) => {
+		if (gear === "slow" || gear === "async") return isFlexEndpoint(ep);
+		if (gear === "fast") return isPriorityEndpoint(ep);
+		if (gear === "ultrafast") return isUltrafastEndpoint(ep);
+		return false;
+	});
+	return matched.map((ep) => ep.tag).filter((t): t is string => Boolean(t));
+}
+
 export function assessOpenRouterEndpoints(
 	gear: GearMode,
 	endpoints: OpenRouterEndpoint[],
@@ -1062,24 +1089,9 @@ export function assessOpenRouterEndpoints(
 	}
 
 	const eligible = endpoints.filter((ep) => !isBannedQuantizationEndpoint(ep));
-	const isFlexEp = (ep: OpenRouterEndpoint) => ep.service_tier?.toLowerCase() === "flex";
-	const isPriorityEp = (ep: OpenRouterEndpoint) => {
-		const tier = ep.service_tier?.toLowerCase();
-		const tag = ep.tag?.toLowerCase() ?? "";
-		return (
-			tier === "priority" ||
-			tier === "fast" ||
-			tag.endsWith("/fast") ||
-			tag.endsWith("/turbo") ||
-			tag.endsWith("/highspeed") ||
-			tag.endsWith("/prime")
-		);
-	};
-	const isUltrafastEp = (ep: OpenRouterEndpoint) => ep.service_tier?.toLowerCase() === "ultrafast";
-
-	const hasFlex = eligible.some(isFlexEp);
-	const hasPriority = eligible.some(isPriorityEp);
-	const hasUltrafast = eligible.some(isUltrafastEp);
+	const hasFlex = eligible.some(isFlexEndpoint);
+	const hasPriority = eligible.some(isPriorityEndpoint);
+	const hasUltrafast = eligible.some(isUltrafastEndpoint);
 
 	const supportedGears: GearMode[] = ["normal"];
 	if (hasFlex) supportedGears.push("slow", "async");
@@ -1097,10 +1109,10 @@ export function assessOpenRouterEndpoints(
 		reason = `OpenRouter endpoint catalog lists non-fp4 ${gear} capacity`;
 	} else {
 		const bannedOnly =
-			(gear === "slow" && endpoints.some(isFlexEp)) ||
-			(gear === "async" && endpoints.some(isFlexEp)) ||
-			(gear === "fast" && endpoints.some(isPriorityEp)) ||
-			(gear === "ultrafast" && endpoints.some(isUltrafastEp));
+			(gear === "slow" && endpoints.some(isFlexEndpoint)) ||
+			(gear === "async" && endpoints.some(isFlexEndpoint)) ||
+			(gear === "fast" && endpoints.some(isPriorityEndpoint)) ||
+			(gear === "ultrafast" && endpoints.some(isUltrafastEndpoint));
 		reason = bannedOnly
 			? `only fp4/4-bit-quantized endpoints exist for ${gear}; fp4 is banned to preserve model fidelity`
 			: `OpenRouter endpoint catalog lists no ${gear} endpoint for this model`;
@@ -1345,7 +1357,13 @@ export function applyGearPayloadPatch(
 	gear: GearMode,
 	provider: string | undefined,
 	modelId: string | undefined,
-	options?: { strict?: boolean; api?: PiModelApi; baseUrl?: string; config?: GearConfigFile },
+	options?: {
+		strict?: boolean;
+		api?: PiModelApi;
+		baseUrl?: string;
+		config?: GearConfigFile;
+		tierEndpointTags?: string[];
+	},
 ): Record<string, unknown> | undefined {
 	const surface = resolveSurfaceId(provider, options?.api, options?.baseUrl);
 	const isOpenRouter = surface === "openrouter";
@@ -1389,9 +1407,20 @@ export function applyGearPayloadPatch(
 			nextProvider.quantizations = [...ALLOWED_NON_FP4_QUANTIZATIONS];
 			providerMutated = true;
 		}
-		// Uniform strict economy/SLA lock across all non-normal gears (ADR-0003 & ADR-0004)
+		// Uniform strict economy/SLA lock across all non-normal gears (ADR-0003 & ADR-0004).
+		// Live probe (X5BWFDEX) proved allow_fallbacks:false alone still lets OpenRouter route to
+		// default endpoints when flex is filtered (e.g. by account ZDR); pinning provider.only to the
+		// cached non-fp4 tier slugs enforces genuine strict tier isolation.
 		if (options?.strict && gear !== "normal") {
 			nextProvider.allow_fallbacks = false;
+			if (options.tierEndpointTags && options.tierEndpointTags.length > 0) {
+				if (Array.isArray(nextProvider.only) && nextProvider.only.length > 0) {
+					const allowed = new Set(options.tierEndpointTags);
+					nextProvider.only = nextProvider.only.filter((t) => typeof t === "string" && allowed.has(t));
+				} else {
+					nextProvider.only = [...options.tierEndpointTags];
+				}
+			}
 			providerMutated = true;
 		}
 		if (providerMutated) {
@@ -1998,6 +2027,17 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			return undefined;
 		}
 		const config = readGearConfig(configPath);
+		let tierEndpointTags: string[] | undefined;
+		if (strictMode && activeGear !== "normal" && currentModel.id) {
+			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+			if (surface === "openrouter") {
+				const cachedEps = readGearCache(cachePath).models[currentModel.id]?.endpoints;
+				if (cachedEps) {
+					const tags = getTierEndpointTags(activeGear, cachedEps);
+					if (tags.length > 0) tierEndpointTags = tags;
+				}
+			}
+		}
 		return applyGearPayloadPatch(
 			event.payload as Record<string, unknown>,
 			activeGear,
@@ -2008,6 +2048,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				api: currentModel.api,
 				baseUrl: currentModel.baseUrl,
 				config,
+				tierEndpointTags,
 			},
 		);
 	});

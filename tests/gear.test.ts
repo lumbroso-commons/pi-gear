@@ -19,6 +19,7 @@ import piGearExtension, {
 	formatUnsupportedGearMessage,
 	generateIncidentCode,
 	getEndpointQuantizationStatus,
+	getTierEndpointTags,
 	isModelVersionDrift,
 	parseGearCommandArgs,
 	parseGearMode,
@@ -302,6 +303,31 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 });
 
 describe("Regression tests", () => {
+	it("pins OpenRouter provider.only alongside allow_fallbacks: false in strict mode (fixes X5BWFDEX)", () => {
+		// Bug (live incident X5BWFDEX, 2026-12-08): allow_fallbacks:false alone still let OpenRouter
+		// fall back from google-ai-studio/flex (excluded by account ZDR) to google-vertex/global (default, 1x).
+		// Pinning provider.only to the non-fp4 tier slugs forces OpenRouter to honor strict tier isolation.
+		const tags = getTierEndpointTags("slow", [
+			{ tag: "google-ai-studio/flex", service_tier: "flex", quantization: "unknown" },
+			{ tag: "deepinfra/fp4/flex", service_tier: "flex", quantization: "fp4" },
+			{ tag: "google-vertex/global", service_tier: null, quantization: "unknown" },
+		]);
+		expect(tags).toEqual(["google-ai-studio/flex"]);
+
+		const patched = applyGearPayloadPatch(
+			{ model: "google/gemini-4-hydrogen" },
+			"slow",
+			"openrouter",
+			"google/gemini-4-hydrogen",
+			{ strict: true, tierEndpointTags: tags },
+		);
+		expect(patched?.provider).toEqual({
+			quantizations: ALLOWED_NON_FP4_QUANTIZATIONS,
+			allow_fallbacks: false,
+			only: ["google-ai-studio/flex"],
+		});
+	});
+
 	it("catches Gemini Argon -> Carbon modelVersion drift without false positives on date suffixes", () => {
 		// Bug: matching .some() on expectedTokens let shared family token "gemini" mask "argon" -> "carbon" reroutes.
 		expect(isModelVersionDrift("google/gemini-4-argon", "gemini-4-carbon-001")).toBe(true);

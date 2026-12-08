@@ -9,7 +9,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0003: Capacity spillover UX, automatic per-turn retry, `/gear probe`, and strict economy lock
 
 - **Date**: 2026-12-08
-- **Iteration**: 3
+- **Iteration**: 4
 - **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`)
 
@@ -152,6 +152,12 @@ When a capability-verified gear (`slow`, `fast`, `async`) receives `default` / `
 - Contributors: Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Implemented `slipped→1× (busy[, retrying])` telegraph formatting, one-time spillover toast, `/gear retry` (alias `probe`), uniform `strict` mode (`provider.allow_fallbacks: false`) across all non-normal gears, `--strict` / `--auto-retry` flags, and end-to-end spillover regression test.
 - Outcome: `Accepted → Implemented` (pending Mint 5 naming check on `/gear retry` vs. `/gear probe`).
+
+### Iteration 4 (2026-12-08)
+- Trigger: Live `/slow strict` dogfooding on `google/gemini-4-hydrogen` (`X5BWFDEX`) + ephemeral probe `scripts/ephemeral/2026-12-08-probe-openrouter-flex.mjs`.
+- Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Proved `allow_fallbacks: false` alone still lets OpenRouter fall back to `default` when account-level ZDR silently prunes `google-ai-studio/flex`; updated OpenRouter `strict` mode to also set `provider.only` to the cached non-FP4 tier slugs (`getTierEndpointTags`) so strict mode enforces genuine tier isolation (surfacing `404 zdr-violation-by-account` instead of silently billing `1×`); added `X5BWFDEX` regression test in `tests/gear.test.ts`.
+- Outcome: Remains `Implemented` (hardened with live-verified `provider.only` strict routing).
 
 ---
 
