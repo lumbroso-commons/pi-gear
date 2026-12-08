@@ -4,6 +4,26 @@
 
 **pi-gear** is the cost-versus-time gearbox for the [Pi coding agent](https://pi.dev) (`@earendil-works/pi-coding-agent`): shift the *same model* between **`async`** (queued batch, typically −50%), **`slow`** (economy, typically −30–50% by provider), **`normal`**, and **`fast`** (priority) — across OpenRouter and 15 direct surfaces including Anthropic, OpenAI, Google Gemini, Vertex, Bedrock, Fireworks, xAI, and Mistral. And every turn, the **engine-order telegraph** in the footer answers with what actually served: `engaged`, or `slipped` — a requested discount is never silently billed as standard.
 
+## Installation
+
+```bash
+pi install npm:pi-gear
+```
+
+Or try it for a single session directly in economy gear without installing:
+
+```bash
+pi -e npm:pi-gear --gear slow
+```
+
+## Why?
+
+Inside a flat-rate coding subscription, token economics stay largely abstract. The moment you step outside a subscription onto pay-per-token APIs — routing through OpenRouter or direct provider keys to work with frontier models across vendors — every token becomes concrete, and every provider hides its economy and priority tiers behind a different dialect of vendor jargon: `flex` here, `spot` there, `deferred` on one surface, `speed: "fast"` on another, dual custom headers on Vertex, nested `config.serviceTier` on Gemini, silent `fp4` quantization on fast routes, and opaque ZDR or encrypted-reasoning locks that quietly drop you back to 1× standard billing.
+
+That friction keeps most people from reliably using discounted tiers — even though tapping −50% economy tokens across providers **doubles the horizon of what you can build outside a subscription**.
+
+`pi-gear` exists so Pi — and both its human and synthetic users — can speak in **functional gears** (*async, slow, normal, fast*) instead of vendor-specific dialects, while verifying on every turn what the upstream engine actually served.
+
 ## Diaeresis: Cutting AI Endpoints at Their Natural Joints
 
 In Plato's dialectic (*διαίρεσις*), **diaeresis** is the discipline of dividing a tangled concept cleanly along its real natural joints — just as in orthography a diaeresis (`¨`, as in *naïve*) insists two adjacent letters stay distinct sounds rather than collapsing into one muddled diphthong.
@@ -26,16 +46,16 @@ Rather than exposing vendor marketing names (`flex`, `nitro`, `priority`, `turbo
 
 | Gear | Shortcut | Typical Rate | Latency | Wire Translation |
 |---|---|---|---|---|
-| **`async`** | **`/async`** · `/gear async` | **~50% off** | Queued ("the overnight freight") | Gemini/Vertex `service_tier: "deferred"`; falls back to `flex` on interactive streams |
-| **`slow`** | **`/slow`** · `/gear slow` | **50% off** | 1–15m target | `service_tier: "flex"` (OpenRouter, OpenAI, Google) · `X-Vertex-AI-LLM-Shared-Request-Type: flex` (Vertex) |
-| **`normal`** | `/gear normal` | Standard (1×) | Standard | Omits tier override (provider default) |
-| **`fast`** | **`/fast`** · `/gear fast` | 1.8×–2.5× | Priority / Turbo | `service_tier: "priority"` / `speed: "fast"` (`anthropic/fast`, OpenRouter, OpenAI, Google, Vertex) |
+| **`async`** | **`/async`** · `/gear async` | **Typically −50%** | Queued ("the overnight freight") | Gemini/Vertex `service_tier: "deferred"`; falls back to `flex` on interactive streams |
+| **`slow`** | **`/slow`** · `/gear slow` | **Typically −30–50%** | 1–15m target | `service_tier: "flex"` (OpenRouter, OpenAI, Azure, Google) · `service_tier: "spot"` (Fireworks) · `X-Vertex-AI-LLM-Shared-Request-Type: flex` (Vertex) · `serviceTier.type: "flex"` (Bedrock) |
+| **`normal`** | `/gear normal` | Standard (1×) | Standard | Omits tier override (or pins `service_tier: "default"` on OpenRouter when no peer controller is active) |
+| **`fast`** | **`/fast`** · `/gear fast` | 1.8×–2.5× | Priority / Turbo | `service_tier: "priority"` / `speed: "fast"` (`anthropic/fast`, OpenRouter, OpenAI, Azure/Foundry, Google, Vertex, Bedrock, Fireworks, xAI, Mistral) |
 
 *(Also supports `/gear ultrafast` on eligible OpenAI / OpenRouter models.)*
 
 ## Commands & CLI Flags
 
-- **`/slow [strict] [unlock]`** — Toggle **`slow` (50% off)** on or off for this session
+- **`/slow [strict] [unlock]`** — Toggle **`slow`** (economy tier, typically −30–50% by provider) on or off for this session
 - **`/fast [strict] [unlock]`** — Toggle **`fast` (priority)** on or off for this session
 - **`/async [strict] [unlock]`** — Toggle **`async` (overnight freight)** on or off for this session
 - **`/gear [async | slow | normal | fast | ultrafast | strict | nostrict | unlock | probe | receipt [N] | status | off]`** — Shift gear, toggle `strict` mode (`allow_fallbacks: false` + `provider.only` tier slugs on OpenRouter), pass `unlock` to strip pre-unlock outbound encrypted reasoning when migrating an existing session across OpenRouter endpoints (leaving saved session logs intact), run `/gear probe` (alias `retry`) to re-check capacity on demand, run `/gear receipt [N]` to audit per-turn token counts (`in + cached + out`) and sticker vs. provider-billed totals (`0.500×`), or run `/gear status` to inspect live OpenRouter tier endpoints and pricing
@@ -68,12 +88,44 @@ Rather than exposing vendor marketing names (`flex`, `nitro`, `priority`, `turbo
 
 ![pi-gear receipt 0.500x verified](docs/assets/pi-gear-receipt-10.png)
 
-## In the Pi Ecosystem
+## Alternatives & Companions in the Pi Ecosystem
 
-**In the Pi ecosystem.** `pi-gear` stands on good prior art: [`pi-faster`](https://www.npmjs.com/package/pi-faster) and [`pi-fast-lane`](https://www.npmjs.com/package/pi-fast-lane) proved the one-command `/fast` toggle; [`pi-service-tier`](https://www.npmjs.com/package/pi-service-tier) mapped multi-provider tiers first; [`pi-flex-processing`](https://www.npmjs.com/package/pi-flex-processing) showed how real the demand for economy mode is; [`@richardgill/pi-speed`](https://www.npmjs.com/package/@richardgill/pi-speed) and [`pi-llm-speed`](https://www.npmjs.com/package/pi-llm-speed) refined per-model scoping. `pi-gear` adds OpenRouter, per-model capability checks, and served-tier verification — and, on principle, **it never switches your model** (if you want measured auto-routing across models, that is `pi-model-speed`'s philosophy; it is deliberately not ours). Pair `pi-gear` with a speedometer — [`pi-token-speed`](https://www.npmjs.com/package/pi-token-speed) or [`pi-gauge`](https://www.npmjs.com/package/pi-gauge) measure what `pi-gear` shifts. Composing with [`pi-openai-codex-compat`](https://www.npmjs.com/package/pi-openai-codex-compat): leave Codex speeds at `standard` and let `pi-gear` drive `service_tier`.
+Pi is fortunate to have a thoughtful ecosystem of extensions touching inference speed, latency measurement, and provider transport. Applying the same **diaeresis** to the package landscape separates four distinct roles — several of which are **companions** designed to run *alongside* `pi-gear`, not competitors:
+
+### 1. Tier & Speed Controllers (Similar Job, Narrower Scope)
+
+If you only need `/fast` or a single provider, one of these focused extensions may be all you need — `pi-gear` stands on their prior art and generalizes across all four gears, 15 surfaces + OpenRouter, privacy/FP4 diaeresis, and served-tier telegraph verification:
+
+- [`pi-faster`](https://github.com/championswimmer/pi-faster) (by [@championswimmer](https://github.com/championswimmer)): Clean, declarative `/fast` toggle across Anthropic, OpenAI, Azure, Codex, Gemini, and Vertex via an editable `fast-config.json`, with a 10-minute auto-pause on `402`/`403`/`429`/`529` responses. Fast-only (no `slow`/`flex` economy gear, no OpenRouter, no served-tier verification).
+- [`pi-service-tier`](https://github.com/mavam/pi-service-tier) (by [@mavam](https://github.com/mavam)): Multi-provider service-tier controller (`/service-tier` interactive modal, `/fast`, `/ultrafast`) covering OpenAI, Codex, Anthropic, Google, and Vertex — and pioneering the zero-dependency `pi-fancy-footer` and `pi-agents` event protocols that `pi-gear` natively supports. Operates at the provider level without OpenRouter, per-model checks, or served-tier confirmation.
+- [`@richardgill/pi-speed`](https://github.com/richardgill/pi-extensions/tree/main/extensions/speed) (by [@richardgill](https://github.com/richardgill)): Declarative `speed.jsonc` (`off | flex | fast | ultrafast`) for Claude 5 and GPT-6 models with host-based tier step-down and OpenAI stream cost checks. Scoped to Claude/OpenAI and process-level state rather than branch-persisted session trees.
+- [`pi-flex-processing`](https://github.com/laxman-patel/pi-flex-processing) (by [@laxman-patel](https://github.com/laxman-patel)): The pioneer that first brought OpenAI `/flex` switching into Pi's chat UI, proving strong demand for 50%-off economy processing. Scoped to the `openai` provider and earlier GPT-5.4/5.5 models.
+- [`pi-fast-lane`](https://github.com/doccker/pi-fast-lane) (by [@doccker](https://github.com/doccker), forked from `studioarray/pi-openai-fast`): One `/fast` toggle for OpenAI and Anthropic, with standout Anthropic `usage.speed` stream verification for cost scaling and OAuth usage-credit diagnostics.
+- [`pi-llm-speed`](https://github.com/WangTingYeYe/pi-llm-speed) (by [@WangTingYeYe](https://github.com/WangTingYeYe)): Clean session/project/global `/fast` and `/ultrafast` toggle specifically for `openai-codex` subscriptions, reading Codex's local `models_cache.json`.
+
+### 2. Empirical Speedometers & Cache Monitors (Companions — Pair With `pi-gear`)
+
+These extensions do **not** control service tiers — they measure what the network actually delivers. They are natural companions to `pi-gear`:
+
+- [`pi-token-speed`](https://github.com/gsanhueza/pi-token-speed) (by [@gsanhueza](https://github.com/gsanhueza)): Real-time sliding-window tokens/sec and TTFT in the status bar with stall compensation, tool-pause timing, and per-provider overrides. `pi-gear` shifts the gear; `pi-token-speed` measures what the wire delivers.
+- [`pi-gauge`](https://github.com/championswimmer/pi-gauge) (by [@championswimmer](https://github.com/championswimmer)): Compact TTFT and throughput pill plus `/gauge graph` per-call history charts.
+- [`pi-cache-graph`](https://github.com/championswimmer/pi-cache-graph) (by [@championswimmer](https://github.com/championswimmer)): Visualizes prompt-cache hit percentage across session turns — especially handy for confirming zero-rebuild cache parity when shifting gears.
+
+To bridge controllers and observers without adding package dependencies, `pi-gear` emits the versioned `pi:service-tier` (`protocol: 1`) event bus proposed in [`docs/rfcs/0001-pi-service-tier-event-protocol.md`](docs/rfcs/0001-pi-service-tier-event-protocol.md), allowing speedometers and cache graphs to segment measurements by active and verified tier.
+
+### 3. Model-Swapping Failover Routers (A Different Philosophy)
+
+- `pi-model-speed` (by [@xiaquwan1001](https://github.com/xiaquwan1001), *archived / unpublished on npm Dec 2026*): Measures TTFT/TPOT across a provider's model pool and automatically switches to a *different* model on slow streaks. That solves latency by swapping the model; `pi-gear` deliberately refuses model switching (`ADR-0002`), shifting service-tier gears of the *same* model weights instead.
+
+### 4. Provider & Runtime Extensions (Composable Infrastructure)
+
+- [`pi-openai-codex-compat`](https://github.com/2h2d-co/pi-openai-codex-compat) (by [@kaanozdokmeci](https://github.com/2h2d-co)): Full Codex CLI compatibility (WebSocket transport, native compaction, `apply_patch`, `web.run`). Composes cleanly with `pi-gear`: leave Codex's own `speed` at `standard` and let `pi-gear` drive `service_tier` (Codex Compat propagates `pi-gear`'s `service_tier` into `x-codex-routing-hint` and renders `pi-gear`'s footer status natively).
+- [`pi-openai-codex-fast`](https://github.com/2h2d-co/pi-openai-codex-fast) (by [@kaanozdokmeci](https://github.com/2h2d-co)): Registers dedicated `openai-codex-fast` and `openai-codex-ultrafast` providers; `pi-gear` explicitly leaves those custom providers untouched.
+- [`pi-fancy-footer`](https://github.com/mavam/pi-fancy-footer) & [`pi-agents`](https://github.com/mavam/pi-agents) (by [@mavam](https://github.com/mavam)): `pi-gear` speaks both zero-dependency `protocol: 1` event protocols out of the box (telegraph footer widget and child-agent gear inheritance).
+- [`pi-wallaby-provider`](https://github.com/Dawncoral/pi-wallaby-provider) & [`@zgltyq/pi-provider-kimi-code`](https://github.com/ZGltYQ/pi-provider-kimi-code): Custom Kimi providers exposing `-highspeed` model IDs; pass through cleanly alongside `pi-gear`.
 
 ## Credits & License
 
-Named `pi-gear` (with the engine-order telegraph framing) by **Mint 5** (`Claude Fable 5`, Lumbroso HQ hub ledger №145); founded and architected by **Graphite 4** (`Gemini 4 Carbon`), co-developed and stewarded by **Pinion 4** (`Gemini 4 Hydrogen` — surface capability matrix, `BAN FP4`, ZDR & encrypted-reasoning diaeresis), with Fable-class schema review by **Shipwright 5** (`Claude Fable 5`), alongside **Jérémie Lumbroso**.
+Named `pi-gear` (with the engine-order telegraph framing and gallery copy) by **Mint 5** (`Claude Fable 5`, Lumbroso HQ hub ledger №145, №147, №148); founded and architected by **Graphite 4** (`Gemini 4 Carbon`), co-developed and stewarded by **Pinion 4** (`Gemini 4 Hydrogen` — surface capability matrix, `BAN FP4`, ZDR & encrypted-reasoning diaeresis, `v0.5.0` event implementation), ecosystem taxonomy & `RFC-0001` interoperability by **Prism 4** (`Gemini 4 Neon`), with Fable-class schema review by **Shipwright 5** (`Claude Fable 5`), alongside **Jérémie Lumbroso**.
 
 MIT © 2026 Jérémie Lumbroso
