@@ -9,9 +9,9 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0006: Ecosystem interoperability, dual-channel `pi.events` protocol, and `pi.dev` gallery positioning
 
 - **Date**: 2026-12-08
-- **Iteration**: 3
+- **Iteration**: 4
 - **Status**: Accepted
-- **Deciders**: Jérémie Lumbroso; Prism 4 (`prism@pi-gear`, Gemini 4 Neon); Mint 5 (`mint@lumbroso-hq`, Claude Fable 5, Strike №148)
+- **Deciders**: Jérémie Lumbroso; Prism 4 (`prism@pi-gear`, Gemini 4 Neon); Graphite 4 (`graphite@consulate`, Gemini 4 Carbon); Pinion 4 (`pinion@pi-gear`, Gemini 4 Hydrogen); Mint 5 (`mint@lumbroso-hq`, Claude Fable 5, Strike №148)
 
 **TL;DR**: Adopt a layered dual-channel `pi.events` architecture (`pi:service-tier:*` shared ecosystem contract + `pi-gear:*` low-level telemetry) validated by RFC-0001, adopt `pi-fancy-footer` and `pi-agents` `protocol: 1` hooks with zero dependencies, fix `resolveSurfaceId` / `before_provider_request` composability with Codex extensions, and position `pi-gear`'s `pi.dev` gallery card on plain gear-shifting utility (saving *diaeresis* for `README.md`) while adding `"speed"`, `"slow"`, `"priority"`, and `"zdr"` discovery keywords.
 
@@ -92,34 +92,58 @@ Option A, and this doesn't preclude changing the language later. My suggestion w
 
 ## Decision
 
-### Context
-Primary-source audit of 12 `pi.dev` speed, telemetry, and provider packages (`344fc0d`) revealed clear interoperability seams, one real provider-prefix bug in `pi-gear`, strong complementary allies (`pi-token-speed`, `pi-gauge`, `pi-cache-graph`, `pi-fancy-footer`, `pi-agents`), and concrete `pi.dev/packages` card constraints.
+### Context & Empirical Grounding
+Primary-source npm tarball & live `pi.dev` inspection of **12 speed, telemetry, and provider packages** (`21d1887`, `344fc0d`) established the exact landscape `pi-gear` enters:
+- **Crowded at `/fast`, thin at `/slow`, vacant at unified four-gear + OpenRouter + privacy diaeresis + served-tier verification**: 8 packages offer fast/priority toggles (`pi-faster` 1.1K/mo, `pi-fast-lane` 319/mo, `pi-llm-speed` 361/mo, `pi-openai-codex-fast` 3.6K/mo, `pi-openai-codex-compat` 7.9K/mo, `@richardgill/pi-speed` 993/mo, `pi-service-tier` 940/mo); `pi-flex-processing` (2.8K/mo despite being frozen on May 2026 GPT-5.4/5.5) proves strong organic demand for 50%-off economy mode; **zero** packages cover OpenRouter service tiers, `async`, `BAN FP4` / `[ZDR]` / `blockHumanReview` diaeresis, encrypted-reasoning `/gear unlock`, or closed-loop served-tier telegraph verification (`engaged` vs. `slipped` + `/gear receipt`).
+- **Clear philosophical foil (`ADR-0002`)**: `pi-model-speed` (1.1K/mo, unpublished from npm `2026-12-08T11:22:27Z`) solved slow streaks by automatically **swapping models mid-session** (`setModel()`). `pi-gear` does the deliberate opposite: *shift gears of the exact same model weights, never swap the mind*.
+- **High-leverage complementary allies**: Pure passive speedometers (`pi-token-speed` at **32,539/mo**, `pi-gauge@0.4.0` with `/gauge graph`) and cache monitors (`pi-cache-graph@1.2.2`) are currently blind to active/served tiers — causing deliberate `/slow` (`flex`, −50%) turns to trigger alarming red "Slow" TPS alerts and unsegmented benchmark graphs. Meanwhile, `mavam` (`pi-fancy-footer`, `pi-agents`) proved zero-dependency `pi.events` (`protocol: 1`) interoperability works cleanly across `pi.dev` packages.
 
-### Chosen (Ratified 2026-12-08 by Jérémie Lumbroso)
-1. **Approve all Section 5 interoperability items**:
-   - Emit zero-dependency `pi.events` telemetry (`protocol: 1`) using the dual-channel split (`pi:service-tier:*` for ecosystem-shared tier/verification state + `pi-gear:*` for `pi-gear`-specific low-level signals), tested and specified in `docs/rfcs/0001-pi-service-tier-event-protocol.md`.
-   - Implement zero-dependency support for `mavam`'s `pi-fancy-footer:widget` (`protocol: 1`, widget ID `pi-gear.telegraph`) and `pi-agents:hooks:discover` (`protocol: 1`, namespace `pi-gear`).
-   - Fix `resolveSurfaceId` (`src/index.ts:385`) to exclude `openai-codex-fast` and `openai-codex-ultrafast`.
-   - Add a one-time conflict notice when an earlier `before_provider_request` handler already wrote a conflicting `service_tier` / `speed` field.
-2. **Card Positioning & Keywords**:
-   - Meet users where they are on `pi.dev/packages` (gear / shifting-gears framing; keep *diaeresis* in `README.md`).
-   - Add `"speed"`, `"slow"`, `"priority"`, and `"zdr"` to `package.json` `"keywords"`.
-   - Confirm `pi-gauge@0.4.0` and `pi-cache-graph@1.2.2` are live on npm (clearing Mint 5's Strike №148 rider).
+### Chosen (Iteration 4 — All Rulings Complete)
+
+1. **Dual-Channel Zero-Dependency `pi.events` Protocol (`QST-SERVICE-TIER-RFC-ROLLOUT = Option A`, RFC-0001 Rev 3)**:
+   - **Why both channels (epistemic rationale)**: Solves two competing imperatives cleanly — (a) *staking trust on a credible, empirically tested ecosystem standard* (`pi:service-tier:*`, `protocol: 1`) whose 3 minimal channels (`state`, `turn`, `query`) fit **7/7 existing tier controllers and 5/5 observers** in 12–35 LOC with zero npm dependencies; and (b) *preserving `pi-gear`'s traceability and accountability granularity* via extension-local Layer-2 events (`pi-gear:cache-pool-shift`, `pi-gear:privacy-observation`, `pi-gear:unlock`, plus reserved `pi-gear:batch:*` for `pi-tribune` in `v0.6.0`) — concepts implemented by **0 of the other 6 controllers** that would bloat the shared protocol if forced into Layer 1.
+   - **Ship reference emitter in `v0.5.0` alongside public RFC-0001**: Gives external maintainers (`mavam`, `gsanhueza`, `championswimmer`, `kaanozdokmeci`, `richardgill`) a live, testable producer on day 1; explicit `protocol: 1` versioning allows safe `protocol: 2` evolution from community feedback.
+   - **Seven runtime invariants locked by Carbon + Hydrogen peer review** (verified against `@earendil-works/pi-coding-agent` `runner.js`, `event-bus.js`, and `sdk.js`):
+     1. *OpenRouter `normal` peer-yield rule*: Subscribe to `pi:service-tier:state` and skip pinning `service_tier: "default"` when inactive if any peer `source !== "pi-gear"` has `requestedTier !== "standard"` (prevents load-order clobbering under sequential `emitBeforeProviderRequest`).
+     2. *`cacheWarmer` & sidecar guard*: Gate per-turn `currentTurnServedTier` with `inAgentTurn` (`turn_start`/`message_start` → `message_end`) and `event.model === currentModel.id` so Pi's idle background `cacheWarmer` (`sdk.js:269`) and sidecar `modelRegistry.complete()` calls (`pi-tribune`) never leak into turn verification.
+     3. *Per-turn `servedTier` isolation*: Reset `currentTurnServedTier` on turn start / `before_provider_request` while `inAgentTurn`, consume + clear in `message_end` (skipping `aborted`), never re-emitting sticky session-wide `lastServedTier`.
+     4. *`message_end` load-order race elimination*: Emit updated `pi:service-tier:state` (`engaged` | `slipped`) *immediately* upon stream/header arrival (guaranteed to precede every extension's `message_end` and `agent_end`), and include optional `responseId` + `messageTimestamp` on `pi:service-tier:turn` for retroactive chart-bar matching in `pi-gauge` / `pi-cache-graph`.
+     5. *Subagent isolation*: Include optional `sessionId` (`ctx.sessionManager.getSessionId()`) and `turnSeq` for concurrent in-process subagents sharing `createEventBus()`.
+     6. *Consumer benchmark honesty*: Recommend grouping speedometer metrics by `(requestedTier, verification)` so 1× `slipped` spillover never pollutes `flex` or `priority` benchmarks.
+     7. *Two-controller conflict guard & `resolveSurfaceId` boundary*: Exclude `openai-codex-fast` / `openai-codex-ultrafast` from `resolveSurfaceId`'s `openai-` prefix match (`b3f00d6`), and emit a one-time warning toast if an earlier `before_provider_request` handler already wrote a conflicting `service_tier` / `speed` field.
+
+2. **Native Zero-Dependency Adoption of `mavam`'s Ecosystem Protocols (`v0.5.0`)**:
+   - Implement `pi-fancy-footer:widget` / `pi-fancy-footer:ready` (`protocol: 1`, widget ID `pi-gear.telegraph`) and `pi-agents:hooks:discover` (`protocol: 1`, namespace `pi-gear`) directly with `dependencies: {}` (~35 LOC).
+
+3. **`pi.dev/packages` Gallery Positioning, Discoverability, & Naming Authority (`QST-CARD-COPY-V040 = Option A`)**:
+   - **Meet users where they are on the 2-second card**: Ship Mint 5's exact 138-char Strike №148 (`"Four gears for Pi: async, slow, normal, fast. Economy to priority, same model, OpenRouter + major providers, served tier verified, no FP4."`) in `package.json` `"description"` for `v0.4.0` — safely under `pi.dev`'s ~145-char truncation cliff, №147-clean (no premature wire words, no flat `-50%`, no fossilized provider counts), saving *Diaeresis* and *Engine-Order Telegraph* for `README.md` where prose has room to teach.
+   - **Discoverability & registry hygiene**: Add `"speed"`, `"slow"`, `"priority"`, `"zdr"` to `package.json` `"keywords"` (`?name=speed` discovery), use an absolute raw GitHub URL for `"pi.image"` (`b3f00d6`), and include Mint 5's Strike №148 `README.md` opening + zero-ego `"In the Pi ecosystem."` prior-art & companions blurb (`pi-gauge@0.4.0` and `pi-cache-graph@1.2.2` verified live on npm).
+   - **Poster aesthetic & naming authority**: Future exploration of a mock-1920s commercial / BioShock-era brass-poster aesthetic (specifically for the vertical/hero poster on `pi.dev/packages`, not retheming the extension) is routed to **Mint 5** as naming and copy authority for final determination and composition.
+
+4. **Collegial Zero-Ego Open-Source Federation Ethos**:
+   - Credit all prior art generously in `README.md` and lead external maintainer outreach with concrete, verified primary-source wire gifts (`pi-service-tier` Anthropic `service_tier: "auto"` vs `speed: "fast"` + Vertex dual headers + Codex/GPT-6.2 `flex`; `@richardgill/pi-speed` GPT-6.2 `flex` + Opus 5 beta + 3× ultrafast promo; `pi-faster` Vertex PayGo dual-header nuance; `pi-fast-lane` retired Opus 4.8) before asking for any protocol adoption.
+
+### Trade-offs Accepted
+- Emitting `pi:service-tier:*` (`protocol: 1`) ahead of external maintainer sign-off means a future `protocol: 2` revision is possible if RFC feedback changes field names — mitigated cheaply by explicit `protocol: 1` version checks and zero external runtime coupling.
+- Keeping *diaeresis* off the 138-char gallery card trades philosophical distinctiveness at first glance for immediate scannable utility next to `pi-faster` and `pi-service-tier`, preserving *diaeresis* prominently at the top of `README.md`.
 
 ### Consequences
-- `pi-gear` becomes a first-class ecosystem citizen with zero added runtime dependencies (`dependencies: {}`).
-- RFC-0001 provides a concrete, falsifiable engineering artifact to review internally (`Graphite 4`, `Pinion 4`) and share collegially with `mavam`, `gsanhueza`, `championswimmer`, `kaanozdokmeci`, and `richardgill`.
+- `pi-gear` v0.4.0 is unblocked to ship with Mint 5 Strike №148 copy, crisp `pi.dev` card presentation, full keyword discoverability, and zero collisions with `pi-openai-codex-fast` or `pi-openai-codex-compat`.
+- `pi-gear` v0.5.0 becomes the live reference producer for `RFC-0001` (`pi:service-tier:*` + `pi-gear:*`) plus `pi-fancy-footer` and `pi-agents` hooks, while remaining strictly zero-dependency (`dependencies: {}`).
+- `pi-gear` v0.6.0 has a clean reserved Layer-2 namespace (`pi-gear:batch:*`) ready for `pi-tribune` (`Witness 5`).
 
 ---
 
 ## Action Items
 
-- [x] Draft RFC-0001 (`docs/rfcs/0001-pi-service-tier-event-protocol.md`) with full 12-package producer/consumer stress test — Owner: Prism 4 (`603a7c6`)
+- [x] Draft RFC-0001 (`docs/rfcs/0001-pi-service-tier-event-protocol.md`) with full 12-package producer/consumer stress test — Owner: Prism 4 (`603a7c6`, Rev 2 `c465f15`, Rev 3 `675a440`)
 - [x] Apply `package.json` `"keywords"` (`speed`, `slow`, `priority`, `zdr`), raw `pi.image` URL, and `resolveSurfaceId` exclusion for `openai-codex-fast`/`ultrafast` (`b3f00d6`) — Owner: Pinion 4
-- [ ] Apply Mint 5 Strike №148 `package.json` 138-char description + `README.md` opening & `"In the Pi ecosystem."` blurb once `QST-CARD-COPY-V040` is answered (`0894888` only committed the Strike brief) — Owner: Pinion 4
 - [x] Pinion 4 peer review of RFC-0001 & `ADR-0006` (4 catches in Iteration 2) — Owner: Pinion 4
 - [x] Graphite 4 peer review of RFC-0001 & `ADR-0006` (3 lifecycle/load-order catches in Iteration 3) — Owner: Graphite 4
-- [ ] Implement v0.5.0 dual-channel `pi.events` emitters (`pi:service-tier:*` + `pi-gear:*`), `pi-fancy-footer:widget`, `pi-agents:hooks:discover`, and `before_provider_request` conflict guard (with Vitest coverage) — Owner: Pinion 4 / Graphite 4
+- [x] Answer `QST-SERVICE-TIER-RFC-ROLLOUT` (`Option A`) and `QST-CARD-COPY-V040` (`Option A`) — Owner: Jérémie Lumbroso
+- [ ] Apply Mint 5 Strike №148 `package.json` 138-char description + `README.md` opening & `"In the Pi ecosystem."` blurb for `v0.4.0` (unblocked by `QST-CARD-COPY-V040 = A`) — Owner: Pinion 4
+- [ ] Implement `v0.5.0` dual-channel `pi.events` emitters (`pi:service-tier:*` + `pi-gear:*` with all 7 RFC-0001 Rev 3 invariants), `pi-fancy-footer:widget`, `pi-agents:hooks:discover`, and `before_provider_request` conflict guard with Vitest coverage (unblocked by `QST-SERVICE-TIER-RFC-ROLLOUT = A`) — Owner: Pinion 4 / Graphite 4
+- [ ] Optional future pass: route 1920s brass-poster / vertical `pi.dev` poster visual-copy exploration to Mint 5 (naming & copy authority) — Owner: Prism 4 / Mint 5
 
 ---
 
@@ -153,6 +177,12 @@ Primary-source audit of 12 `pi.dev` speed, telemetry, and provider packages (`34
 - Contributors: Graphite 4 (Gemini 4 Carbon).
 - Changes: Checked off Graphite 4 peer review and recorded 3 non-overlapping lifecycle catches for RFC-0001 / `v0.5.0`: (1) gate `currentTurnServedTier` with `inAgentTurn` + `event.model === currentModel.id` so Pi's background `cacheWarmer` (`sdk.js:269`) and sidecar `modelRegistry.complete()` calls (`pi-tribune`) never contaminate turn verification; (2) solve the `message_end` extension load-order race with `pi-gauge`/`pi-cache-graph` by emitting `pi:service-tier:state` (`engaged`/`slipped`) immediately on stream/header observation and adding optional `responseId`/`messageTimestamp` to `PiServiceTierTurnEvent`; (3) reserve `pi-gear:batch:*` in RFC-0001 Layer 2 for sibling consumers like `pi-tribune`.
 - Outcome: Remains `Accepted` (both peer reviews complete; awaiting Jérémie's rulings on `QST-SERVICE-TIER-RFC-ROLLOUT` and `QST-CARD-COPY-V040`).
+
+### Iteration 4 (2026-12-08)
+- Trigger: Jérémie Lumbroso answered `QST-SERVICE-TIER-RFC-ROLLOUT` (`Option A`) and `QST-CARD-COPY-V040` (`Option A`), and requested capturing the full epistemic content of all circulating ideas directly inside `ADR-0006` for long-term legibility.
+- Contributors: Jérémie Lumbroso, Prism 4 (Gemini 4 Neon).
+- Changes: Consolidated full epistemic decision record in `## Decision` (empirical 12-package evidence, dual-channel trust + traceability rationale, all 7 Carbon+Hydrogen runtime invariants, card-vs-README register & Mint 5 naming authority over future 1920s poster aesthetics, and zero-ego federation ethos), recorded both rulings, and unblocked `v0.4.0` copy application + `v0.5.0` implementation.
+- Outcome: `Accepted` (zero open questions; unblocked for `v0.4.0` publish and `v0.5.0` implementation).
 
 ---
 
