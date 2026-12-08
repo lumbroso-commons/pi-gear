@@ -2,7 +2,16 @@
 
 ![pi-gear architecture banner](assets/banner.png)
 
-**pi-gear** is the cost-versus-time gearbox for the [Pi coding agent](https://pi.dev) (`@earendil-works/pi-coding-agent`): shift the *same model* between **`async`** (queued batch, typically −50%), **`slow`** (economy, typically −30–50% by provider), **`normal`**, and **`fast`** (priority) — across OpenRouter and 15 direct surfaces including Anthropic, OpenAI, Google Gemini, Vertex, Bedrock, Fireworks, xAI, and Mistral. And every turn, the **engine-order telegraph** in the footer answers with what actually served: `engaged`, or `slipped` — a requested discount is never silently billed as standard.
+**pi-gear** is the cost-versus-time gearbox for the [Pi coding agent](https://pi.dev) (`@earendil-works/pi-coding-agent`) — shift the *same model* through four functional gears:
+
+- **`async`** — queued batch / overnight freight (typically −50%)
+- **`slow`** — synchronous economy tier (typically −30–50% by provider)
+- **`normal`** — standard 1× default rate
+- **`fast`** — priority / turbo lane (plus `/gear ultrafast` where supported)
+
+Works across **OpenRouter** and **15 direct surfaces** — including Anthropic, OpenAI, Azure / Microsoft Foundry, Google Gemini, Vertex AI, AWS Bedrock, Fireworks, xAI, and Mistral.
+
+Every turn, the **engine-order telegraph** in the footer answers back with what the upstream engine actually served (`engaged` or `slipped`) — so a requested discount is never silently billed as standard.
 
 ## Installation
 
@@ -123,6 +132,14 @@ To bridge controllers and observers without adding package dependencies, `pi-gea
 - [`pi-openai-codex-fast`](https://github.com/2h2d-co/pi-openai-codex-fast) (by [@kaanozdokmeci](https://github.com/2h2d-co)): Registers dedicated `openai-codex-fast` and `openai-codex-ultrafast` providers; `pi-gear` explicitly leaves those custom providers untouched.
 - [`pi-fancy-footer`](https://github.com/mavam/pi-fancy-footer) & [`pi-agents`](https://github.com/mavam/pi-agents) (by [@mavam](https://github.com/mavam)): `pi-gear` speaks both zero-dependency `protocol: 1` event protocols out of the box (telegraph footer widget and child-agent gear inheritance).
 - [`pi-wallaby-provider`](https://github.com/Dawncoral/pi-wallaby-provider) & [`@zgltyq/pi-provider-kimi-code`](https://github.com/ZGltYQ/pi-provider-kimi-code): Custom Kimi providers exposing `-highspeed` model IDs; pass through cleanly alongside `pi-gear`.
+
+## Architecture & Deliberations
+
+All of `pi-gear`'s design decisions, provider wire audits, and trade-offs are recorded openly in this repository using the **[ADRs4AI](https://adrs.systems)** framework:
+
+- **Architectural Deliberation Records (`docs/adr/`)** — every invariant (`ADR-0001` four-gear taxonomy, `ADR-0002` no-model-switching continuity, `ADR-0003` spillover UX & strict lock, `ADR-0004` 15-surface wire accuracy & `BAN FP4`, `ADR-0005` encrypted-reasoning portability & privacy diaeresis, `ADR-0006` ecosystem interoperability) lives with its full evidence and rationale on the record.
+- **Ecosystem Interoperability RFC (`docs/rfcs/0001-pi-service-tier-event-protocol.md`)** — zero-dependency `pi:service-tier` (`protocol: 1`) event specification stress-tested across 12 `pi.dev` packages.
+- **Primary-Source Research (`docs/research/`)** — live provider tier syntheses and `pi.dev` ecosystem reconnaissance.
 
 ## Credits & License
 
