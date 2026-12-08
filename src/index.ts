@@ -1564,20 +1564,20 @@ export function formatTelegraphBadge(
 
 	if (servedTier) {
 		if (isGearEngaged(gear, servedTier)) {
-			const icon = gear === "fast" ? "⚡" : gear === "ultrafast" ? "⚡⚡" : gear === "async" ? "🌙" : "⚙️";
+			const icon = gear === "fast" ? "⚡" : gear === "ultrafast" ? "⚡⚡" : gear === "async" ? "🌙" : "⚙︎";
 			const rateNote = gear === "slow" || gear === "async" ? " -50%" : "";
 			return `${icon} gear:${gear}${strictTag}${aliasTag} · engaged (${servedTier}${rateNote})`;
 		}
 		const s = servedTier.toLowerCase();
 		const servedLabel = s === "default" || s === "standard" || s === "on_demand" ? "1×" : servedTier;
 		const retryNote = options?.retrying ? ", retrying" : "";
-		return `⚠️ gear:${gear}${strictTag}${aliasTag} · slipped→${servedLabel} (busy${retryNote})`;
+		return `⚠︎ gear:${gear}${strictTag}${aliasTag} · slipped→${servedLabel} (busy${retryNote})`;
 	}
 	switch (gear) {
 		case "async":
 			return `🌙 gear:async${strictTag}${aliasTag} (overnight freight -50%)`;
 		case "slow":
-			return `⚙️ gear:slow${strictTag}${aliasTag} (flex -50%)`;
+			return `⚙︎ gear:slow${strictTag}${aliasTag} (flex -50%)`;
 		case "fast":
 			return `⚡ gear:fast${strictTag}${aliasTag} (priority)`;
 		case "ultrafast":

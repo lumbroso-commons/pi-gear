@@ -191,16 +191,16 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 	});
 
 	it("formats engaged, strict, alias, and slipped->1x telegraph badges and classifies missing telemetry as unverified", () => {
-		expect(formatTelegraphBadge("slow", "flex")).toBe("⚙️ gear:slow · engaged (flex -50%)");
+		expect(formatTelegraphBadge("slow", "flex")).toBe("⚙︎ gear:slow · engaged (flex -50%)");
 		expect(formatTelegraphBadge("slow", "flex", { strict: true })).toBe(
-			"⚙️ gear:slow [strict] · engaged (flex -50%)",
+			"⚙︎ gear:slow [strict] · engaged (flex -50%)",
 		);
 		expect(formatTelegraphBadge("fast", "fast", { aliasedDeployment: "claude-opus-5-5-fast" })).toBe(
 			"⚡ gear:fast via claude-opus-5-5-fast · engaged (fast)",
 		);
-		expect(formatTelegraphBadge("fast", "default")).toBe("⚠️ gear:fast · slipped→1× (busy)");
+		expect(formatTelegraphBadge("fast", "default")).toBe("⚠︎ gear:fast · slipped→1× (busy)");
 		expect(formatTelegraphBadge("slow", "standard", { retrying: true })).toBe(
-			"⚠️ gear:slow · slipped→1× (busy, retrying)",
+			"⚠︎ gear:slow · slipped→1× (busy, retrying)",
 		);
 		const fwSpotPolicy = findSurfaceGearPolicy("fireworks", "slow");
 		expect(classifyServedTier("slow", undefined, fwSpotPolicy)).toBe("unverified");
@@ -378,14 +378,14 @@ describe("Regression tests", () => {
 
 		await handlers.get("session_start")![0]({}, ctx);
 		await commands.get("slow")!("", ctx);
-		expect(statuses.at(-1)).toBe("⚙️ gear:slow (flex -50%)");
+		expect(statuses.at(-1)).toBe("⚙︎ gear:slow (flex -50%)");
 
 		// Turn 1: google-dev uses params.config.serviceTier (not top-level service_tier)
 		const req1 = handlers.get("before_provider_request")![0]({ payload: { model: "gemini-4-carbon" } }, ctx);
 		expect(req1).toEqual({ model: "gemini-4-carbon", config: { serviceTier: "flex" } });
 
 		handlers.get("provider_stream_event")![0]({ data: { usageMetadata: { serviceTier: "standard" } } }, ctx);
-		expect(statuses.at(-1)).toBe("⚠️ gear:slow · slipped→1× (busy)");
+		expect(statuses.at(-1)).toBe("⚠︎ gear:slow · slipped→1× (busy)");
 		expect(notifications.at(-1)?.msg).toContain("at capacity on this turn");
 
 		// Turn 2: slow remains armed and still injects config.serviceTier: "flex"
@@ -395,11 +395,11 @@ describe("Regression tests", () => {
 		// User explicitly activates /gear retry -> retrying shows truthfully on subsequent slip
 		await commands.get("gear")!("retry", ctx);
 		handlers.get("provider_stream_event")![0]({ data: { usageMetadata: { serviceTier: "standard" } } }, ctx);
-		expect(statuses.at(-1)).toBe("⚠️ gear:slow · slipped→1× (busy, retrying)");
+		expect(statuses.at(-1)).toBe("⚠︎ gear:slow · slipped→1× (busy, retrying)");
 
 		// Turn 3: flex clears -> flips back to engaged
 		handlers.get("provider_stream_event")![0]({ data: { usageMetadata: { serviceTier: "flex" } } }, ctx);
-		expect(statuses.at(-1)).toBe("⚙️ gear:slow · engaged (flex -50%)");
+		expect(statuses.at(-1)).toBe("⚙︎ gear:slow · engaged (flex -50%)");
 
 		// Cache-pool warning triggers on high rebuild cost when shifting to openrouter (crossing pools)
 		const origFetch = globalThis.fetch;
