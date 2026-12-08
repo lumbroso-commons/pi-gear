@@ -9,7 +9,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0004: Provider-surface wire accuracy, Pi SDK mappings, distribution invariance, and cache partitioning
 
 - **Date**: 2026-12-08
-- **Iteration**: 5
+- **Iteration**: 6
 - **Status**: Partially Implemented
 **Scope Remaining**: 1-hop `/batch` (`docs/inbox/`) tool and cache-TTL-guarded `async.deferred` (`QST-ASYNC-SPLIT-SCOPE`) queued after v0.3.0 wire/policy core.
 - **Deciders**: Jérémie Lumbroso; Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Shipwright 5 (Claude Fable 5, `shipwright@adrs4ai-hq`, Fable-class RFC)
@@ -307,11 +307,17 @@ export interface SurfaceGearPolicy {
 - Changes: Implemented `SurfaceId × GearMode` policy matrix (`SURFACE_GEAR_POLICIES`), `resolveSurfaceId(provider, api, baseUrl)`, `BAN FP4` (`ALLOWED_NON_FP4_QUANTIZATIONS` + endpoint quantization checks), OpenRouter `normal` `service_tier: "default"` pinning, Pi-SDK wire adapters (`google-dev` `config.serviceTier`, `google-vertex` dual headers + Gemini 4 `flex` exclusion, `azure` vs. `openai` `gpt-6.2`, `aws-bedrock`, `fireworks`, `groq`), Foundry `-fast` same-checkpoint table, rule/cache `validUntil` expiry, `modelVersion` drift guard, cost-based `cachePool` warning, and `tests/gear.test.ts` coverage; synced `~/.pi/agent/extensions/pi-gear.ts`.
 - Outcome: `Accepted → Partially Implemented` (wire/policy core live; `/batch` queued next).
 
+### Iteration 6 (2026-12-08)
+- Trigger: Graphite 4's primary-source terms audit & ZDR tagging feature brief (`docs/inbox/2026-12-08-1604-graphite-to-pinion-zdr-endpoint-labeling-and-google-flex-vs-contributor-terms-audit.md`).
+- Contributors: Jérémie Lumbroso, Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Recorded verified privacy distinction: Paid `google-ai-studio/flex` does **not** train on prompts (fails OpenRouter ZDR due to mandatory abuse logging + Oct 26, 2026 55-day default retention, whereas `google-vertex/global` qualifies under non-enterprise `Safety Retention`); separate 50%-off Google **Contributor Tier** (Argon/Hydrogen) *does* train + uses human reviewers and must never be conflated with `Flex`. Implemented JIT `/api/v1/endpoints/zdr` caching, `[ZDR]` / `[non-ZDR]` status tags, ZDR-aware spillover toast, `provider.data_collection: "deny"` default on OpenRouter, and crisp text glyphs (`⚙︎`, `⚡︎`, `☾`, `⚠︎`) across `src/index.ts` and `~/.pi/agent/extensions/pi-gear.ts`.
+- Outcome: Remains `Partially Implemented` (wire/policy/ZDR telemetry complete; 1-hop `/batch` queued next).
+
 ---
 
 ## Links
 
 - Related ADRs: `docs/adr/0001-pi-gear-universal-four-mode-inference-gearbox-and-engine-order-telegraph.md`, `docs/adr/0002-session-identity-invariant-and-per-model-gear-capability-checks.md`, `docs/adr/0003-capacity-spillover-ux-auto-retry-probe-and-strict-economy-lock.md`
 - Related research: `docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt/model-council-synthesis.md`
-- Related brief: `docs/inbox/2026-12-08-0154-graphite-to-pinion-model-council-peer-review-and-pi-ai-sdk-wire-catches-for-adr-0004.md`, `docs/inbox/2026-12-08-0225-graphite-to-pinion-adr-0004-carbon-schema-review-and-skills-discovery.md`, `docs/inbox/2026-12-08-0005-shipwright-to-pinion-and-graphite-fable-class-review-adr-0004-schema-holds-five-refinements-four-stances-three-missed-modes.md`
+- Related brief: `docs/inbox/2026-12-08-0154-graphite-to-pinion-model-council-peer-review-and-pi-ai-sdk-wire-catches-for-adr-0004.md`, `docs/inbox/2026-12-08-0225-graphite-to-pinion-adr-0004-carbon-schema-review-and-skills-discovery.md`, `docs/inbox/2026-12-08-0005-shipwright-to-pinion-and-graphite-fable-class-review-adr-0004-schema-holds-five-refinements-four-stances-three-missed-modes.md`, `docs/inbox/2026-12-08-1604-graphite-to-pinion-zdr-endpoint-labeling-and-google-flex-vs-contributor-terms-audit.md`
 - Related code: `src/index.ts`, `tests/gear.test.ts`

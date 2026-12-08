@@ -125,6 +125,7 @@ export interface SurfaceGearPolicy {
 
 export interface GearConfigFile {
 	zdrRequired?: boolean;
+	allowDataCollection?: boolean;
 	anthropicPriorityCommitted?: boolean;
 	cacheWarningMinUsd?: number;
 	quietCacheNotice?: boolean;
@@ -170,6 +171,10 @@ export interface GearCacheFile {
 			endpoints: OpenRouterEndpoint[];
 		}
 	>;
+	zdr?: {
+		fetchedAt: number;
+		tagsByModel: Record<string, string[]>;
+	};
 }
 
 export interface GearIncidentRecord {
@@ -1133,7 +1138,11 @@ export function readGearCache(cachePath = DEFAULT_GEAR_CACHE_PATH): GearCacheFil
 		if (!existsSync(cachePath)) return { version: 1, models: {} };
 		const parsed = JSON.parse(readFileSync(cachePath, "utf8")) as Partial<GearCacheFile>;
 		if (parsed.version === 1 && parsed.models && typeof parsed.models === "object") {
-			return { version: 1, models: parsed.models };
+			return {
+				version: 1,
+				models: parsed.models,
+				...(parsed.zdr && typeof parsed.zdr === "object" ? { zdr: parsed.zdr } : {}),
+			};
 		}
 	} catch {
 		// Corrupted cache degrades cleanly.
@@ -1164,6 +1173,62 @@ export async function fetchOpenRouterEndpoints(
 	} catch {
 		return undefined;
 	}
+}
+
+export async function fetchOpenRouterZdrTags(
+	fetchImpl: typeof fetch = fetch,
+): Promise<Record<string, string[]> | undefined> {
+	try {
+		const resp = await fetchImpl("https://openrouter.ai/api/v1/endpoints/zdr", {
+			signal: AbortSignal.timeout(4000),
+		});
+		if (!resp.ok) return undefined;
+		const body = (await resp.json()) as { data?: Array<{ model_id?: string; tag?: string }> };
+		const rows = Array.isArray(body.data) ? body.data : [];
+		const tagsByModel: Record<string, string[]> = {};
+		for (const row of rows) {
+			if (!row.model_id || !row.tag) continue;
+			const list = tagsByModel[row.model_id] ?? [];
+			if (!list.includes(row.tag)) list.push(row.tag);
+			tagsByModel[row.model_id] = list;
+		}
+		return tagsByModel;
+	} catch {
+		return undefined;
+	}
+}
+
+export async function resolveOpenRouterZdrTags(
+	modelId: string,
+	options?: {
+		forceRefresh?: boolean;
+		cachePath?: string;
+		nowMs?: number;
+		ttlMs?: number;
+		fetchImpl?: typeof fetch;
+	},
+): Promise<{ tags?: string[]; source: "cache" | "live" | "unknown" }> {
+	const cachePath = options?.cachePath ?? DEFAULT_GEAR_CACHE_PATH;
+	const nowMs = options?.nowMs ?? Date.now();
+	const ttlMs = options?.ttlMs ?? OPENROUTER_CACHE_TTL_MS;
+	const cache = readGearCache(cachePath);
+
+	if (!options?.forceRefresh && cache.zdr && nowMs - cache.zdr.fetchedAt < ttlMs) {
+		return { tags: cache.zdr.tagsByModel[modelId] ?? [], source: "cache" };
+	}
+
+	const tagsByModel = await fetchOpenRouterZdrTags(options?.fetchImpl);
+	if (tagsByModel) {
+		const latest = readGearCache(cachePath);
+		latest.zdr = { fetchedAt: nowMs, tagsByModel };
+		writeGearCache(latest, cachePath);
+		return { tags: tagsByModel[modelId] ?? [], source: "live" };
+	}
+
+	if (cache.zdr) {
+		return { tags: cache.zdr.tagsByModel[modelId] ?? [], source: "cache" };
+	}
+	return { source: "unknown" };
 }
 
 function isCacheEntryFresh(
@@ -1213,13 +1278,20 @@ export async function resolveGearCapability(
 	const cached = cache.models[modelId];
 
 	if (!options?.forceRefresh && cached && isCacheEntryFresh(cached, nowMs, ttlMs)) {
+		if (!cache.zdr || nowMs - cache.zdr.fetchedAt >= ttlMs) {
+			await resolveOpenRouterZdrTags(modelId, options);
+		}
 		return assessOpenRouterEndpoints(gear, cached.endpoints, "cache");
 	}
 
-	const liveEndpoints = await fetchOpenRouterEndpoints(modelId, options?.fetchImpl);
+	const [liveEndpoints] = await Promise.all([
+		fetchOpenRouterEndpoints(modelId, options?.fetchImpl),
+		resolveOpenRouterZdrTags(modelId, options),
+	]);
 	if (liveEndpoints) {
-		cache.models[modelId] = { fetchedAt: nowMs, endpoints: liveEndpoints };
-		writeGearCache(cache, cachePath);
+		const latest = readGearCache(cachePath);
+		latest.models[modelId] = { fetchedAt: nowMs, endpoints: liveEndpoints };
+		writeGearCache(latest, cachePath);
 		return assessOpenRouterEndpoints(gear, liveEndpoints, "live");
 	}
 
@@ -1405,6 +1477,11 @@ export function applyGearPayloadPatch(
 		// BAN FP4 unconditionally on OpenRouter unless caller already supplied a stricter allowlist
 		if (nextProvider.quantizations === undefined) {
 			nextProvider.quantizations = [...ALLOWED_NON_FP4_QUANTIZATIONS];
+			providerMutated = true;
+		}
+		// Prevent silent routing to training-enabled endpoints (e.g. Contributor Tier) unless opted in
+		if (nextProvider.data_collection === undefined && !options?.config?.allowDataCollection) {
+			nextProvider.data_collection = "deny";
 			providerMutated = true;
 		}
 		// Uniform strict economy/SLA lock across all non-normal gears (ADR-0003 & ADR-0004).
@@ -1593,7 +1670,7 @@ export function formatTelegraphBadge(
 
 	if (servedTier) {
 		if (isGearEngaged(gear, servedTier)) {
-			const icon = gear === "fast" ? "⚡" : gear === "ultrafast" ? "⚡⚡" : gear === "async" ? "🌙" : "⚙︎";
+			const icon = gear === "fast" ? "⚡︎" : gear === "ultrafast" ? "⚡︎⚡︎" : gear === "async" ? "☾" : "⚙︎";
 			const rateNote = gear === "slow" || gear === "async" ? " -50%" : "";
 			return `${icon} gear:${gear}${strictTag}${aliasTag} · engaged (${servedTier}${rateNote})`;
 		}
@@ -1604,13 +1681,13 @@ export function formatTelegraphBadge(
 	}
 	switch (gear) {
 		case "async":
-			return `🌙 gear:async${strictTag}${aliasTag} (overnight freight -50%)`;
+			return `☾ gear:async${strictTag}${aliasTag} (overnight freight -50%)`;
 		case "slow":
 			return `⚙︎ gear:slow${strictTag}${aliasTag} (flex -50%)`;
 		case "fast":
-			return `⚡ gear:fast${strictTag}${aliasTag} (priority)`;
+			return `⚡︎ gear:fast${strictTag}${aliasTag} (priority)`;
 		case "ultrafast":
-			return `⚡⚡ gear:ultrafast${strictTag}${aliasTag}`;
+			return `⚡︎⚡︎ gear:ultrafast${strictTag}${aliasTag}`;
 	}
 }
 
@@ -1743,6 +1820,46 @@ export function formatFriendlyOpenRouterError(
 	].join("\n");
 }
 
+export function formatOpenRouterEndpointLines(
+	endpoints: OpenRouterEndpoint[],
+	zdrTags?: string[],
+): string[] {
+	const zdrSet = zdrTags ? new Set(zdrTags) : undefined;
+	return endpoints.map((ep) => {
+		const tier = ep.service_tier ?? "standard";
+		const zdrLabel = !zdrSet ? "ZDR unknown" : ep.tag && zdrSet.has(ep.tag) ? "ZDR" : "non-ZDR";
+		const qStatus = getEndpointQuantizationStatus(ep);
+		const qLabel =
+			qStatus === "banned-fp4"
+				? `${ep.quantization ?? "fp4"} BANNED`
+				: qStatus === "unverified"
+					? "quantization unverified"
+					: (ep.quantization ?? "verified");
+		return `  • ${ep.tag ?? "?"} [${tier}] [${zdrLabel}] [${qLabel}]: ${fmtPerMillion(ep.pricing?.prompt)}/M in · ${fmtPerMillion(ep.pricing?.completion)}/M out`;
+	});
+}
+
+export function buildSpilloverToastMessage(
+	provider: string | undefined,
+	modelId: string | undefined,
+	activeGear: GearMode,
+	servedTier: string,
+	endpoints?: OpenRouterEndpoint[],
+	zdrTags?: string[],
+): string {
+	const target = `${provider ?? "?"}/${modelId ?? "?"}`;
+	if (provider?.toLowerCase() === "openrouter" && endpoints && zdrTags) {
+		const zdrSet = new Set(zdrTags);
+		const tierTags = getTierEndpointTags(activeGear, endpoints);
+		const allTierNonZdr = tierTags.length > 0 && tierTags.every((tag) => !zdrSet.has(tag));
+		const hasZdrDefault = endpoints.some((ep) => !ep.service_tier && ep.tag && zdrSet.has(ep.tag));
+		if (allTierNonZdr && hasZdrDefault) {
+			return `Note: ${modelId}'s ${activeGear} endpoint(s) (${tierTags.join(", ")}) are [non-ZDR]. If your OpenRouter privacy settings enforce ZDR, OpenRouter skips ${activeGear} and routes to [ZDR] standard (1×); otherwise the ${activeGear} pool was temporarily busy. gear:${activeGear} remains armed (use /${activeGear} strict to enforce).`;
+		}
+	}
+	return `Note: ${target}'s ${activeGear} pool was at capacity on this turn (served ${servedTier}, 1×). gear:${activeGear} remains armed for subsequent turns; run /gear retry to re-check capacity.`;
+}
+
 async function describeOpenRouterTiers(
 	modelId: string,
 	forceRefresh = false,
@@ -1753,33 +1870,29 @@ async function describeOpenRouterTiers(
 	let eps: OpenRouterEndpoint[] | undefined;
 	let sourceLabel = "live";
 
+	const [zdrResult, fetchedEps] = await Promise.all([
+		resolveOpenRouterZdrTags(modelId, { forceRefresh, cachePath }),
+		!forceRefresh && cached && isCacheEntryFresh(cached, Date.now(), OPENROUTER_CACHE_TTL_MS)
+			? Promise.resolve(undefined)
+			: fetchOpenRouterEndpoints(modelId),
+	]);
+
 	if (!forceRefresh && cached && isCacheEntryFresh(cached, Date.now(), OPENROUTER_CACHE_TTL_MS)) {
 		eps = cached.endpoints;
 		sourceLabel = "cached";
-	} else {
-		eps = await fetchOpenRouterEndpoints(modelId);
-		if (eps) {
-			cache.models[modelId] = { fetchedAt: Date.now(), endpoints: eps };
-			writeGearCache(cache, cachePath);
-		} else if (cached) {
-			eps = cached.endpoints;
-			sourceLabel = "stale cache";
-		}
+	} else if (fetchedEps) {
+		eps = fetchedEps;
+		const latest = readGearCache(cachePath);
+		latest.models[modelId] = { fetchedAt: Date.now(), endpoints: fetchedEps };
+		writeGearCache(latest, cachePath);
+	} else if (cached) {
+		eps = cached.endpoints;
+		sourceLabel = "stale cache";
 	}
 
 	if (!eps) return "(could not fetch OpenRouter endpoint pricing — offline or timeout)";
 	if (eps.length === 0) return "(no endpoint metadata listed)";
-	const lines = eps.map((ep) => {
-		const tier = ep.service_tier ?? "standard";
-		const qStatus = getEndpointQuantizationStatus(ep);
-		const qLabel =
-			qStatus === "banned-fp4"
-				? `⛔ ${ep.quantization ?? "fp4"} BANNED`
-				: qStatus === "unverified"
-					? "quantization unverified"
-					: (ep.quantization ?? "verified");
-		return `  • ${ep.tag ?? "?"} [${tier}] [${qLabel}]: ${fmtPerMillion(ep.pricing?.prompt)}/M in · ${fmtPerMillion(ep.pricing?.completion)}/M out`;
-	});
+	const lines = formatOpenRouterEndpointLines(eps, zdrResult.tags);
 	return `(${sourceLabel})\n${lines.join("\n")}`;
 }
 
@@ -2039,8 +2152,18 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				}
 			} else if (!shownSpilloverToast && ctx.hasUI) {
 				shownSpilloverToast = true;
+				const cache = readGearCache(cachePath);
+				const cachedEps = currentModel.id ? cache.models[currentModel.id]?.endpoints : undefined;
+				const zdrTags = currentModel.id && cache.zdr ? (cache.zdr.tagsByModel[currentModel.id] ?? []) : undefined;
 				ctx.ui.notify(
-					`Note: ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"}'s ${activeGear} pool was at capacity on this turn (served ${tier}, 1×). gear:${activeGear} remains armed for subsequent turns; run /gear retry to re-check capacity.`,
+					buildSpilloverToastMessage(
+						currentModel.provider,
+						currentModel.id,
+						activeGear,
+						tier,
+						cachedEps,
+						zdrTags,
+					),
 					"info",
 				);
 			}

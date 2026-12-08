@@ -9,6 +9,7 @@ import piGearExtension, {
 	assessStaticGearCapability,
 	buildHeaderPatch,
 	buildPayloadPatch,
+	buildSpilloverToastMessage,
 	classifyServedTier,
 	estimateCacheRebuildCostUsd,
 	evaluateRuleEligibility,
@@ -16,6 +17,7 @@ import piGearExtension, {
 	extractServedTier,
 	findSurfaceGearPolicy,
 	formatFriendlyOpenRouterError,
+	formatOpenRouterEndpointLines,
 	formatTelegraphBadge,
 	formatUnsupportedGearMessage,
 	generateIncidentCode,
@@ -25,6 +27,7 @@ import piGearExtension, {
 	parseGearCommandArgs,
 	parseGearMode,
 	resolveGearCapability,
+	resolveOpenRouterZdrTags,
 	resolveSurfaceId,
 	writeGearCache,
 } from "../src/index.ts";
@@ -72,7 +75,10 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 		expect(normalPatched).toEqual({
 			model: "google/gemini-4-hydrogen",
 			service_tier: "default",
-			provider: { quantizations: ALLOWED_NON_FP4_QUANTIZATIONS },
+			provider: {
+				quantizations: ALLOWED_NON_FP4_QUANTIZATIONS,
+				data_collection: "deny",
+			},
 			max_tokens: 65536,
 		});
 		expect(ALLOWED_NON_FP4_QUANTIZATIONS).not.toContain("fp4");
@@ -105,6 +111,75 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 				allow_fallbacks: false,
 			});
 		}
+	});
+
+	it("labels [ZDR] vs [non-ZDR] cleanly in /gear status and surfaces ZDR-aware spillover guidance", async () => {
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		let zdrFetches = 0;
+		const mockFetch = (async () => {
+			zdrFetches += 1;
+			return new Response(
+				JSON.stringify({
+					data: [
+						{ model_id: "google/gemini-4-hydrogen", tag: "google-vertex/global" },
+						{ model_id: "google/gemini-4-hydrogen", tag: "google-vertex/global/priority" },
+					],
+				}),
+				{ status: 200 },
+			);
+		}) as unknown as typeof fetch;
+
+		const liveZdr = await resolveOpenRouterZdrTags("google/gemini-4-hydrogen", {
+			cachePath,
+			nowMs: 1000,
+			fetchImpl: mockFetch,
+		});
+		expect(liveZdr.source).toBe("live");
+		expect(liveZdr.tags).toEqual(["google-vertex/global", "google-vertex/global/priority"]);
+
+		const cachedZdr = await resolveOpenRouterZdrTags("google/gemini-4-hydrogen", {
+			cachePath,
+			nowMs: 2000,
+			fetchImpl: mockFetch,
+		});
+		expect(cachedZdr.source).toBe("cache");
+		expect(zdrFetches).toBe(1);
+
+		const eps = [
+			{ tag: "google-ai-studio/flex", service_tier: "flex", quantization: "unknown", pricing: { prompt: "0.00000075", completion: "0.00000375" } },
+			{ tag: "google-vertex/global", service_tier: null, quantization: "unknown", pricing: { prompt: "0.0000015", completion: "0.0000075" } },
+			{ tag: "parasail/fast", service_tier: "priority", quantization: "fp4", pricing: { prompt: "0.000002", completion: "0.000008" } },
+		];
+		const lines = formatOpenRouterEndpointLines(eps, liveZdr.tags);
+		expect(lines[0]).toContain("[non-ZDR] [quantization unverified]");
+		expect(lines[1]).toContain("[ZDR] [quantization unverified]");
+		expect(lines[2]).toContain("[non-ZDR] [fp4 BANNED]");
+
+		const zdrSlipToast = buildSpilloverToastMessage(
+			"openrouter",
+			"google/gemini-4-hydrogen",
+			"slow",
+			"default",
+			eps,
+			liveZdr.tags,
+		);
+		expect(zdrSlipToast).toContain("[non-ZDR]");
+		expect(zdrSlipToast).toContain("google-ai-studio/flex");
+		expect(zdrSlipToast).toContain("[ZDR] standard (1×)");
+
+		const busySlipToast = buildSpilloverToastMessage(
+			"openrouter",
+			"google/gemini-4-hydrogen",
+			"fast",
+			"default",
+			[
+				{ tag: "google-vertex/global/priority", service_tier: "priority", quantization: "unknown" },
+				{ tag: "google-vertex/global", service_tier: null, quantization: "unknown" },
+			],
+			liveZdr.tags,
+		);
+		expect(busySlipToast).toContain("at capacity on this turn");
 	});
 
 	it("rejects fp4 endpoints even when slug omits fp4 (live openai/gpt-oss-120b parasail/fast case) and flags unverified quantizations", () => {
@@ -198,7 +273,7 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 			"⚙︎ gear:slow [strict] · engaged (flex -50%)",
 		);
 		expect(formatTelegraphBadge("fast", "fast", { aliasedDeployment: "claude-opus-5-5-fast" })).toBe(
-			"⚡ gear:fast via claude-opus-5-5-fast · engaged (fast)",
+			"⚡︎ gear:fast via claude-opus-5-5-fast · engaged (fast)",
 		);
 		expect(formatTelegraphBadge("fast", "default")).toBe("⚠︎ gear:fast · slipped→1× (busy)");
 		expect(formatTelegraphBadge("slow", "standard", { retrying: true })).toBe(
@@ -413,6 +488,7 @@ describe("Regression tests", () => {
 		);
 		expect(patched?.provider).toEqual({
 			quantizations: ALLOWED_NON_FP4_QUANTIZATIONS,
+			data_collection: "deny",
 			allow_fallbacks: false,
 			only: ["google-ai-studio/flex"],
 		});
@@ -519,15 +595,22 @@ describe("Regression tests", () => {
 
 		// Cache-pool warning triggers on high rebuild cost when shifting to openrouter (crossing pools)
 		const origFetch = globalThis.fetch;
-		globalThis.fetch = (async () =>
-			new Response(
+		globalThis.fetch = (async (url: string | URL) => {
+			if (String(url).includes("/endpoints/zdr")) {
+				return new Response(
+					JSON.stringify({ data: [{ model_id: "google/gemini-4-argon", tag: "google-ai-studio/priority" }] }),
+					{ status: 200 },
+				);
+			}
+			return new Response(
 				JSON.stringify({
 					data: {
 						endpoints: [{ tag: "google-ai-studio/priority", service_tier: "priority", quantization: "unknown" }],
 					},
 				}),
 				{ status: 200 },
-			)) as unknown as typeof fetch;
+			);
+		}) as unknown as typeof fetch;
 		try {
 			ctx.model = {
 				provider: "openrouter",
