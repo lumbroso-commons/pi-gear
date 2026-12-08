@@ -51,7 +51,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 ## Questions
 
 ### QST-GITHUB-ORG-HOME: Should `pi-gear` publish from day 1 under `github.com/lumbroso-commons/pi-gear` or remain under `github.com/jlumbroso/pi-gear`?
-- Status: unanswered
+- Status: answered
 - Why asking: `package.json` (`repository.url` and `pi.image` raw GitHub banner URL), `docs/inbox/agent-sessions.json` (`_hive_repository`), the npm tarball, `pi.dev/packages/pi-gear`, and every link in our Wave-1 RFC outreach all hardcode the GitHub org slug. Deciding before the first `npm publish` avoids broken `pi.image` thumbnails or redirect churn later.
 - Need: pick a letter (or override — any shape answers)
 
@@ -64,7 +64,7 @@ Options:
 **A — publish-under-lumbroso-commons.** *Rationale*: Live inspection of `https://github.com/lumbroso-commons` confirms the org is already domain-verified (`lumbroso.computer`), carries a 750-star MIT flagship (`free-disk-space`), and its exact bio reads *"Open-source tools kept with their reasoning on the record — each repo's decisions and their why live in `docs/adr/`"* — a verbatim fit for `pi-gear`'s ADRs4AI architecture and RFC-0001 community-maintainer posture. Launching there from day 1 also signals immediately to peers (`mavam`, `gsanhueza`, `championswimmer`, `kaanozdokmeci`) that `pi-gear` is built as neutral, long-lived commons infrastructure inviting co-maintainers, and keeps `package.json`'s `pi.image` raw GitHub URL and `repository.url` canonical from version 1 on npm. *Confidence*: 0.90 — because both the org's verified mission statement and the npm `pi.image` URL permanence point cleanly to **A**. *If wrong*: if `lumbroso-commons` has stricter org-level CI/CLA/release gates that would delay `v0.5.1` npm publish this week, this flips to **B** (transferring later via GitHub's automatic redirect).
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Approving Option A. By the way, I'll note at least here that this is the first ADRs4AI-based project (that I know of) that was entirely built by models not from the Claude family, with our stellar team of Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen), and Prism 4 (Gemini 4 Neon).
 
 ---
 

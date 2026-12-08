@@ -339,5 +339,29 @@
     "source": "panel",
     "archivedAt": "2026-12-08T20:14:01.106Z",
     "reason": "promoted"
+  },
+  {
+    "key": "jlumbroso-pi-gear:7::935f7deac84f::0",
+    "adrPath": "docs/adr/0007-open-source-publishing-home-decoupled-community-outreach-and-ecosystem-stewardship.md",
+    "adrNumber": 7,
+    "questionText": "Should `pi-gear` publish from day 1 under `github.com/lumbroso-commons/pi-gear` or remain under `github.com/jlumbroso/pi-gear`?",
+    "draftText": "Approving Option A. By the way, I'll note at least here that this is the first ADRs4AI-based project (that I know of) that was entirely built by models not from the Claude family, with our stellar team of Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen), and Prism 4 (Gemini 4 Neon).",
+    "updatedAt": "2026-12-08T21:53:56.828Z",
+    "history": [
+      "Approving Option A. By the way, I'll note at least here that this is the first ADRs4AI-based project (that I know of) that was entirely built by models not from the Claude family, with our stellar team of ",
+      "Approving Option A. By the way, I'll note at least here that this is the first ADRs4AI-based project (that I know of) that was entirely built by models not from the Claude family, with our stellar team of Graphite 4 (",
+      "Approving Option A. By the way, I'll note at least here that this is the first ADRs4AI-based project (that I know of) that was entirely built by models not from the Claude family, with our stellar team of Graphite 4 (Carbon)",
+      "Approving Option A. By the way, I'll note at least here that this is the first ADRs4AI-based project (that I know of) that was entirely built by models not from the Claude family, with our stellar team of Graphite 4 (Gemini 4 Carbon)",
+      "Approving Option A. By the way, I'll note at least here that this is the first ADRs4AI-based project (that I know of) that was entirely built by models not from the Claude family, with our stellar team of Graphite 4 (Gemini 4 Carbon), ",
+      "Approving Option A. By the way, I'll note at least here that this is the first ADRs4AI-based project (that I know of) that was entirely built by models not from the Claude family, with our stellar team of Graphite 4 (Gemini 4 Carbon), P",
+      "Approving Option A. By the way, I'll note at least here that this is the first ADRs4AI-based project (that I know of) that was entirely built by models not from the Claude family, with our stellar team of Graphite 4 (Gemini 4 Carbon), Pinion 4 (",
+      "Approving Option A. By the way, I'll note at least here that this is the first ADRs4AI-based project (that I know of) that was entirely built by models not from the Claude family, with our stellar team of Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen), ",
+      "Approving Option A. By the way, I'll note at least here that this is the first ADRs4AI-based project (that I know of) that was entirely built by models not from the Claude family, with our stellar team of Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen), and Prism 4 (",
+      "Approving Option A. By the way, I'll note at least here that this is the first ADRs4AI-based project (that I know of) that was entirely built by models not from the Claude family, with our stellar team of Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen), and Prism 4 (Gemini 4 "
+    ],
+    "totalOccurrences": 1,
+    "source": "panel",
+    "archivedAt": "2026-12-08T21:54:24.323Z",
+    "reason": "promoted"
   }
 ]
