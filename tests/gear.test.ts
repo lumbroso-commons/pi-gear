@@ -28,7 +28,10 @@ import piGearExtension, {
 	getEndpointQuantizationStatus,
 	getTargetEndpointMaxCompletionTokens,
 	getTierEndpointTags,
+	hasBranchEncryptedReasoning,
+	hasOutboundEncryptedReasoning,
 	isModelVersionDrift,
+	isProviderBoundReasoningDetail,
 	parseGearCommandArgs,
 	parseGearMode,
 	resolveGearCapability,
@@ -466,6 +469,160 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 });
 
 describe("Regression tests", () => {
+	it("detects Anthropic reasoning.text.signature (Amazon Bedrock <-> anthropic/fast) and ignores unsigned reasoning.summary", async () => {
+		// Bug (Graphite 4 catch, 2026-12-08): Anthropic on OpenRouter uses type:"reasoning.text" with
+		// a cryptographic .signature (not "reasoning.encrypted"), while unsigned "reasoning.summary" is NOT pinned.
+		const unsignedSummaryOnly = [
+			{
+				role: "assistant",
+				content: "ok",
+				reasoning_details: [{ type: "reasoning.summary", summary: "unsigned summary" }],
+			},
+		];
+		expect(hasOutboundEncryptedReasoning(unsignedSummaryOnly)).toBe(false);
+		expect(
+			stripOutboundReasoningBeforeWatermark([{ role: "user", content: "hi" }, ...unsignedSummaryOnly, { role: "user", content: "next" }], 2)
+				.strippedCount,
+		).toBe(0);
+
+		const anthropicSignedDetail = {
+			type: "reasoning.text",
+			text: "checking",
+			signature: "EqoBCkYICxgCKkB...",
+		};
+		expect(isProviderBoundReasoningDetail(anthropicSignedDetail)).toBe(true);
+		expect(
+			hasOutboundEncryptedReasoning([{ role: "assistant", reasoning_details: [anthropicSignedDetail] }]),
+		).toBe(true);
+		expect(
+			hasBranchEncryptedReasoning([
+				{
+					type: "message",
+					message: {
+						role: "assistant",
+						content: [{ type: "thinking", thinking: "checking", thinkingSignature: JSON.stringify([anthropicSignedDetail]) }],
+					},
+				},
+			]),
+		).toBe(true);
+
+		const bedrockToAnthropicFastEps = [
+			{ tag: "amazon-bedrock", provider_name: "Amazon Bedrock", service_tier: null, quantization: "unknown" },
+			{ tag: "anthropic", provider_name: "Anthropic", service_tier: null, quantization: "unknown" },
+			{ tag: "anthropic/fast", provider_name: "Anthropic", service_tier: "priority", quantization: "unknown" },
+		];
+		const zdrTags = ["amazon-bedrock"];
+		expect(classifyOpenRouterSlipCause("fast", bedrockToAnthropicFastEps, zdrTags, true, "Amazon Bedrock")).toBe(
+			"pinned",
+		);
+
+		// End-to-end: Bedrock-signed Opus 5.5 -> /fast slips as (pinned), then /fast unlock strips signature cleanly
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const statuses: Array<string | undefined> = [];
+		const notifications: Array<{ msg: string; level: string }> = [];
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		writeGearCache(
+			{
+				version: 1,
+				models: { "anthropic/claude-opus-5.5": { fetchedAt: Date.now(), endpoints: bedrockToAnthropicFastEps } },
+				zdr: { fetchedAt: Date.now(), tagsByModel: { "anthropic/claude-opus-5.5": zdrTags } },
+			},
+			cachePath,
+		);
+
+		piGearExtension(
+			{
+				registerFlag() {},
+				getFlag() {
+					return undefined;
+				},
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				appendEntry() {},
+			} as any,
+			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath: join(dir, "gear.json") },
+		);
+
+		const ctx = {
+			hasUI: true,
+			model: {
+				provider: "openrouter",
+				id: "anthropic/claude-opus-5.5",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+			},
+			sessionManager: {
+				getBranch: () => [
+					{
+						type: "message",
+						message: {
+							role: "assistant",
+							content: [{ type: "thinking", thinking: "checking", thinkingSignature: JSON.stringify([anthropicSignedDetail]) }],
+						},
+					},
+				],
+			},
+			getContextUsage: () => ({ tokens: 1000, contextWindow: 1_000_000, percent: 0.1 }),
+			ui: {
+				setStatus(_id: string, text: string | undefined) {
+					statuses.push(text);
+				},
+				notify(msg: string, level: string) {
+					notifications.push({ msg, level });
+				},
+			},
+		};
+
+		await handlers.get("session_start")![0]({}, ctx);
+		await commands.get("fast")!("", ctx);
+		await handlers.get("turn_start")![0]({}, ctx);
+		await handlers.get("before_provider_request")![0](
+			{
+				payload: {
+					model: "anthropic/claude-opus-5.5",
+					messages: [
+						{ role: "user", content: "old" },
+						{ role: "assistant", content: "prior", reasoning_details: [anthropicSignedDetail] },
+						{ role: "user", content: "go fast" },
+					],
+				},
+			},
+			ctx,
+		);
+		handlers.get("provider_stream_event")![0](
+			{ model: "anthropic/claude-opus-5.5", data: { provider: "Amazon Bedrock", usage: { service_tier: "default" } } },
+			ctx,
+		);
+		expect(statuses.at(-1)).toBe("⚠︎ gear:fast · slipped→1× (pinned)");
+		expect(notifications.at(-1)?.msg).toContain("Amazon Bedrock");
+		expect(notifications.at(-1)?.msg).toContain("/fast unlock");
+
+		await commands.get("fast")!("unlock", ctx);
+		await handlers.get("turn_start")![0]({}, ctx);
+		const unlockedReq = await handlers.get("before_provider_request")![0](
+			{
+				payload: {
+					model: "anthropic/claude-opus-5.5",
+					messages: [
+						{ role: "user", content: "old" },
+						{ role: "assistant", content: "prior", reasoning_details: [anthropicSignedDetail] },
+						{ role: "user", content: "go fast unlocked" },
+					],
+				},
+			},
+			ctx,
+		);
+		expect((unlockedReq?.messages?.[1] as Record<string, unknown>).reasoning_details).toBeUndefined();
+	});
+
 	it("diagnoses existing Vertex-encrypted branch + non-strict /slow as slipped->1x (pinned) with /slow unlock guidance, never blaming ZDR (Graphite 4 2031 catch)", async () => {
 		// Regression (Graphite 4 dogfood catch, 2026-12-08): when Google ZDR is OFF, running non-strict
 		// /slow inside an existing session with Vertex reasoning_details fell back to Google ("google-vertex/global")

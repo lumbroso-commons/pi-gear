@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.5.1] - 2026-12-08
 
 ### Fixed
-- **Encrypted-session pin vs. ZDR slip diagnosis (`slipCause: "pinned"`)**: When a user enables non-strict `/slow` inside an existing session that already has encrypted reasoning (`reasoning_details` / `thinkingSignature`) bound to another endpoint (e.g., `google-vertex/global`), `pi-gear` now reports `⚠︎ gear:slow · slipped→1× (pinned)` and guides the user cleanly to `/slow unlock` instead of falsely blaming `Google ZDR`. Softened non-strict `[non-ZDR]` spillover copy to reflect either ZDR or temporary capacity saturation, and added `"pinned"` to `RFC-0001`'s `PiServiceTierSlipCause`.
+- **Encrypted-session pin vs. ZDR slip diagnosis (`slipCause: "pinned"`)**: When a user enables a non-strict gear inside an existing session that already has provider-bound reasoning (`reasoning.encrypted`, Anthropic `reasoning.text` with `.signature` across `Amazon Bedrock` ↔ `Anthropic`, `reasoning_opaque`, or `thoughtSignature`) bound to another endpoint, `pi-gear` reports `⚠︎ gear:<mode> · slipped→1× (pinned)` and guides cleanly to `/<mode> unlock` instead of falsely blaming ZDR — while excluding unsigned `reasoning.summary` items from false positives. Softened non-strict `[non-ZDR]` spillover copy and added `"pinned"` to `RFC-0001`'s `PiServiceTierSlipCause`.
 
 ## [0.5.0] - 2026-12-08
 

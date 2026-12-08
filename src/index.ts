@@ -1636,7 +1636,7 @@ export function stripOutboundReasoningBeforeWatermark(
 		}
 		const msg = rawMsg as Record<string, unknown>;
 		if (msg.role !== "assistant") return rawMsg;
-		if (msg.reasoning_details === undefined && msg.reasoning_opaque === undefined) return rawMsg;
+		if (!hasOutboundEncryptedReasoning([msg])) return rawMsg;
 		const copy: Record<string, unknown> = { ...msg };
 		delete copy.reasoning_details;
 		delete copy.reasoning_opaque;
@@ -1975,13 +1975,55 @@ export function isZdrPrunedTier(
 	return { pruned: allTierNonZdr && hasZdrDefault, tierTags };
 }
 
+const PLAIN_REASONING_FIELDS = new Set(["reasoning_content", "reasoning", "reasoning_text"]);
+
+export function isProviderBoundReasoningDetail(detail: unknown): boolean {
+	if (!detail || typeof detail !== "object" || Array.isArray(detail)) return false;
+	const d = detail as Record<string, unknown>;
+	if (d.type === "reasoning.encrypted" && typeof d.data === "string" && d.data.length > 0) {
+		return true;
+	}
+	if (d.type === "reasoning.text" && typeof d.signature === "string" && d.signature.length > 0) {
+		return true;
+	}
+	return false;
+}
+
+export function isProviderBoundThinkingSignature(signature: unknown): boolean {
+	if (typeof signature !== "string" || !signature) return false;
+	if (PLAIN_REASONING_FIELDS.has(signature)) return false;
+	if (signature[0] === "[") {
+		try {
+			const parsed = JSON.parse(signature) as unknown;
+			return Array.isArray(parsed) && parsed.some(isProviderBoundReasoningDetail);
+		} catch {
+			return false;
+		}
+	}
+	if (signature[0] === "{") {
+		try {
+			const parsed = JSON.parse(signature) as Record<string, unknown>;
+			return typeof parsed.reasoning_opaque === "string" && parsed.reasoning_opaque.length > 0;
+		} catch {
+			return false;
+		}
+	}
+	// Non-field opaque signature (e.g., native Anthropic thinking.signature)
+	return true;
+}
+
 export function hasOutboundEncryptedReasoning(messages: unknown): boolean {
 	if (!Array.isArray(messages)) return false;
 	for (const rawMsg of messages) {
 		if (!rawMsg || typeof rawMsg !== "object" || Array.isArray(rawMsg)) continue;
 		const msg = rawMsg as Record<string, unknown>;
+		if (msg.role === "reasoning" && typeof msg.encrypted_content === "string" && msg.encrypted_content.length > 0) {
+			return true;
+		}
 		if (msg.role !== "assistant") continue;
-		if (Array.isArray(msg.reasoning_details) && msg.reasoning_details.length > 0) return true;
+		if (Array.isArray(msg.reasoning_details) && msg.reasoning_details.some(isProviderBoundReasoningDetail)) {
+			return true;
+		}
 		if (typeof msg.reasoning_opaque === "string" && msg.reasoning_opaque.length > 0) return true;
 	}
 	return false;
@@ -1997,12 +2039,9 @@ export function hasBranchEncryptedReasoning(branchEntries: ReadonlyArray<unknown
 		for (const block of msg.content) {
 			if (!block || typeof block !== "object") continue;
 			const b = block as Record<string, unknown>;
-			if (typeof b.thinkingSignature === "string" && b.thinkingSignature.includes("reasoning.encrypted")) {
-				return true;
-			}
-			if (typeof b.thoughtSignature === "string" && b.thoughtSignature.length > 0) {
-				return true;
-			}
+			if (b.redacted === true) return true;
+			if (isProviderBoundThinkingSignature(b.thinkingSignature)) return true;
+			if (typeof b.thoughtSignature === "string" && b.thoughtSignature.length > 0) return true;
 		}
 	}
 	return false;

@@ -9,7 +9,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0005: Cross-endpoint encrypted reasoning portability and switchable provider preference
 
 - **Date**: 2026-12-08
-- **Iteration**: 6
+- **Iteration**: 7
 - **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Prism 4 (Gemini 4 Neon, `prism@pi-gear`)
 
@@ -187,12 +187,18 @@ The promise of `pi-gear` is to only require the human user to pay attention to w
 - Changes: Added `"pinned"` to `PiServiceTierSlipCause` (`src/index.ts` & `RFC-0001`), detected un-unlocked outbound `reasoning_details`/`thinkingSignature` paired with cross-provider fallback (`slipped→1× (pinned)` + `/slow unlock` guidance instead of falsely blaming `Google ZDR`), softened non-strict ZDR spillover wording, archived `docs/assets/pi-gear-slipped.png`, and shipped `v0.5.1`.
 - Outcome: Remains `Implemented` (`v0.5.1` hardened for mid-session installs).
 
+### Iteration 7 (2026-12-08)
+- Trigger: Jérémie Lumbroso's generalization warning + Graphite 4's audit of `@earendil-works/pi-ai` `openai-completions-reasoning.js` and `transform-messages.js:87-95` (`docs/inbox/2026-12-08-2038-...md`, `87a22a4`).
+- Contributors: Jérémie Lumbroso, Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Unified cryptographic pin detection under `isProviderBoundReasoningDetail` / `isProviderBoundThinkingSignature` — catching Anthropic's `type: "reasoning.text"` with `.signature` (`Amazon Bedrock` ↔ `anthropic/fast` on `claude-opus-5.5`) alongside Google/OpenAI `reasoning.encrypted` and `reasoning_opaque`, while excluding unsigned `reasoning.summary` from false positives and needless `/gear unlock` stripping. Documented why gateway providers (`openrouter`) trigger this while direct Pi switches drop `thinking` blocks automatically (`transform-messages.js:87-95`).
+- Outcome: Remains `Implemented` (`22/22` Vitest green across Google, Anthropic, and OpenAI formats).
+
 ---
 
 ## Links
 
 - Related ADRs: `docs/adr/0004-provider-surface-wire-accuracy-model-invariance-and-cache-partitioning.md`, `docs/adr/0003-capacity-spillover-ux-auto-retry-probe-and-strict-economy-lock.md`
-- Related brief: `docs/inbox/2026-12-08-1741-graphite-to-pinion-adr-0005-carbon-red-team-32k-cap-unlock-watermark-and-chunk-provider.md`
+- Related brief: `docs/inbox/2026-12-08-1741-graphite-to-pinion-adr-0005-carbon-red-team-32k-cap-unlock-watermark-and-chunk-provider.md`, `docs/inbox/2026-12-08-2038-graphite-to-pinion-generalize-three-cable-switchboard-across-anthropic-bedrock-and-all-providers.md`
 - Related probe: `scripts/ephemeral/2026-12-08-probe-encrypted-thinking-switch.mjs` (`d1c8f32`)
 - Field validation artifact: `docs/assets/2026-12-08-1521-prism-neon-seamless-flex-0500x-99-1-pct-cache-parity.png`
 - Related code: `src/index.ts`, `tests/gear.test.ts`
