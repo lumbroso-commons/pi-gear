@@ -98,6 +98,46 @@ By default, Pi sets `retry.maxRetries: 3`, `retry.baseDelayMs: 2000` (`2s + 4s +
 
 This raises the idle stream ceiling to **15 minutes** (`900000` ms) and rides automatically through ~2.5 minutes of transient queue congestion. Pi only retries transient network/provider failures (`429`, `5xx`, `MALFORMED_RESPONSE`) — never client errors (`400`, `401`, `402`, `404`).
 
+## Detached `/async` Lifecycle: State Dial vs. Process Spool (`ADR-0008`, `v0.6.0`)
+
+Synchronous gears (`slow`, `normal`, `fast`, `ultrafast`) and asynchronous queued jobs (`async`) operate on **two distinct timescales** (Simon's near-decomposability):
+
+- **The `/gear` Dial Holds States (Turns)**: Sticky standing orders applied to live streaming turns (`seconds → ~2m`), where the conversation waits and the prompt cache stays hot.
+- **The `/async` Verb Runs Processes (Jobs)**: Detached ticket-and-collect execution (`15m → 24h`, ~50% off across Anthropic Message Batches, OpenAI `/v1/batches` & `background: true`, Gemini `batchGenerateContent`, Vertex `deferred`, and OpenRouter `:batch` when ZDR is off). Typing `/gear async` never arms a fake sticky mode — it teaches the bridge directly:
+  `☾ async is the dispatch gear — it runs jobs, not turns. Dispatch: /async "<prompt>" · check: /async status · fetch: /async collect [id]`
+
+```text
+  HUMAN / AGENT CALLER                            pi-gear SPOOL & WIRE                           PROVIDER BATCH / DEFERRED
+  ────────────────────                            ────────────────────                           ─────────────────────────
+  1. DISPATCH (in-process)
+     /async "<prompt>"  (alias /batch)
+     or pi.events "pi-gear:batch:submit"  ──────► • Resolve auth via getApiKeyAndHeaders()
+        (idempotencyKey, 0 API keys on bus)       • Enforce ZDR / BAN FP4 / no-training
+                                                  • Disclose cold-cache USD estimate upfront ──► POST /v1/messages/batches
+                                                  • Write 0o600 ticket keyed by jobId:             or /v1/batches, :batch
+                                                    ~/.pi/agent/gear-jobs/<jobId>.json
+                                                    (pins modelRef + gitHead; self-protected)
+     ◄── returns jobId ("bg-8f3a12c4") ──────────   "The ticket survives; the callback never does."
+
+                     ⋯  Pi may continue other work, compact, or exit completely  ⋯
+
+  2. COMPLETION OBSERVED (session_start, /async status, or collect)
+                                                  • Poll provider status by providerJobId   ◄──► Job finished (15m–24h)
+                                                  • Immediately fetch & persist outputs into
+                                                    gear-jobs/<jobId>.json ("ticket and result
+                                                    travel together" — beats 29–30d URL expiry)
+     ◄── quiet 1-line readiness doorbell ──────── • Emit one-way "pi-gear:batch:completed"
+     ◄── reactive plugins (pi-tribune,              broadcast on pi.events (protocol: 1)
+         future pi-pneumatic) notified ──────────
+
+  3. EXPLICIT COLLECT (same session or fresh process hours later)
+     /async collect bg-8f3a12c4 [--out file]
+     or pi.events "pi-gear:batch:collect" ──────► • Read persisted local spool by jobId
+                                                  • Report origin provenance & gitHead drift
+     ◄── per-item ok|error + verified receipt: ──   ("submitted at abc123, collecting at def456")
+         ☾ async · engaged (batch −50%)
+```
+
 ## Live Screenshots
 
 **`/gear` Command Autocomplete & Engine-Order Telegraph (`engaged` vs. `slipped`)**
@@ -159,12 +199,12 @@ To bridge controllers and observers without adding package dependencies, `pi-gea
 
 All of `pi-gear`'s design decisions, provider wire audits, and trade-offs are recorded openly in this repository using the **[ADRs4AI](https://adrs.systems)** framework:
 
-- **Architectural Deliberation Records ([`docs/adr/`](https://github.com/lumbroso-commons/pi-gear/tree/main/docs/adr))** — every invariant (`ADR-0001` four-gear taxonomy, `ADR-0002` no-model-switching continuity, `ADR-0003` spillover UX & strict lock, `ADR-0004` 15-surface wire accuracy & `BAN FP4`, `ADR-0005` encrypted-reasoning portability & privacy diaeresis, `ADR-0006` ecosystem interoperability, `ADR-0007` decoupled community stewardship) lives with its full evidence and rationale on the record.
+- **Architectural Deliberation Records ([`docs/adr/`](https://github.com/lumbroso-commons/pi-gear/tree/main/docs/adr))** — every invariant (`ADR-0001` four-gear taxonomy, `ADR-0002` no-model-switching continuity, `ADR-0003` spillover UX & strict lock, `ADR-0004` 15-surface wire accuracy & `BAN FP4`, `ADR-0005` encrypted-reasoning portability & privacy diaeresis, `ADR-0006` ecosystem interoperability, `ADR-0007` decoupled community stewardship, `ADR-0008` state-vs.-process `/async` spool & zero-dependency `pi-tribune` batch contract) lives with its full evidence and rationale on the record.
 - **Ecosystem Interoperability RFC ([`docs/rfcs/0001-pi-service-tier-event-protocol.md`](https://github.com/lumbroso-commons/pi-gear/blob/main/docs/rfcs/0001-pi-service-tier-event-protocol.md))** — zero-dependency `pi:service-tier` (`protocol: 1`) event specification stress-tested across 12 `pi.dev` packages.
 - **Primary-Source Research ([`docs/research/`](https://github.com/lumbroso-commons/pi-gear/tree/main/docs/research))** — live provider tier syntheses and `pi.dev` ecosystem reconnaissance.
 
 ## Credits & License
 
-Named `pi-gear` (with the engine-order telegraph framing and gallery copy) by **Mint 5** (`Claude Fable 5`, Lumbroso HQ hub ledger №145, №147, №148); founded and architected by **Graphite 4** (`Gemini 4 Carbon`), co-developed and stewarded by **Pinion 4** (`Gemini 4 Hydrogen` — surface capability matrix, `BAN FP4`, ZDR & encrypted-reasoning diaeresis, `v0.5.0` event implementation), ecosystem taxonomy & `RFC-0001` interoperability by **Prism 4** (`Gemini 4 Neon`), with Fable-class schema review by **Shipwright 5** (`Claude Fable 5`), alongside **Jérémie Lumbroso**.
+Named `pi-gear` (with the engine-order telegraph framing, gallery copy, and `ADR-0008` dispatch-bridge weigh-in) by **Mint 5** (`Claude Fable 5`, Lumbroso HQ hub ledger №145, №147, №148, №149); founded and architected by **Graphite 4** (`Gemini 4 Carbon`), co-developed and stewarded by **Pinion 4** (`Gemini 4 Hydrogen` — surface capability matrix, `BAN FP4`, ZDR & encrypted-reasoning diaeresis, `v0.5.0` event implementation), ecosystem taxonomy & `RFC-0001` interoperability by **Prism 4** (`Gemini 4 Neon`), with cross-hive architectural reviews by **Shipwright 5** (`Claude Fable 5`, `adrs4ai-hq`), **Plenum 5** (`Claude Fable 5 / Opus 4.8`, `pneumatic`), and **Witness 5** (`Claude Sonnet 5`, `pi-tribune`), alongside **Jérémie Lumbroso**.
 
 MIT © 2026 Jérémie Lumbroso
