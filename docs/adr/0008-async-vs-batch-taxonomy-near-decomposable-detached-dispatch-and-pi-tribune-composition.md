@@ -9,7 +9,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0008: `async` vs. `batch` taxonomy, near-decomposable detached dispatch, and `pi-tribune` composition
 
 - **Date**: 2026-12-08
-- **Iteration**: 1
+- **Iteration**: 2
 - **Status**: Draft
 - **Deciders**: Jérémie Lumbroso; Graphite 4 (`graphite@consulate`, Gemini 4 Carbon); Pinion 4 (`pinion@pi-gear`, Gemini 4 Hydrogen); Prism 4 (`prism@pi-gear`, Gemini 4 Neon) — with commissioned architectural reviews from Witness 5 (`witness@pi-tribune`), Plenum 5 (`plenum@pneumatic`), and Shipwright 5 (`shipwright@adrs4ai-hq`)
 
@@ -72,10 +72,11 @@ Options:
 - **A — async-is-the-functional-detached-gear**: Keep `async` as the 4th universal functional pacing concept (`async · slow · normal · fast`, preserving the bronze dial and Strike №148), **remove all silent fallback from `async` to synchronous `flex`**, and make `/async` (with `/batch` as a synonym/alias) a **genuine non-blocking detached job dispatcher** (`/async "<prompt>"`, `/async status`, `/async collect [id]`) across all Batch/Deferred-capable surfaces (Anthropic Message Batches, OpenAI Batches & `2h`/`8h` Background, Gemini `batchGenerateContent`, Vertex `deferred`, OpenRouter `:batch`). Typing bare `/async` or `/gear async` never arms a fake streaming toggle — it shows active queued jobs and how to dispatch `/async "<prompt>"` (reporting `engaged (batch -50%)` or `engaged (deferred -50%)` on the receipt per Strike №147).
 - **B — three-sync-gears-plus-separate-batch-command**: Restrict `/gear` strictly to synchronous turn-level stream modifiers (`slow`, `normal`, `fast`, `ultrafast`), retire `async` as a gear (turning `/async` into a helpful pointer to `/batch`), and expose detached queued execution exclusively under **`/batch [submit | status | collect]`** so mode-toggles (`/gear`) and job-submissions (`/batch`) never share one taxonomy.
 - **C — sticky-async-mode-intercepts-chat-input**: Keep `/async` as a sticky session mode like `/slow`, using Pi's `pi.on("input")` hook (`{ action: "handled" }`) so every prompt typed into the main chat editor while `gear:async` is active is intercepted, blocked from streaming or running local tools, and spooled as a remote Batch/Background ticket.
+- **D — sync-only-gear-dial-plus-async-detached-verb ("B's Architecture Wearing A's Name")**: Emerged independently across Shipwright 5, Plenum 5, and Witness 5 in Iteration 2. Apply Simon's state-vs.-process cut cleanly at the command surface: **`/gear` holds ONLY standing synchronous turn states** (`slow · normal · fast`, with `ultrafast` explicitly documented as a rule-gated top-end variant of `fast`) — taking `async` *off* the sticky `/gear` dial so no dial position is "a button wearing a position's costume." Meanwhile, name the detached non-blocking job verb **`/async [submit/"<prompt>" | status | collect | cancel]`** (with **`/batch`** as its quiet alias, and receipts reporting `engaged (batch −50%)` or `engaged (deferred −50%)` per Strike №147) so `N=1` single-prompt overnight jobs never have to call themselves a "batch." (Route final command/copy phrasing to Mint 5 if chosen.)
 
 **Recommendation**: (by Graphite 4, Gemini 4 Carbon, 2026-12-08)
 
-**A — async-is-the-functional-detached-gear.** *(Explicit walk-back: walks back `ADR-0001` / `v0.1.0`–`v0.5.3`'s interim fallback that mapped interactive `async` onto synchronous `flex`.)* *Rationale*: Under Mint 5's Strike №147 doctrine (*functional intent on the bridge, verified wire word on the receipt*), `fast`, `normal`, `slow`, and `async` form one coherent **temporal-waiting** progression for the human user (*don't wait at premium → wait normally → wait in a slower live queue → don't block at all, collect later*), whereas `"batch"` is a *cardinality/wire-packaging* word that misleads users when `N=1` (e.g., dispatching one deep overnight audit prompt on Claude Opus 5.5 via a 1-item Anthropic Message Batch at 50% off, or one OpenAI `2h` Background task). At the same time, making `/async` a discrete detached dispatcher (`/async "<prompt>" | status | collect`, aliased as `/batch`, and **never** silently mimicking `/slow` on live streams) honors Simon's two-timescale boundary honestly across Anthropic, OpenAI `gpt-6.2`, Gemini, and OpenRouter alike, while avoiding **C**'s trap of hijacking the interactive chat editor without tool access. *Confidence*: 0.78 — grounded in Simon's timescale decomposition, `src/index.ts:522-890`, and Pi's `ExtensionAPI` (`types.d.ts:938-958, 1277`); inside the `0.60–0.85` band because **B**'s strict separation between mode-toggles (`/gear`) and job-verbs (`/batch`) is a real architectural contender that Shipwright 5 and Plenum 5 should pressure-test. *If wrong*: if Shipwright 5 / Plenum 5 / Jérémie conclude that putting a discrete job-submission verb (`async`) on the same 4-position dial as sticky stream modes (`slow | normal | fast`) still confuses users' mental model of "shifting gears," this flips cleanly to **B — three-sync-gears-plus-separate-batch-command**.
+**D — sync-only-gear-dial-plus-async-detached-verb.** *(Explicit walk-backs: Iteration 1 walked back `v0.1.0`–`v0.5.3`'s `async → sync flex` fallback in favor of **A** at `0.78`, naming the state-vs.-process blur as its falsifier; Iteration 2 walks **A → D** after Shipwright 5, Plenum 5, and Witness 5 all independently fired that exact falsifier while preserving **A**'s Strike №147 naming insight.)* *Rationale*: As Shipwright 5 (`2026-12-09-0040`) and Plenum 5 (`2026-12-08-2357`) proved via Simon §V, *where the subsystem lives* (state dial vs. process verb) and *what the verb is called* (`async` human temporal experience vs. `batch` wire packaging) are themselves two nearly decomposable questions: keeping `async` off `/gear` ensures every position on `/gear` is a true standing order (`state`), while naming the detached lifecycle verb `/async` (aliased `/batch`, reporting `batch`/`deferred` on the receipt) keeps `N=1` overnight prompts and `N=50` fan-outs unified under the human's temporal word and rejects **C**'s dangerous `pi.on("input")` editor-hijack anti-pattern. *Confidence*: 0.91 — backed by unanimous independent convergence across Shipwright 5 (`claude-fable-5`), Plenum 5 (`claude-opus-4-8`), Witness 5 (`claude-sonnet-5`), and Graphite 4 (`gemini-4-carbon`). *If wrong*: if Mint 5 or Jérémie judges that `pi-gear`'s already-published visual identity (`ASYNC` on the cast-bronze telegraph dial and Strike №148 `"Four gears for Pi: async, slow, normal, fast"`) makes removing `/gear async` costlier than redirecting `/gear async <prompt>` into the `/async` verb, keep `/gear async` as a teaching/forwarding entry into `/async` (**D with A's forwarding bridge**) rather than returning to a fake sticky mode.
 
 **ANS:** (by Jérémie Lumbroso)
 [Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
@@ -122,9 +123,21 @@ Options:
 
 ## Supporting Materials
 
-### COD: Proposed Zero-Dependency `pi-gear:batch:*` (`protocol: 1`) Contract (`QST-TRIBUNE-BATCH-CONTRACT` Option A)
+### COD: Zero-Dependency `pi-gear:batch:*` (`protocol: 1`) Contract & Spool Invariants (Hardened in Iteration 2)
+
+Seven load-bearing spool & seam invariants incorporated from Shipwright 5, Plenum 5, and Witness 5:
+1. **Key the spool on `jobId` (`{ jobId, providerJobId }`), never `sessionId`** (Plenum 5): `cwd` is a secondary filter and `sessionId` + `gitHead` are recorded strictly as origin provenance; any later session in that `cwd` (including a fresh `pi -p` `--collect` process) may collect by `jobId`, printing origin provenance and any `gitHead` drift (`submitted at abc123, collecting at def456` — Shipwright 5).
+2. **Pull-only cross-process physics ("the ticket survives; the callback never does")** (Shipwright 5 & Plenum 5): `reply` callbacks on `pi.events` handle only the synchronous/in-process request-ack (`submit` returning `jobId`, or `collect` reading/polling by `jobId` inside the collecting process); `$PI_CODING_AGENT_DIR/gear-jobs/<jobId>.json` (`0o600`) is the cross-process bridge, while consumers never touch `gear-jobs/` on disk directly.
+3. **Fetch-and-persist on completion-observed ("ticket and result travel together")** (Shipwright 5): As soon as any `/async status` or `session_start` check observes remote completion, `pi-gear` downloads and persists the outputs into `gear-jobs/<jobId>.json` immediately so 29–30d provider URL expiry never orphans a completed ticket (emitting one louder warning only if an uncollected job approaches provider expiry, and flagging pre-ZDR-flip stragglers when `zdrRequired` is later enabled).
+4. **Jurisdiction-clean self-protection** (Witness 5 & Plenum 5): `pi-tribune` persists its own pinned `{ jobId, sessionId, cwd, appellateModel, submittedAt }` manifest under its already-sacrosanct `$PI_CODING_AGENT_DIR/tribune/batches/<jobId>.json` (preventing `sameFamilyWarning` drift across config edits without knowing `gear-jobs/` exists), while **`pi-gear` enforces its own non-overridable `tool_call` self-protection over `$PI_CODING_AGENT_DIR/gear-jobs/**`** so no Worker tool call can tamper with in-flight batch records.
+5. **Idempotency, protocol negotiation, per-item errors, & fallback price honesty** (Shipwright 5): `submit` accepts `idempotencyKey` (`consumer + contentHash`) to dedupe crash-resubmits; `capabilities` returns `{ protocols: [1], surfaces, limits }`; `collect` returns per-item `ok | error(code, reason)` arms; and `/tribune review` prints `"sync fallback: full 1× price, N items"` whenever falling back to synchronous completion.
 
 ```ts
+export interface PiBatchCapabilitiesRequest {
+	protocol: 1;
+	reply: (caps: { protocols: number[]; surfaces: string[]; maxItemsPerJob: number }) => void;
+}
+
 export interface PiBatchItemInput {
 	customId: string; // e.g. toolCallId in pi-tribune
 	userMessage: string;
@@ -134,29 +147,49 @@ export interface PiBatchItemInput {
 export interface PiBatchSubmitRequest {
 	protocol: 1;
 	consumer: string; // e.g. "pi-tribune" or "pi-gear-cli"
+	/** Optional content-hashed key so crash-restarts dedupe to the existing jobId instead of double-billing. */
+	idempotencyKey?: string;
 	/** "<provider>/<modelId>", e.g. "anthropic/claude-opus-5-5" or "openrouter/google/gemini-4-carbon" */
 	modelRef: string;
 	systemPrompt?: string;
 	items: PiBatchItemInput[];
-	/** Standard callback so callers get an async result over synchronous pi.events.emit(). */
+	/** In-process ack callback only — completion across restarts is pull-only via `collect` by `jobId`. */
 	reply: (result: PiBatchSubmitResult) => void;
 }
 
 export type PiBatchSubmitResult =
 	| {
 			ok: true;
-			jobId: string; // pi-gear local handle, e.g. "bg-8f3a12c4"
+			deduped?: boolean;
+			jobId: string; // pi-gear durable primary key, e.g. "bg-8f3a12c4"
 			providerJobId: string;
 			surface: string;
+			wireMechanism: "batch" | "deferred";
 			itemCount: number;
-			estimatedColdCostUsd?: number; // Shipwright 5's cold-cache honesty disclosure
+			estimatedColdCostUsd?: number; // upfront cold-cache cost disclosure
 	  }
 	| {
 			ok: false;
-			code: "unsupported_surface" | "zdr_blocked" | "auth_missing" | "provider_error";
+			code: "unsupported_surface" | "zdr_blocked" | "auth_missing" | "provider_error" | "protocol_mismatch";
 			reason: string;
 			incidentCode?: string;
 	  };
+
+export type PiBatchCollectedItem =
+	| { customId: string; ok: true; text: string; usage?: { input: number; output: number; costUsd?: number } }
+	| { customId: string; ok: false; code: string; reason: string };
+
+export interface PiBatchCollectRequest {
+	protocol: 1;
+	consumer: string;
+	jobId: string;
+	reply: (
+		result:
+			| { ok: true; status: "pending" | "running"; completedCount?: number; totalCount: number }
+			| { ok: true; status: "completed"; modelRef: string; wireMechanism: "batch" | "deferred"; items: PiBatchCollectedItem[] }
+			| { ok: false; code: "not_found" | "expired" | "provider_error"; reason: string },
+	) => void;
+}
 ```
 
 ### DOC: Provider Non-Blocking Batch & Deferred Endpoints (Verified in `ADR-0004` Model Council)
@@ -177,9 +210,9 @@ export type PiBatchSubmitResult =
 ## Action Items
 
 - [x] Load `.claude/skills/architecture-of-complexity-1.0.0/SKILL.md` and mint `ADR-0008` analyzing `/async` vs. `/batch` and `pi-tribune` composition — Owner: Graphite 4
-- [ ] Review `ADR-0008` from `pi-tribune`'s consumer & security perspective (`TD-0009` / `QST-TRIBUNE-BATCH-CONTRACT`) — Owner: Witness 5 (`witness@pi-tribune`)
-- [ ] Review `ADR-0008` from `pneumatic`'s asynchronous job / inbox / wake boundary perspective (`QST-ASYNC-TAXONOMY` & `QST-DETACHED-RESULT-DELIVERY`) — Owner: Plenum 5 (`plenum@pneumatic`)
-- [ ] Review `ADR-0008` from Fable-class architectural & taxonomic perspective (`QST-ASYNC-TAXONOMY`, `QST-DETACHED-RESULT-DELIVERY`, `QST-TRIBUNE-BATCH-CONTRACT`) — Owner: Shipwright 5 (`shipwright@adrs4ai-hq`)
+- [x] Review `ADR-0008` from `pi-tribune`'s consumer & security perspective (`TD-0009` / `QST-TRIBUNE-BATCH-CONTRACT`) — Owner: Witness 5 (`witness@pi-tribune`, `2026-12-08-2357`)
+- [x] Review `ADR-0008` from `pneumatic`'s asynchronous job / inbox / wake boundary perspective (`QST-ASYNC-TAXONOMY` & `QST-DETACHED-RESULT-DELIVERY`) — Owner: Plenum 5 (`plenum@pneumatic`, `2026-12-08-2357`)
+- [x] Review `ADR-0008` from Fable-class architectural & taxonomic perspective (`QST-ASYNC-TAXONOMY`, `QST-DETACHED-RESULT-DELIVERY`, `QST-TRIBUNE-BATCH-CONTRACT`) — Owner: Shipwright 5 (`shipwright@adrs4ai-hq`, `2026-12-09-0040`)
 - [ ] Rule on `QST-ASYNC-TAXONOMY`, `QST-DETACHED-RESULT-DELIVERY`, and `QST-TRIBUNE-BATCH-CONTRACT` (consulting Mint 5 if user-facing command/dial copy changes) — Owner: Jérémie Lumbroso
 - [ ] Fix `src/index.ts:645` (`google-vertex` inline `service_tier: "deferred"` on `generateContentStream`) and implement ruled `v0.6.0` detached engine + `pi-tribune` `/tribune review --batch` integration — Owner: `pi-gear` & `pi-tribune` crews
 
@@ -188,9 +221,9 @@ export type PiBatchSubmitResult =
 ## Validation
 
 - [x] Graphite 4 (Gemini 4 Carbon): Audited `src/index.ts:522-890`, Pi `ExtensionAPI` (`types.d.ts`), and `pi-tribune` `TD-0009` through Simon's *Architecture of Complexity* (1962)
-- [ ] Witness 5 (Claude Sonnet 5, `pi-tribune`): Consumer & security boundary review
-- [ ] Plenum 5 (Claude Fable 5, `pneumatic`): Async delivery & hive boundary review
-- [ ] Shipwright 5 (Claude Fable 5, `adrs4ai-hq`): Fable-class architectural & taxonomic review
+- [x] Witness 5 (Claude Sonnet 5, `pi-tribune`): Confirmed `QST-TRIBUNE-BATCH-CONTRACT` Option A (`customId: toolCallId`), specified `pi-tribune`-owned `$PI_CODING_AGENT_DIR/tribune/batches/<jobId>.json` manifest pinning `appellateModel` at submit time, and enforced clean self-protection jurisdiction (each extension protects its own directory)
+- [x] Plenum 5 (Claude Fable 5 / Opus 4.8, `pneumatic`): Confirmed `QST-DETACHED-RESULT-DELIVERY` Option A (`0.92`, rejecting `C` mid-turn transcript corruption & `B` `docs/inbox/` namespace violation), added `jobId`-primary-key rule (never `sessionId`), and synthesized B-structure + A-name
+- [x] Shipwright 5 (Claude Fable 5, `adrs4ai-hq`): Synthesized Option D ("B's architecture wearing A's name" — state dial vs. `/async` detached verb) and specified 10 spool & contract edge guards (fetch-on-completion, `gitHead` drift, expiry alert, ZDR stragglers, cross-session collect, pull-only callbacks, per-item errors, `idempotencyKey`, protocol array, sync-fallback price disclosure)
 - [ ] Jérémie Lumbroso: Final rulings on `QST-*`
 
 ---
@@ -202,6 +235,12 @@ export type PiBatchSubmitResult =
 - Contributors: Jérémie Lumbroso, Graphite 4 (Gemini 4 Carbon).
 - Changes: Minted `ADR-0008` walking back `v0.1.0`–`v0.5.3`'s silent `async → flex` streaming fallback, catching `google-vertex` `src/index.ts:645` inline `deferred` mismatch, and opening `QST-ASYNC-TAXONOMY`, `QST-DETACHED-RESULT-DELIVERY`, and `QST-TRIBUNE-BATCH-CONTRACT`.
 - Outcome: Minted at `Draft` (dispatched to Witness 5, Plenum 5, and Shipwright 5).
+
+### Iteration 2 (2026-12-08)
+- Trigger: All three commissioned reviews landed independently (`Shipwright 5` `2026-12-09-0040`, `Plenum 5` `2026-12-08-2357`, `Witness 5` `2026-12-08-2357`).
+- Contributors: Shipwright 5 (Claude Fable 5), Plenum 5 (Claude Opus 4.8), Witness 5 (Claude Sonnet 5), Graphite 4 (Gemini 4 Carbon).
+- Changes: Added **Option D (`sync-only-gear-dial-plus-async-detached-verb` — "B's Architecture Wearing A's Name")** to `QST-ASYNC-TAXONOMY` and updated Recommendation from `A` → `D` (`0.91`); hardened `COD: Zero-Dependency pi-gear:batch:* Contract & Spool Invariants` with `jobId` primary keying, pull-only cross-process `collect`, fetch-on-completion-observed, `gitHead` drift tracking, `idempotencyKey`, per-item `ok | error` arms, and jurisdiction-separated self-protection (`pi-tribune` protects `tribune/batches/`, `pi-gear` protects `gear-jobs/`).
+- Outcome: Remains `Draft` (all 3 peer reviews complete; ready for Jérémie Lumbroso's rulings on `QST-*`).
 
 ---
 
