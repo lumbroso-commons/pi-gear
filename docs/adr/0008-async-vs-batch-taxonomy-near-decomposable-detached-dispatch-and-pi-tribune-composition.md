@@ -64,7 +64,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 ## Questions
 
 ### QST-ASYNC-TAXONOMY: How should `pi-gear` cut the joint between synchronous turn gears (`slow`, `normal`, `fast`) and asynchronous queued execution (`async` vs. `batch`)?
-- Status: unanswered — routed to Shipwright 5, Plenum 5, Witness 5, and Jérémie Lumbroso
+- Status: answered
 - Why asking: Today `/async` pretends to be a sticky chat-stream toggle, causing it to silently mimic `/slow` (`flex`) on OpenRouter/OpenAI `gpt-6.1` while failing as `"unsupported"` on Anthropic, Gemini Dev, and OpenAI `gpt-6.2` — even though all of those providers support real ~50%-off non-blocking Batch/Background endpoints. Under Herbert Simon's *Architecture of Complexity*, live streaming turns (fast local equilibrium, warm cache, multi-step tool loop) and detached queued jobs (slow global equilibrium, cold cache, submit-ticket-and-collect) are two distinct subsystems. We must decide whether `"async"` is the right functional name for that detached subsystem ("on the contrary" — keeping 4 gears, making `async` genuinely asynchronous everywhere), or whether `/gear` should shrink to synchronous gears while detached jobs move to `/batch`.
 - Need: pick a letter (or override — an answer in any shape is complete)
 
@@ -79,12 +79,16 @@ Options:
 **D — sync-only-gear-dial-plus-async-detached-verb.** *(Explicit walk-backs: Iteration 1 walked back `v0.1.0`–`v0.5.3`'s `async → sync flex` fallback in favor of **A** at `0.78`, naming the state-vs.-process blur as its falsifier; Iteration 2 walks **A → D** after Shipwright 5, Plenum 5, and Witness 5 all independently fired that exact falsifier while preserving **A**'s Strike №147 naming insight.)* *Rationale*: As Shipwright 5 (`2026-12-09-0040`) and Plenum 5 (`2026-12-08-2357`) proved via Simon §V, *where the subsystem lives* (state dial vs. process verb) and *what the verb is called* (`async` human temporal experience vs. `batch` wire packaging) are themselves two nearly decomposable questions: keeping `async` off `/gear` ensures every position on `/gear` is a true standing order (`state`), while naming the detached lifecycle verb `/async` (aliased `/batch`, reporting `batch`/`deferred` on the receipt) keeps `N=1` overnight prompts and `N=50` fan-outs unified under the human's temporal word and rejects **C**'s dangerous `pi.on("input")` editor-hijack anti-pattern. *Confidence*: 0.91 — backed by unanimous independent convergence across Shipwright 5 (`claude-fable-5`), Plenum 5 (`claude-opus-4-8`), Witness 5 (`claude-sonnet-5`), and Graphite 4 (`gemini-4-carbon`). *If wrong*: if Mint 5 or Jérémie judges that `pi-gear`'s already-published visual identity (`ASYNC` on the cast-bronze telegraph dial and Strike №148 `"Four gears for Pi: async, slow, normal, fast"`) makes removing `/gear async` costlier than redirecting `/gear async <prompt>` into the `/async` verb, keep `/gear async` as a teaching/forwarding entry into `/async` (**D with A's forwarding bridge**) rather than returning to a fake sticky mode.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, Option D, with an explanation for users who type `\gear async`, such as the following suggested by Mint 5:
+
+> ☾ async is the dispatch gear — it runs jobs, not turns. Dispatch: /async "<prompt>" · check: /async status · fetch: /async collect [id]
+
+See the brief `docs/inbox/2026-12-09-0215-mint-to-adr-0008-crews-structure-weigh-in-d-with-the-bridge-re-adr-0008.md` for more information.
 
 ---
 
 ### QST-DETACHED-RESULT-DELIVERY: How should completed detached `async`/`batch` jobs persist state and deliver results without colliding with `pneumatic` or corrupting active session branches?
-- Status: unanswered — routed to Plenum 5 (`pneumatic`), Shipwright 5, and Jérémie Lumbroso
+- Status: answered
 - Why asking: A detached Batch/Deferred job completes 15 minutes to 24 hours after submission — potentially after the originating Pi process exited, compacted, switched git branches, or moved on to unrelated work. Meanwhile, in ADRs4AI hives, `pneumatic` owns `docs/inbox/` brief routing and `pneumatic wake`. Under Simon's Empty-World hypothesis (sparse coupling), `pi-gear` needs a clean persistence & delivery boundary that works for any standalone `pi.dev` user *and* composes gracefully inside `pneumatic` hives.
 - Need: pick a letter (or override — an answer in any shape is complete)
 
@@ -98,12 +102,18 @@ Options:
 **A — agent-dir-job-spool-plus-explicit-collect.** *Rationale*: Under Simon's Empty-World principle, `pi-gear` is a single-harness inference extension for all `pi.dev` users (most of whom do not have `docs/inbox/` or `pneumatic`), so dirtying `<cwd>` automatically (**B**) repeats the workspace-pollution hazard we already avoided in `pi-tribune`'s `$PI_CODING_AGENT_DIR/tribune/` ledger, while **C** violates conversational coherence by dumping a 12-hour-old audit reply into the middle of an unrelated live coding turn. Keeping canonical job state in `$PI_CODING_AGENT_DIR/gear-jobs/` (`0o600`, automatically protected by `pi-memory-vault`!) with explicit `/async collect [id] [--out path]` (plus programmatic event delivery for `pi-tribune`) keeps both subsystems cleanly decoupled. *Confidence*: 0.85 — verified against Pi's `sendMessage` / `appendUsage` API (`types.d.ts:1303-1324`) and `pi-tribune` `ADR-0002` `QST-TORT-LEDGER-SCOPE`. *If wrong*: if Plenum 5 shows that overnight ADRs4AI hive workflows strongly benefit from automatic file landing in `docs/inbox/` without an extra `/async collect` keystroke, add an opt-in `"asyncOutboxDir": "docs/inbox"` setting in `~/.pi/agent/gear.json` (hybrid **A + opt-in B**).
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, Option A. This is the right decoupling to make: There are definitely many ways in which we would want to automatically post-process the result of a batch job; but that post-processing belongs to other extensions, agents and workflows. From the perspective of `pi-gear` our job is to abstract the wire/LLM-provider part of the extension.
+
+I think this is the exact right barrier of abstraction, and I would say that right interface to enable composition is to have events triggered such that later decoupled plugins, etc., can pick up where we leave off.
+
+In practice, I don't yet know who will be the biggest user of `async`, humans or models. I've noticed that with Perplexity MCP being the only connected tool, that Graphite 4 and Pinion 4 rely a lot on the Perplexity tool (and the agents behind the scenes) to summarize web pages. It seems like the `async` mode is potentially a similar tool (in researching topics without affecting the calling agents' context), but over all the available models and with cost efficiency.
+
+Beyond that, the decoupling can enable us to rebuild what we want: For example, the integration with `pneumatic`'s `docs/inbox` is a potent and powerful idea, and could be part of `pi-pneumatic` plugin, for instance, that takes jobs from the spool and renders briefs, for instance, or forwards the jobs to the right seats.
 
 ---
 
 ### QST-TRIBUNE-BATCH-CONTRACT: How should `pi-tribune` (`TD-0009`, `/tribune review`) compose with `pi-gear`'s batch engine?
-- Status: unanswered — routed to Witness 5 (`pi-tribune`), Shipwright 5, and Jérémie Lumbroso
+- Status: answered
 - Why asking: `pi-tribune`'s Tier-3 Appellate reviewer (`src/appellate/engine.ts`) audits `N` independent `(CaseLedgerRecord, PostExecutionOutcome)` pairs — an ideal 1-hop fan-out workload where cold-cache Batch pricing saves a genuine 50% without multi-turn cache-expiry inversion. Witness 5 verified that Pi's `ModelRegistry` exposes no batch primitive (`TD-0009`) and deferred raw HTTP Batch code specifically to avoid duplicating `pi-gear`. Under Simon's near-decomposability, we must choose the cleanest seam between `pi-tribune` and `pi-gear`.
 - Need: pick a letter (or override — an answer in any shape is complete)
 
@@ -117,7 +127,7 @@ Options:
 **A — zero-dep-pi-events-service-with-sync-fallback.** *Rationale*: Directly applies Simon's **Hora watchmaker parable** and **Empty-World sparse coupling**: both `pi-gear` (`0` runtime deps) and `pi-tribune` (`0` runtime deps) remain 100% independently installable, testable, and usable on `pi.dev/packages` (stable intermediate forms!), credentials stay sealed inside `pi-gear`'s single audited `getApiKeyAndHeaders` transport rather than widening `pi-tribune`'s security surface (`QST-BATCH-API-SURFACE`), every `pi-gear` privacy/fidelity guardrail (`zdrRequired` blocking 30d-retained OpenRouter Batch, `data_collection: "deny"`, cold-cache cost disclosure) applies automatically to `pi-tribune` batches, and **B**'s third-package version-skew / supply-chain tax is avoided completely. *Confidence*: 0.90 — verified against `RFC-0001` Rev 3, `pi-tribune/src/appellate/engine.ts`, and `mavam`'s proven zero-dep `pi.events` (`protocol: 1`) pattern across `pi-fancy-footer` and `pi-agents`. *If wrong*: if `pi.events` request/reply ergonomics across async handlers prove awkward in `pi -p` headless CI scripts where extensions load and exit in one command, expose the same contract via a lightweight `globalThis[Symbol.for("pi:batch-service:v1")]` or `pi.events` Promise-callback envelope while still keeping `dependencies: {}` (never needing **B** or **C**).
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, definitely Option A. And we can here note that the `pi.events` protocol is simply genius.
 
 ---
 
