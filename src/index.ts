@@ -2703,6 +2703,29 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		allowedNonFp4Quantizations: ALLOWED_NON_FP4_QUANTIZATIONS,
 		readConfig: () => readGearConfig(configPath),
 		resolveSurface: resolveSurfaceId,
+		resolveOpenRouterBatchGuard: (modelId) => {
+			const eps = readGearCache(cachePath).models[modelId]?.endpoints;
+			if (!eps || eps.length === 0) return {};
+			const banned = eps.filter((ep) => isBannedQuantizationEndpoint(ep));
+			const eligible = eps.filter((ep) => !isBannedQuantizationEndpoint(ep));
+			if (banned.length > 0 && eligible.length === 0) {
+				return { blockedByFp4Only: true };
+			}
+			const caps = eligible
+				.map((ep) => ep.max_completion_tokens)
+				.filter((n): n is number => typeof n === "number" && n > 0);
+			const maxCompletionTokensCap = caps.length > 0 ? Math.min(...caps) : undefined;
+			if (banned.length > 0) {
+				const nonFp4OnlyProviders = eligible
+					.map((ep) => ep.tag)
+					.filter((t): t is string => Boolean(t));
+				return {
+					...(nonFp4OnlyProviders.length > 0 ? { nonFp4OnlyProviders } : {}),
+					...(maxCompletionTokensCap !== undefined ? { maxCompletionTokensCap } : {}),
+				};
+			}
+			return { ...(maxCompletionTokensCap !== undefined ? { maxCompletionTokensCap } : {}) };
+		},
 		logIncident: (rec) =>
 			logGearIncident(
 				{
@@ -2966,8 +2989,9 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		shownZdrPassiveNotice = false;
 		shownConflictNotice = false;
 
-		if (sawAsyncAttempt && ctx.hasUI) {
-			ctx.ui.notify(ASYNC_TEACHING_BRIDGE, "info");
+		if (sawAsyncAttempt) {
+			if (ctx.hasUI) ctx.ui.notify(ASYNC_TEACHING_BRIDGE, "info");
+			else console.log(ASYNC_TEACHING_BRIDGE);
 		}
 
 		if (activeGear !== "normal") {
@@ -3030,6 +3054,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	): Promise<void> {
 		if (next === "async") {
 			if (ctx.hasUI) ctx.ui.notify(ASYNC_TEACHING_BRIDGE, "info");
+			else console.log(ASYNC_TEACHING_BRIDGE);
 			return;
 		}
 		syncModelContext(ctx);
@@ -3811,6 +3836,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 			if (parsed.action === "shift" && parsed.gear === "async") {
 				if (ctx.hasUI) ctx.ui.notify(ASYNC_TEACHING_BRIDGE, "info");
+				else console.log(ASYNC_TEACHING_BRIDGE);
 				return;
 			}
 

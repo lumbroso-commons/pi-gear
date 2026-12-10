@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -1831,10 +1831,10 @@ describe("ADR-0008 v0.6.0 detached /async spool, teaching bridge, 4 adapters, & 
 		await handlers.get("session_start")![0]({}, ctx);
 		await commands.get("async")!('"Verify diaeresis"', ctx);
 
-		// OpenRouter streaming key order: endpoint/model/provider/completion_window BEFORE requests, normal slug (not :batch)
+		// OpenRouter streaming key order + /api/v1/batches key allowlist (no provider.quantizations or data_collection) + 16k pre-auth cap
 		expect(capturedSubmitPayload.model).toBe("google/gemini-4-hydrogen");
-		expect(capturedSubmitPayload.provider.data_collection).toBe("deny");
-		expect(capturedSubmitPayload.provider.quantizations).toEqual(ALLOWED_NON_FP4_QUANTIZATIONS);
+		expect(capturedSubmitPayload.provider).toBeUndefined();
+		expect(capturedSubmitPayload.requests[0].body.max_tokens).toBe(16384);
 		expect(capturedSubmitBodyOrder.indexOf("endpoint")).toBeLessThan(capturedSubmitBodyOrder.indexOf("requests"));
 		expect(capturedSubmitBodyOrder.indexOf("model")).toBeLessThan(capturedSubmitBodyOrder.indexOf("requests"));
 
@@ -2295,5 +2295,147 @@ describe("ADR-0008 v0.6.0 detached /async spool, teaching bridge, 4 adapters, & 
 		notifications.length = 0;
 		await handlers.get("session_start")![0]({}, ctx);
 		expect(notifications.filter((n) => n.msg.includes(">28 days old"))).toHaveLength(0);
+	});
+
+	it("Regression (Graphite 4 0156 catches): uses provider.only when fp4 exists on /api/v1/batches, closes symlink-ancestor bypasses, blocks --out & powershell, and prints in headless pi -p", async () => {
+		const dir = makeTempDir();
+		const jobsDir = join(dir, "gear-jobs");
+		const cachePath = join(dir, "gear-cache.json");
+		const bus = makeEventBus();
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		let lastBody: any;
+
+		// 1. Seed cache with one fp4 endpoint and one bf16 endpoint -> OpenRouter batch should emit ONLY provider: { only: ["deepinfra/bf16"] }
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"openai/gpt-oss-120b": {
+						fetchedAt: Date.now(),
+						endpoints: [
+							{ tag: "parasail/fp4", quantization: "fp4", max_completion_tokens: 32768 },
+							{ tag: "deepinfra/bf16", quantization: "bf16", max_completion_tokens: 8192 },
+						],
+					},
+					"vendor/fp4-only": {
+						fetchedAt: Date.now(),
+						endpoints: [{ tag: "parasail/fp4", quantization: "fp4" }],
+					},
+				},
+			},
+			cachePath,
+		);
+
+		const mockFetch = (async (_url: string | URL, init?: RequestInit) => {
+			lastBody = JSON.parse(String(init?.body ?? "{}"));
+			return new Response(JSON.stringify({ id: "batch-fp4-guarded", status: "validating" }), { status: 202 });
+		}) as typeof fetch;
+
+		piGearExtension(
+			{
+				events: bus,
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				appendEntry() {},
+			} as any,
+			{
+				cachePath,
+				errorsPath: join(dir, "gear-errors.jsonl"),
+				configPath: join(dir, "gear.json"),
+				jobsDir,
+				fetchImpl: mockFetch,
+			},
+		);
+
+		const ctxHeadless = {
+			hasUI: false,
+			cwd: dir,
+			model: { provider: "openrouter", id: "openai/gpt-oss-120b", api: "openai-completions" },
+			modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "sk-or-test" }) },
+			sessionManager: { getBranch: () => [] },
+		};
+		await handlers.get("session_start")![0]({}, ctxHeadless);
+
+		const okRes = await new Promise<any>((resolve) =>
+			bus.emit(BATCH_SUBMIT_EVENT, {
+				protocol: 1,
+				consumer: "pi-tribune",
+				modelRef: "openrouter/openai/gpt-oss-120b",
+				items: [{ customId: "r1", userMessage: "Hi" }],
+				reply: resolve,
+			}),
+		);
+		expect(okRes.ok).toBe(true);
+		expect(lastBody.provider).toEqual({ only: ["deepinfra/bf16"] });
+		expect(lastBody.provider.quantizations).toBeUndefined();
+		expect(lastBody.provider.data_collection).toBeUndefined();
+		expect(lastBody.requests[0].body.max_tokens).toBe(8192);
+
+		// 100% fp4 model is refused upfront
+		const fp4Blocked = await new Promise<any>((resolve) =>
+			bus.emit(BATCH_SUBMIT_EVENT, {
+				protocol: 1,
+				consumer: "pi-tribune",
+				modelRef: "openrouter/vendor/fp4-only",
+				items: [{ customId: "r2", userMessage: "Hi" }],
+				reply: resolve,
+			}),
+		);
+		expect(fp4Blocked).toMatchObject({ ok: false, code: "unsupported_surface" });
+
+		// 2. Ancestor symlink bypass + powershell + --out inside gear-jobs
+		mkdirSync(jobsDir, { recursive: true });
+		const symlinkAlias = join(dir, "alias-jobs");
+		symlinkSync(jobsDir, symlinkAlias);
+		const toolCall = handlers.get("tool_call")![0];
+		expect(
+			await toolCall({ toolName: "write", input: { path: join(symlinkAlias, "nested/nonexistent/bg-evil.json") } }, ctxHeadless),
+		).toMatchObject({ block: true });
+		expect(
+			await toolCall({ toolName: "powershell", input: { command: "Remove-Item $HOME/.pi/agent/gear-jobs" } }, ctxHeadless),
+		).toMatchObject({ block: true });
+
+		writeGearJob(jobsDir, {
+			version: 1,
+			jobId: "bg-collect1",
+			providerJobId: "b-1",
+			consumer: "pi-gear-cli",
+			cwd: dir,
+			modelRef: "openrouter/openai/gpt-oss-120b",
+			provider: "openrouter",
+			modelId: "openai/gpt-oss-120b",
+			surface: "openrouter",
+			wireMechanism: "batch",
+			status: "completed",
+			zdrAtSubmit: false,
+			itemCount: 1,
+			submittedAt: Date.now(),
+			items: [{ customId: "prompt-1", ok: true, text: "Safe" }],
+		});
+
+		// 3. Headless pi -p stdout output for /gear async, /async status, and refused --out inside gear-jobs
+		const logs: string[] = [];
+		const origLog = console.log;
+		console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+		try {
+			await commands.get("gear")!("async", ctxHeadless);
+			await commands.get("async")!("status", ctxHeadless);
+			await commands.get("async")!(`collect bg-collect1 --out ${join(symlinkAlias, "out.md")}`, ctxHeadless);
+		} finally {
+			console.log = origLog;
+		}
+		expect(logs.some((l) => l === ASYNC_TEACHING_BRIDGE)).toBe(true);
+		expect(logs.some((l) => l.includes("bg-collect1"))).toBe(true);
+		expect(logs.some((l) => l.includes("Refusing --out inside protected gear-jobs"))).toBe(true);
+		expect(existsSync(join(jobsDir, "out.md"))).toBe(false);
 	});
 });

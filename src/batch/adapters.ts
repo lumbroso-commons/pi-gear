@@ -29,6 +29,8 @@ export interface BatchSubmitPayload {
 	auth: BatchAuthHeaders;
 	blockHumanReview: boolean;
 	quantizations: string[];
+	openRouterOnlyProviders?: string[];
+	maxCompletionTokensCap?: number;
 	consumer: string;
 	fetchFn?: typeof fetch;
 }
@@ -218,32 +220,40 @@ export async function submitProviderBatch(
 			...buildAuthHeaders(input.auth, "bearer"),
 			"Content-Type": "application/json",
 		};
-		const providerConfig: Record<string, unknown> = {
-			quantizations: input.quantizations,
-		};
-		if (input.blockHumanReview) {
-			providerConfig.data_collection = "deny";
-		}
+		// OpenRouter /api/v1/batches rejects provider.quantizations & data_collection (batch never trains by policy).
+		// Only emit provider.only when endpoint inspection actively excludes an fp4 endpoint.
+		const cap =
+			typeof input.maxCompletionTokensCap === "number" && input.maxCompletionTokensCap > 0
+				? Math.min(16384, input.maxCompletionTokensCap)
+				: 16384;
 		// Key order matters for OpenRouter streaming parser: endpoint/model/provider/completion_window BEFORE requests
-		const payload = {
+		const payload: Record<string, unknown> = {
 			endpoint: "/v1/chat/completions",
 			model: input.modelId,
-			provider: providerConfig,
-			completion_window: "24h",
-			requests: input.items.map((item) => {
-				const messages: Array<{ role: string; content: string }> = [];
-				if (input.systemPrompt) messages.push({ role: "system", content: input.systemPrompt });
-				messages.push({ role: "user", content: item.userMessage });
-				return {
-					custom_id: item.customId,
-					body: {
-						model: input.modelId,
-						messages,
-						...(item.maxOutputTokens !== undefined ? { max_tokens: item.maxOutputTokens } : {}),
-					},
-				};
-			}),
 		};
+		if (input.openRouterOnlyProviders && input.openRouterOnlyProviders.length > 0) {
+			payload.provider = { only: input.openRouterOnlyProviders };
+		}
+		payload.completion_window = "24h";
+		payload.requests = input.items.map((item) => {
+			const messages: Array<{ role: string; content: string }> = [];
+			if (input.systemPrompt) messages.push({ role: "system", content: input.systemPrompt });
+			messages.push({ role: "user", content: item.userMessage });
+			const boundedMaxTokens =
+				item.maxOutputTokens !== undefined
+					? input.maxCompletionTokensCap && input.maxCompletionTokensCap > 0
+						? Math.min(item.maxOutputTokens, input.maxCompletionTokensCap)
+						: item.maxOutputTokens
+					: cap;
+			return {
+				custom_id: item.customId,
+				body: {
+					model: input.modelId,
+					messages,
+					max_tokens: boundedMaxTokens,
+				},
+			};
+		});
 		const res = await fetchFn(`${base}/batches`, {
 			method: "POST",
 			headers,

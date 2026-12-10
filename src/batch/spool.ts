@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, normalize, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import type { GearJobRecord, PiBatchItemInput } from "./types.ts";
 
 const JOB_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -143,10 +143,28 @@ function expandCandidatePath(rawPath: string, cwd: string): string {
 		p = p.replaceAll("$PI_CODING_AGENT_DIR", agentDir);
 	}
 	const resolved = isAbsolute(p) ? normalize(p) : normalize(resolve(cwd, p));
-	try {
-		if (existsSync(resolved)) return realpathSync(resolved);
-	} catch {
-		// Fall back to normalized path
+	if (existsSync(resolved)) {
+		try {
+			return realpathSync(resolved);
+		} catch {
+			return resolved;
+		}
+	}
+	// Walk up to the nearest existing ancestor so symlinked directories targeting non-existent files are caught
+	const tail: string[] = [];
+	let cursor = resolved;
+	for (;;) {
+		const parent = dirname(cursor);
+		if (parent === cursor) break;
+		tail.unshift(basename(cursor));
+		cursor = parent;
+		if (existsSync(cursor)) {
+			try {
+				return join(realpathSync(cursor), ...tail);
+			} catch {
+				return join(cursor, ...tail);
+			}
+		}
 	}
 	return resolved;
 }

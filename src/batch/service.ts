@@ -44,6 +44,11 @@ export interface BatchServiceDependencies {
 	allowedNonFp4Quantizations: readonly string[];
 	readConfig: () => { zdrRequired?: boolean; blockHumanReview?: boolean };
 	resolveSurface: (provider?: string, api?: string, baseUrl?: string) => string | undefined;
+	resolveOpenRouterBatchGuard?: (modelId: string) => {
+		blockedByFp4Only?: boolean;
+		nonFp4OnlyProviders?: string[];
+		maxCompletionTokensCap?: number;
+	};
 	logIncident: (record: {
 		kind: "unsupported_gear" | "strict_zdr_blocked";
 		provider: string;
@@ -118,6 +123,14 @@ function splitModelRef(modelRef: string): { provider: string; modelId: string } 
 		provider: modelRef.slice(0, idx),
 		modelId: modelRef.slice(idx + 1),
 	};
+}
+
+function notifyOrPrint(ctx: ExtensionContext, msg: string, level: "info" | "warning" | "error" = "info"): void {
+	if (ctx.hasUI) {
+		ctx.ui.notify(msg, level);
+	} else {
+		console.log(msg);
+	}
 }
 
 export function createBatchService(deps: BatchServiceDependencies) {
@@ -318,6 +331,25 @@ export function createBatchService(deps: BatchServiceDependencies) {
 			};
 		}
 
+		const guard = surface === "openrouter" ? deps.resolveOpenRouterBatchGuard?.(modelId) : undefined;
+		if (guard?.blockedByFp4Only) {
+			const code = deps.logIncident({
+				kind: "unsupported_gear",
+				provider,
+				surface,
+				modelId,
+				requestedGear: "async",
+				strict: false,
+				detail: `All OpenRouter endpoints for "${modelId}" are 4-bit quantized (BAN FP4)`,
+			});
+			return {
+				ok: false,
+				code: "unsupported_surface",
+				reason: `All listed endpoints for ${modelId} are fp4/4-bit-quantized (BAN FP4).`,
+				incidentCode: code,
+			};
+		}
+
 		const estimatedColdCostUsd = estimateColdBatchCostUsd(req.items, req.systemPrompt, authRes.modelCost);
 		const adapterRes = await submitProviderBatch({
 			surface: surface!,
@@ -327,6 +359,8 @@ export function createBatchService(deps: BatchServiceDependencies) {
 			auth: authRes.auth,
 			blockHumanReview: config.blockHumanReview !== false,
 			quantizations: [...deps.allowedNonFp4Quantizations],
+			...(guard?.nonFp4OnlyProviders ? { openRouterOnlyProviders: guard.nonFp4OnlyProviders } : {}),
+			...(guard?.maxCompletionTokensCap ? { maxCompletionTokensCap: guard.maxCompletionTokensCap } : {}),
 			consumer: req.consumer,
 			fetchFn: deps.fetchFn,
 		});
@@ -531,7 +565,7 @@ export function createBatchService(deps: BatchServiceDependencies) {
 					reason: `pi-gear protects ${deps.jobsDir} from Worker mutation; use /async commands or pi-gear:batch:* events.`,
 				};
 			}
-		} else if (toolName === "bash") {
+		} else if (toolName === "bash" || toolName === "powershell") {
 			const command = String(input.command ?? "");
 			if (isBashTargetingGearJobs(command, deps.jobsDir)) {
 				return {
@@ -582,7 +616,7 @@ export function createBatchService(deps: BatchServiceDependencies) {
 
 		if (parsed.action === "submit" && parsed.prompt) {
 			if (!ctx.model?.provider || !ctx.model?.id) {
-				if (ctx.hasUI) ctx.ui.notify("No active model selected for /async dispatch.", "warning");
+				notifyOrPrint(ctx, "No active model selected for /async dispatch.", "warning");
 				return;
 			}
 			const modelRef = `${ctx.model.provider}/${ctx.model.id}`;
@@ -594,38 +628,35 @@ export function createBatchService(deps: BatchServiceDependencies) {
 				reply: () => {},
 			});
 			if (!res.ok) {
-				if (ctx.hasUI) {
-					const inc = res.incidentCode ? ` (Incident ${res.incidentCode})` : "";
-					ctx.ui.notify(`⚠︎ /async dispatch blocked: ${res.reason}${inc}`, "warning");
-				}
+				const inc = res.incidentCode ? ` (Incident ${res.incidentCode})` : "";
+				notifyOrPrint(ctx, `⚠︎ /async dispatch blocked: ${res.reason}${inc}`, "warning");
 				return;
 			}
-			if (ctx.hasUI) {
-				const est =
-					res.estimatedColdCostUsd !== undefined
-						? ` · est. cold-cache ~$${res.estimatedColdCostUsd.toFixed(4)} (0.5×)`
-						: "";
-				ctx.ui.notify(
-					`☾ Dispatched ${res.jobId} via ${res.surface} (${res.wireMechanism} -50%${est}). Check: /async status ${res.jobId} · Collect: /async collect ${res.jobId}`,
-					"info",
-				);
-			}
+			const est =
+				res.estimatedColdCostUsd !== undefined
+					? ` · est. cold-cache ~$${res.estimatedColdCostUsd.toFixed(4)} (0.5×)`
+					: "";
+			notifyOrPrint(
+				ctx,
+				`☾ Dispatched ${res.jobId} via ${res.surface} (${res.wireMechanism} -50%${est}). Check: /async status ${res.jobId} · Collect: /async collect ${res.jobId}`,
+				"info",
+			);
 			return;
 		}
 
 		if (parsed.action === "cancel") {
 			if (!parsed.jobId) {
-				if (ctx.hasUI) ctx.ui.notify("Usage: /async cancel <jobId>", "info");
+				notifyOrPrint(ctx, "Usage: /async cancel <jobId>", "info");
 				return;
 			}
 			const job = readGearJob(deps.jobsDir, parsed.jobId);
 			if (!job) {
-				if (ctx.hasUI) ctx.ui.notify(`No async job found for "${parsed.jobId}".`, "warning");
+				notifyOrPrint(ctx, `No async job found for "${parsed.jobId}".`, "warning");
 				return;
 			}
 			const authRes = await resolveAuthForModel(job.provider, job.modelId);
 			if (!authRes.ok) {
-				if (ctx.hasUI) ctx.ui.notify(`⚠︎ ${authRes.reason}`, "warning");
+				notifyOrPrint(ctx, `⚠︎ ${authRes.reason}`, "warning");
 				return;
 			}
 			const cancelled = await cancelProviderBatch({
@@ -635,12 +666,12 @@ export function createBatchService(deps: BatchServiceDependencies) {
 				fetchFn: deps.fetchFn,
 			});
 			if (!cancelled.ok) {
-				if (ctx.hasUI) ctx.ui.notify(`⚠︎ ${cancelled.reason}`, "warning");
+				notifyOrPrint(ctx, `⚠︎ ${cancelled.reason}`, "warning");
 				return;
 			}
 			job.status = "cancelled";
 			writeGearJob(deps.jobsDir, job);
-			if (ctx.hasUI) ctx.ui.notify(`☾ Cancelled async job ${job.jobId}.`, "info");
+			notifyOrPrint(ctx, `☾ Cancelled async job ${job.jobId}.`, "info");
 			return;
 		}
 
@@ -652,19 +683,29 @@ export function createBatchService(deps: BatchServiceDependencies) {
 				? jobs[0]
 				: (jobs.find((j) => j.status === "completed" && !j.collectedAt) ?? jobs[0]);
 			if (!candidate) {
-				if (ctx.hasUI) ctx.ui.notify(parsed.jobId ? `No async job found for "${parsed.jobId}".` : "No async jobs found for this workspace.", "info");
+				notifyOrPrint(
+					ctx,
+					parsed.jobId ? `No async job found for "${parsed.jobId}".` : "No async jobs found for this workspace.",
+					"info",
+				);
 				return;
 			}
 			const job = await syncJobFromProvider(candidate);
 			if (job.status === "pending" || job.status === "running") {
-				if (ctx.hasUI) {
-					ctx.ui.notify(`☾ ${job.jobId} is still ${job.status} (${job.completedCount ?? 0}/${job.itemCount}).`, "info");
-				}
+				notifyOrPrint(ctx, `☾ ${job.jobId} is still ${job.status} (${job.completedCount ?? 0}/${job.itemCount}).`, "info");
 				return;
 			}
 			if (job.status !== "completed") {
-				if (ctx.hasUI) ctx.ui.notify(`⚠︎ ${job.jobId} ended with status "${job.status}"${job.error ? `: ${job.error}` : ""}.`, "warning");
+				notifyOrPrint(ctx, `⚠︎ ${job.jobId} ended with status "${job.status}"${job.error ? `: ${job.error}` : ""}.`, "warning");
 				return;
+			}
+
+			if (parsed.outFile) {
+				const outPath = isAbsolute(parsed.outFile) ? parsed.outFile : resolve(cwd, parsed.outFile);
+				if (isGearJobsProtectedPath(outPath, deps.jobsDir, cwd)) {
+					notifyOrPrint(ctx, `⚠︎ Refusing --out inside protected gear-jobs directory: ${outPath}`, "warning");
+					return;
+				}
 			}
 
 			job.collectedAt = Date.now();
@@ -701,9 +742,7 @@ export function createBatchService(deps: BatchServiceDependencies) {
 					"",
 				].join("\n");
 				writeFileSync(outPath, md, "utf8");
-				if (ctx.hasUI) {
-					ctx.ui.notify(`☾ Collected ${job.jobId} → ${outPath}\n${receiptLine} · ${originNote}`, "info");
-				}
+				notifyOrPrint(ctx, `☾ Collected ${job.jobId} → ${outPath}\n${receiptLine} · ${originNote}`, "info");
 				return;
 			}
 
@@ -765,12 +804,7 @@ export function createBatchService(deps: BatchServiceDependencies) {
 			? [readGearJob(deps.jobsDir, parsed.jobId)].filter((j): j is GearJobRecord => Boolean(j))
 			: listGearJobs(deps.jobsDir, { cwd });
 		if (jobs.length === 0) {
-			if (ctx.hasUI) {
-				ctx.ui.notify(
-					`${ASYNC_TEACHING_BRIDGE}\nNo async jobs queued in this workspace yet.`,
-					"info",
-				);
-			}
+			notifyOrPrint(ctx, `${ASYNC_TEACHING_BRIDGE}\nNo async jobs queued in this workspace yet.`, "info");
 			return;
 		}
 		const synced = await Promise.all(jobs.map((j) => syncJobFromProvider(j).catch(() => j)));
@@ -781,12 +815,11 @@ export function createBatchService(deps: BatchServiceDependencies) {
 			const head = j.gitHeadAtSubmit ? ` @${j.gitHeadAtSubmit}` : "";
 			return `  ${j.jobId} [${j.status}${collected}] ${j.modelRef} (${j.wireMechanism} -50%, ${j.completedCount ?? (j.status === "completed" ? j.itemCount : 0)}/${j.itemCount} items${cost}${head})${straggler}`;
 		});
-		if (ctx.hasUI) {
-			ctx.ui.notify(
-				`☾ Detached /async jobs (${cwd}):\n${lines.join("\n")}\nDispatch: /async "<prompt>" · Collect: /async collect <id> [--out file]`,
-				"info",
-			);
-		}
+		notifyOrPrint(
+			ctx,
+			`☾ Detached /async jobs (${cwd}):\n${lines.join("\n")}\nDispatch: /async "<prompt>" · Collect: /async collect <id> [--out file]`,
+			"info",
+		);
 	}
 
 	function shutdown(): void {
