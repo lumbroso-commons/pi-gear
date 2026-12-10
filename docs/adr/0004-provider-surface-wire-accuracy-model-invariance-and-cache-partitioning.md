@@ -9,9 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0004: Provider-surface wire accuracy, Pi SDK mappings, distribution invariance, and cache partitioning
 
 - **Date**: 2026-12-08
-- **Iteration**: 7
-- **Status**: Partially Implemented
-**Scope Remaining**: 1-hop `/batch` (`docs/inbox/`) tool and cache-TTL-guarded `async.deferred` (`QST-ASYNC-SPLIT-SCOPE`) queued after v0.3.0 wire/policy core.
+- **Iteration**: 8
+- **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Shipwright 5 (Claude Fable 5, `shipwright@adrs4ai-hq`, Fable-class RFC)
 
 **TL;DR**: Reconcile `pi-gear`'s wire adapters and capability matrix with the December 2026 Model Council synthesis and `@earendil-works/pi-ai` / `@google/genai` SDK source (fixing `params.config.serviceTier`, Vertex dual headers + Gemini 4 `flex` exclusion, OpenAI `gpt-6.2` vs. Azure `flex`, Groq `flex` trap, and Fireworks `spot`), while deciding policy rules on `-fast` suffixes, OpenRouter `default`/`fp4` pinning, cache-partition warnings, and `async.batch` vs. `async.deferred`.
@@ -261,7 +260,7 @@ export interface SurfaceGearPolicy {
 - [x] Fable-class architectural review (`shipwright@adrs4ai-hq`) — Owner: Shipwright 5 (`fb69d1a`)
 - [x] Answer `ADR-0004` open questions (`QST-DEPLOYMENT-ALIAS-RULE`, `QST-OPENROUTER-DEFAULT-AND-FP4`, `QST-CACHE-PARTITION-WARNING`, `QST-ASYNC-SPLIT-SCOPE`) — Owner: Jérémie Lumbroso (`1f762ec`)
 - [x] Implement `SurfaceId × GearMode` policy engine, SDK-verified wire fixes (`google` `params.config.serviceTier`, `google-vertex` dual headers + Gemini 4 `flex` exclusion + `usageMetadata.trafficType`, `openai` `gpt-6.2` vs. `azure`, `groq`/`fireworks`/`xai`/`amazon-bedrock`), verified deployment-alias bridge (`Option B`), OpenRouter `default`/`fp4`/unverified-quant guard, cost-based `cachePool` warning, and `tests/gear.test.ts` coverage — Owner: Pinion 4 / Graphite 4
-- [ ] Implement 1-hop `/batch` (`docs/inbox/`) tool with cold-cache math display (`QST-ASYNC-SPLIT-SCOPE`) — Owner: Pinion 4 / Graphite 4
+- [x] Implement 1-hop `/batch` (aliased `/async`) detached job engine with upfront cold-cache math display (`QST-ASYNC-SPLIT-SCOPE`, refined by `ADR-0008` to `$PI_CODING_AGENT_DIR/gear-jobs/` + `pi-gear:batch:*` events) — Owner: Pinion 4 (`src/batch/*`)
 
 ---
 
@@ -318,6 +317,12 @@ export interface SurfaceGearPolicy {
 - Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Documented live discovery that encrypted reasoning (`thinkingSignature`) blobs pin an existing OpenRouter conversation to the upstream endpoint that generated them (`google-vertex/global`), preventing mid-session migration onto `google-ai-studio/flex` once turn 1 runs on Vertex; added `encrypted_payload_pinned` formatting (`formatFriendlyOpenRouterError` + `message_end`), updated `README.md` (`pi --gear slow` before turn 1), and added regression test in `tests/gear.test.ts`.
 - Outcome: Remains `Partially Implemented` (next: 1-hop `/batch` + `autoSlowWindow`, noting `autoSlowWindow` must engage prior to turn 1 on reasoning sessions).
+
+### Iteration 8 (2026-12-10)
+- Trigger: `v0.6.0` implementation of `ADR-0008` (detached `/async` / `/batch` engine, cold-cache USD estimates, and `pi-gear:batch:*` event bus).
+- Contributors: Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Checked off 1-hop `/batch` action item (refined by `ADR-0008` to `$PI_CODING_AGENT_DIR/gear-jobs/<jobId>.json` spool + explicit `--out` / `pi-gear:batch:completed` event so `docs/inbox/` stays cleanly owned by `pneumatic`).
+- Outcome: `Partially Implemented → Implemented` (with `autoSlowWindow` remaining tracked on `ADR-0001`).
 
 ---
 

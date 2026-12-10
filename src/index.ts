@@ -32,6 +32,30 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createBatchService } from "./batch/service.ts";
+import { resolveDefaultJobsDir } from "./batch/spool.ts";
+import { ASYNC_TEACHING_BRIDGE } from "./batch/types.ts";
+
+export * from "./batch/types.ts";
+export {
+	BATCH_SUPPORTED_SURFACES,
+	MAX_ITEMS_PER_JOB,
+	cancelProviderBatch,
+	pollProviderBatch,
+	submitProviderBatch,
+	supportsBatchSurface,
+} from "./batch/adapters.ts";
+export {
+	estimateColdBatchCostUsd,
+	findJobByIdempotencyKey,
+	isBashTargetingGearJobs,
+	isGearJobsProtectedPath,
+	listGearJobs,
+	readGearJob,
+	resolveDefaultJobsDir,
+	writeGearJob,
+} from "./batch/spool.ts";
+export { parseAsyncCommandArgs } from "./batch/service.ts";
 
 export type GearMode = "async" | "slow" | "normal" | "fast" | "ultrafast";
 export type CapabilitySupport = "supported" | "unsupported" | "unknown";
@@ -520,13 +544,30 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 	{
 		surface: "openrouter",
 		gear: "async",
-		defaultWire: { kind: "openrouter", serviceTier: "flex", quantizations: [...ALLOWED_NON_FP4_QUANTIZATIONS] },
-		verify: { sources: ["json.service_tier", "json.usage.service_tier"], engagedValues: ["flex", "deferred", "batch"], slippedValues: ["default", "standard"], modelCheckField: "json.model" },
-		fallbackBehavior: "spillover",
-		cachePool: "openrouter-flex",
+		defaultWire: { kind: "async-job", mode: "batch", endpoint: "/api/v1/batches", completionWindow: "24h" },
+		verify: { sources: ["none"], engagedValues: ["batch"], modelCheckField: "json.model" },
+		fallbackBehavior: "hard-error",
+		cachePool: "openrouter-batch",
 		zdrCompatible: false,
 		strictSupported: true,
-		rules: [],
+		rules: [
+			{
+				id: "or-batch-zdr-block",
+				match: { type: "all" },
+				accountPredicate: "zdr_required",
+				status: "unsupported",
+				reason: "OpenRouter Batch retains requests/results 30 days and cannot run when zdrRequired is active",
+				lastVerified: VERIFIED_DATE,
+			},
+			{
+				id: "or-batch-core",
+				match: { type: "all" },
+				status: "supported",
+				priceMultiplier: 0.5,
+				reason: "OpenRouter Batch API (/api/v1/batches, ~50% off, detached /async)",
+				lastVerified: VERIFIED_DATE,
+			},
+		],
 		sourceDocUrl: "https://openrouter.ai/docs/guides/features/batch-api",
 	},
 	{
@@ -587,12 +628,13 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 	{
 		surface: "google-dev",
 		gear: "async",
+		defaultWire: { kind: "async-job", mode: "batch", endpoint: "batchGenerateContent", completionWindow: "24h" },
 		verify: { sources: ["none"], engagedValues: ["batch"], modelCheckField: "chunk.modelVersion" },
-		fallbackBehavior: "none",
+		fallbackBehavior: "hard-error",
 		zdrCompatible: true,
 		strictSupported: false,
 		rules: [
-			{ id: "gdev-async-no-inline", match: { type: "all" }, status: "unsupported", reason: "Gemini Dev API does not support inline service_tier: deferred (uses batchGenerateContent)", lastVerified: VERIFIED_DATE },
+			{ id: "gdev-async-batch", match: { type: "regex", pattern: "^gemini-(4|3\\.|2\\.5)" }, status: "supported", priceMultiplier: 0.5, reason: "Gemini Dev API batchGenerateContent (50% off, detached /async)", lastVerified: VERIFIED_DATE },
 		],
 		sourceDocUrl: "https://ai.google.dev/gemini-api/docs/batch-api",
 	},
@@ -642,15 +684,15 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 	{
 		surface: "google-vertex",
 		gear: "async",
-		defaultWire: { kind: "body", field: "service_tier", value: "deferred" },
-		verify: { sources: ["json.service_tier", "chunk.usageMetadata.trafficType"], engagedValues: ["deferred"], slippedValues: ["ON_DEMAND", "standard", "default"], modelCheckField: "chunk.modelVersion" },
+		defaultWire: { kind: "async-job", mode: "deferred", endpoint: "interactions" },
+		verify: { sources: ["none"], engagedValues: ["deferred"], slippedValues: ["ON_DEMAND", "standard", "default"], modelCheckField: "chunk.modelVersion" },
 		fallbackBehavior: "hard-error",
 		cachePool: "google-vertex-deferred",
 		zdrCompatible: false,
 		strictSupported: true,
 		rules: [
 			{ id: "vtx-deferred-zdr-block", match: { type: "all" }, accountPredicate: "zdr_required", status: "unsupported", reason: "Vertex deferred tier requires store:true and is incompatible with zdrRequired", lastVerified: VERIFIED_DATE },
-			{ id: "vtx-deferred-gemini", match: { type: "regex", pattern: "^gemini-(4|3)" }, status: "supported", priceMultiplier: 0.5, reason: "Vertex Interactions deferred tier (0.5x, stateful 7d)", lastVerified: VERIFIED_DATE },
+			{ id: "vtx-deferred-gemini", match: { type: "regex", pattern: "^gemini-(4|3)" }, status: "supported", priceMultiplier: 0.5, reason: "Vertex Interactions deferred tier (0.5x, stateful 7d; never inline generateContentStream)", lastVerified: VERIFIED_DATE },
 		],
 		sourceDocUrl: "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/deferred-tier",
 	},
@@ -669,11 +711,12 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 	{
 		surface: "anthropic-direct",
 		gear: "async",
-		verify: { sources: ["json.usage.service_tier"], engagedValues: ["batch"], modelCheckField: "json.model" },
-		fallbackBehavior: "none",
+		defaultWire: { kind: "async-job", mode: "batch", endpoint: "/v1/messages/batches", completionWindow: "24h" },
+		verify: { sources: ["none"], engagedValues: ["batch"], modelCheckField: "json.model" },
+		fallbackBehavior: "hard-error",
 		zdrCompatible: true,
 		strictSupported: false,
-		rules: [{ id: "anth-no-inline-async", match: { type: "all" }, status: "unsupported", reason: "Anthropic Direct streaming turns do not support inline deferred service_tier", lastVerified: VERIFIED_DATE }],
+		rules: [{ id: "anth-async-batch", match: { type: "all" }, status: "supported", priceMultiplier: 0.5, reason: "Anthropic Message Batches API (/v1/messages/batches, 50% off, detached /async)", lastVerified: VERIFIED_DATE }],
 		sourceDocUrl: "https://platform.claude.com/docs/en/build-with-claude/batch-processing.md",
 	},
 	{
@@ -757,6 +800,17 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 		rules: [{ id: "cpa-no-fast", match: { type: "all" }, status: "unsupported", reason: "Claude Platform on AWS excludes speed: fast", lastVerified: VERIFIED_DATE }],
 		sourceDocUrl: "https://platform.claude.com/docs/en/build-with-claude/claude-platform-on-aws",
 	},
+	{
+		surface: "claude-platform-aws",
+		gear: "async",
+		defaultWire: { kind: "async-job", mode: "batch", endpoint: "/v1/messages/batches", completionWindow: "24h" },
+		verify: { sources: ["none"], engagedValues: ["batch"], modelCheckField: "json.model" },
+		fallbackBehavior: "hard-error",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "cpa-async-batch", match: { type: "all" }, status: "supported", priceMultiplier: 0.5, reason: "Claude Platform on AWS Message Batches API (50% off, detached /async)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://platform.claude.com/docs/en/build-with-claude/claude-platform-on-aws",
+	},
 
 	// ─── OpenAI Direct vs. Azure OpenAI ──────────────────────────────────────
 	{
@@ -777,17 +831,16 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 	{
 		surface: "openai-direct",
 		gear: "async",
-		defaultWire: { kind: "body", field: "service_tier", value: "flex" },
-		verify: { sources: ["json.service_tier"], engagedValues: ["flex", "deferred"], slippedValues: ["default"], modelCheckField: "json.model" },
+		defaultWire: { kind: "async-job", mode: "batch", endpoint: "/v1/batches", completionWindow: "24h" },
+		verify: { sources: ["none"], engagedValues: ["batch"], modelCheckField: "json.model" },
 		fallbackBehavior: "hard-error",
-		cachePool: "openai-sync",
+		cachePool: "openai-batch",
 		zdrCompatible: true,
 		strictSupported: false,
 		rules: [
-			{ id: "oai-async-deny-62", match: { type: "regex", pattern: "^gpt-6[.-]2" }, status: "unsupported", reason: "gpt-6.2-* requires /batch or Responses Background 2h/8h (deferred) rather than sync flex", lastVerified: VERIFIED_DATE },
-			{ id: "oai-async-flex", match: { type: "regex", pattern: "^(gpt-6[.-]1|gpt-6-(astra|luna)|gpt-5[.-]6|o3|o4-mini)" }, status: "supported", priceMultiplier: 0.5, reason: "OpenAI sync flex fallback for streaming turns", lastVerified: VERIFIED_DATE },
+			{ id: "oai-async-batch", match: { type: "all" }, status: "supported", priceMultiplier: 0.5, reason: "OpenAI Batch API (/v1/batches, 50% off, 24h window incl. gpt-6.2-*)", lastVerified: VERIFIED_DATE },
 		],
-		sourceDocUrl: "https://developers.openai.com/api/docs/guides/background.md",
+		sourceDocUrl: "https://developers.openai.com/api/docs/guides/batch",
 	},
 	{
 		surface: "openai-direct",
@@ -1115,7 +1168,7 @@ export function assessStaticGearCapability(
 		}
 	}
 
-	if (surface === "openrouter") {
+	if (surface === "openrouter" && gear !== "async") {
 		return {
 			support: "unknown",
 			source: "unknown",
@@ -1187,10 +1240,10 @@ const isPriorityEndpoint = (ep: OpenRouterEndpoint) => {
 const isUltrafastEndpoint = (ep: OpenRouterEndpoint) => ep.service_tier?.toLowerCase() === "ultrafast";
 
 export function getTierEndpointTags(gear: GearMode, endpoints: OpenRouterEndpoint[]): string[] {
-	if (gear === "normal") return [];
+	if (gear === "normal" || gear === "async") return [];
 	const eligible = endpoints.filter((ep) => !isBannedQuantizationEndpoint(ep));
 	const matched = eligible.filter((ep) => {
-		if (gear === "slow" || gear === "async") return isFlexEndpoint(ep);
+		if (gear === "slow") return isFlexEndpoint(ep);
 		if (gear === "fast") return isPriorityEndpoint(ep);
 		if (gear === "ultrafast") return isUltrafastEndpoint(ep);
 		return false;
@@ -1229,13 +1282,12 @@ export function assessOpenRouterEndpoints(
 	const hasUltrafast = eligible.some(isUltrafastEndpoint);
 
 	const supportedGears: GearMode[] = ["normal"];
-	if (hasFlex) supportedGears.push("slow", "async");
+	if (hasFlex) supportedGears.push("slow");
 	if (hasPriority) supportedGears.push("fast");
 	if (hasUltrafast) supportedGears.push("ultrafast");
 
 	const isSupported =
 		(gear === "slow" && hasFlex) ||
-		(gear === "async" && hasFlex) ||
 		(gear === "fast" && hasPriority) ||
 		(gear === "ultrafast" && hasUltrafast);
 
@@ -1394,7 +1446,7 @@ export async function resolveGearCapability(
 	},
 ): Promise<CapabilityAssessment> {
 	const surface = resolveSurfaceId(provider, options?.api, options?.baseUrl);
-	if (gear === "normal") {
+	if (gear === "normal" || gear === "async") {
 		return assessStaticGearCapability(gear, provider, modelId, options);
 	}
 	if (surface !== "openrouter" || !modelId) {
@@ -1514,6 +1566,8 @@ export function buildPayloadPatch(
 ): Record<string, unknown> | undefined {
 	if (!provider) return undefined;
 	const surface = resolveSurfaceId(provider, options?.api, options?.baseUrl);
+	// ADR-0008: async is a detached Batch/Deferred process, never an inline streaming service_tier
+	if (gear === "async") return undefined;
 	if (gear === "normal") {
 		if (surface === "openrouter") {
 			return { service_tier: "default" };
@@ -1525,7 +1579,7 @@ export function buildPayloadPatch(
 	const wire = assessment.effectiveWire;
 	if (!wire) {
 		if (surface === "openrouter") {
-			if (gear === "slow" || gear === "async") return { service_tier: "flex" };
+			if (gear === "slow") return { service_tier: "flex" };
 			if (gear === "fast") return { service_tier: "priority" };
 			if (gear === "ultrafast") return { service_tier: "ultrafast" };
 		}
@@ -1775,11 +1829,11 @@ export function applyGearPayloadPatchDetailed(
 			typeof options?.targetMaxCompletionTokens === "number" && options.targetMaxCompletionTokens > 0
 				? Math.min(DEFAULT_TIER_MAX_OUTPUT_TOKENS, options.targetMaxCompletionTokens)
 				: DEFAULT_TIER_MAX_OUTPUT_TOKENS;
-		if (typeof next.max_tokens === "number" && next.max_tokens > endpointCap) {
+		if (typeof next.max_tokens === "number" && next.max_tokens > endpointCap && gear !== "async") {
 			next.max_tokens = endpointCap;
 			mutated = true;
 		} else if (
-			(gear !== "normal" || endpointCap < DEFAULT_TIER_MAX_OUTPUT_TOKENS) &&
+			((gear !== "normal" && gear !== "async") || endpointCap < DEFAULT_TIER_MAX_OUTPUT_TOKENS) &&
 			next.max_tokens === undefined &&
 			next.max_completion_tokens === undefined &&
 			next.max_output_tokens === undefined
@@ -2626,6 +2680,8 @@ export interface PiGearExtensionOptions {
 	cachePath?: string;
 	errorsPath?: string;
 	configPath?: string;
+	jobsDir?: string;
+	fetchImpl?: typeof fetch;
 }
 
 const FANCY_FOOTER_PROTOCOL = 1;
@@ -2640,6 +2696,23 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	const cachePath = extOptions?.cachePath ?? DEFAULT_GEAR_CACHE_PATH;
 	const errorsPath = extOptions?.errorsPath ?? DEFAULT_GEAR_ERRORS_PATH;
 	const configPath = extOptions?.configPath ?? DEFAULT_GEAR_CONFIG_PATH;
+	const jobsDir = extOptions?.jobsDir ?? resolveDefaultJobsDir();
+	const batchService = createBatchService({
+		pi,
+		jobsDir,
+		allowedNonFp4Quantizations: ALLOWED_NON_FP4_QUANTIZATIONS,
+		readConfig: () => readGearConfig(configPath),
+		resolveSurface: resolveSurfaceId,
+		logIncident: (rec) =>
+			logGearIncident(
+				{
+					...rec,
+					surface: rec.surface as SurfaceId | undefined,
+				},
+				errorsPath,
+			),
+		fetchFn: extOptions?.fetchImpl,
+	});
 	let activeGear: GearMode = "normal";
 	let strictMode = false;
 	let autoRetryMode = false;
@@ -2666,7 +2739,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 	pi.registerFlag("gear", {
 		type: "string",
-		description: "Initial inference gear: async | slow | normal | fast | ultrafast",
+		description: "Initial inference gear: slow | normal | fast | ultrafast (use /async for detached batch jobs)",
 	});
 	pi.registerFlag("strict", {
 		type: "boolean",
@@ -2781,6 +2854,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	}
 
 	function syncModelContext(ctx: ExtensionContext): void {
+		batchService.setContext(ctx);
 		const m = ctx.model;
 		currentModel = m
 			? {
@@ -2870,9 +2944,11 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		const autoRetryFlag = pi.getFlag("auto-retry") === true;
 
 		const restored = extractBranchGearState(ctx.sessionManager.getBranch());
+		const candidateGear = restored?.gear ?? fromFlag ?? "normal";
+		const sawAsyncAttempt = candidateGear === "async";
 
-		activeGear = restored?.gear ?? fromFlag ?? "normal";
-		strictMode = restored?.strict ?? strictFlag;
+		activeGear = sawAsyncAttempt ? "normal" : candidateGear;
+		strictMode = activeGear === "normal" ? false : (restored?.strict ?? strictFlag);
 		autoRetryMode = restored?.autoRetry ?? autoRetryFlag;
 		unlockPending = restored?.unlockPending ?? false;
 		unlockWatermark = restored?.unlockWatermark;
@@ -2889,6 +2965,10 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		shownDriftToast = false;
 		shownZdrPassiveNotice = false;
 		shownConflictNotice = false;
+
+		if (sawAsyncAttempt && ctx.hasUI) {
+			ctx.ui.notify(ASYNC_TEACHING_BRIDGE, "info");
+		}
 
 		if (activeGear !== "normal") {
 			const staticCheck = assessStaticGearCapability(activeGear, currentModel.provider, currentModel.id, {
@@ -2948,6 +3028,10 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		ctx: ExtensionContext,
 		unlockRequested = false,
 	): Promise<void> {
+		if (next === "async") {
+			if (ctx.hasUI) ctx.ui.notify(ASYNC_TEACHING_BRIDGE, "info");
+			return;
+		}
 		syncModelContext(ctx);
 		const config = readGearConfig(configPath);
 		const prevSurface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
@@ -3230,6 +3314,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	pi.on("session_start", async (_event, ctx) => {
 		restoreBranchGear(ctx);
 		await warmOpenRouterCatalogIfNeeded();
+		await batchService.onSessionStart(ctx);
 		// Re-emit after catalog warm in case startup readiness changed
 		emitServiceTierState();
 	});
@@ -3245,6 +3330,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	});
 
 	pi.on("session_shutdown", async () => {
+		batchService.shutdown();
 		stopFancyFooterReady?.();
 		stopTierQuery?.();
 		stopPeerTierState?.();
@@ -3689,12 +3775,18 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	});
 
 	pi.registerCommand("async", {
-		description: "Toggle async (overnight freight -50%) gear on or off for this session (optional: strict, unlock)",
+		description: 'Dispatch or manage detached 50%-off batch jobs: /async "<prompt>" | status [id] | collect [id] [--out file] | cancel <id>',
 		handler: async (args, ctx) => {
-			const parsed = parseGearCommandArgs(args);
-			const wantStrict = parsed.strict ?? strictMode;
-			const target = activeGear === "async" && parsed.strict === undefined && !parsed.unlock ? "normal" : "async";
-			await shiftGear(target, wantStrict, ctx, Boolean(parsed.unlock));
+			syncModelContext(ctx);
+			await batchService.handleAsyncCommand(args, ctx);
+		},
+	});
+
+	pi.registerCommand("batch", {
+		description: 'Alias for /async — dispatch or manage detached 50%-off batch jobs: /batch "<prompt>" | status | collect [id]',
+		handler: async (args, ctx) => {
+			syncModelContext(ctx);
+			await batchService.handleAsyncCommand(args, ctx);
 		},
 	});
 
@@ -3710,12 +3802,17 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 	pi.registerCommand("gear", {
 		description:
-			"Shift or inspect inference gear: /gear [async | slow | normal | fast | ultrafast | strict | unlock | probe | receipt [N] | status | off]",
+			"Shift or inspect inference gear: /gear [slow | normal | fast | ultrafast | strict | unlock | probe | receipt [N] | status | off]",
 		handler: async (args, ctx) => {
 			syncModelContext(ctx);
 			const parsed = parseGearCommandArgs(args);
 			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
 			const config = readGearConfig(configPath);
+
+			if (parsed.action === "shift" && parsed.gear === "async") {
+				if (ctx.hasUI) ctx.ui.notify(ASYNC_TEACHING_BRIDGE, "info");
+				return;
+			}
 
 			if (parsed.action === "receipt") {
 				const summary = summarizeBranchReceipts(ctx.sessionManager.getBranch(), parsed.receiptLimit ?? 5);
@@ -3754,7 +3851,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 			if (parsed.action === "retry") {
 				if (activeGear === "normal") {
-					if (ctx.hasUI) ctx.ui.notify("● gear:normal (shift into slow, fast, or async first).", "info");
+					if (ctx.hasUI) ctx.ui.notify("● gear:normal (shift into slow or fast first).", "info");
 					return;
 				}
 				retryArmed = true;
@@ -3792,7 +3889,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			if (nextGear === "normal" && parsed.strict === true) {
 				if (ctx.hasUI) {
 					ctx.ui.notify(
-						"Shift into slow, fast, or async first (e.g. /gear slow strict); normal gear has no tier lock.",
+						"Shift into slow or fast first (e.g. /gear slow strict); normal gear has no tier lock.",
 						"warning",
 					);
 				}

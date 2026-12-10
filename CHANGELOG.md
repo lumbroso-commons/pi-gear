@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-10
+
+### Added
+- **Detached `/async` job spool & `/batch` alias (`ADR-0008`, `src/batch/*`)**: Split live synchronous streaming turns (`/gear slow | normal | fast | ultrafast`) cleanly from non-blocking queued jobs (`/async "<prompt>"`, `/async status [id]`, `/async collect [id] [--out file]`, `/async cancel <id>`).
+- **Primary-source Batch REST adapters (`dependencies: {}`)**: Pure `fetch` + Pi `modelRegistry.getApiKeyAndHeaders()` adapters across **OpenRouter** (`/api/v1/batches`, streaming key-order safe, ZDR-blocked & `data_collection: "deny"` + `BAN FP4`), **Anthropic** (`/v1/messages/batches` with `custom_id` sanitization), **OpenAI** (`/v1/files` + `/v1/batches` incl. `gpt-6.2-*`), and **Google Gemini Dev** (`batchGenerateContent`).
+- **Durable `jobId`-keyed spool & self-protection**: Writes `0o600` tickets under `$PI_CODING_AGENT_DIR/gear-jobs/<jobId>.json` (fetching & persisting outputs immediately when completion is observed, surfacing `session_start` read-ready doorbells + >28d expiry warnings, reporting `gitHead` drift, and blocking Worker `write`/`edit`/`bash` mutations via `tool_call`).
+- **Zero-dependency `pi-gear:batch:*` 5-channel `pi.events` bus (`RFC-0001` §3.3, `protocol: 1`)**: Implemented `capabilities`, `submit` (with `idempotencyKey` deduplication & upfront cold-cache USD estimates), `status` (with `preZdrStraggler` detection), pull-only cross-process `collect`, and one-way `pi-gear:batch:completed` broadcast for sibling extensions (`pi-tribune`).
+- **Strike №149 `/gear async` & `--gear async` teaching bridge**: Prevents silent fake streaming modes and guides directly to `/async "<prompt>"`, `/async status`, `/async collect [id]`.
+
+### Fixed
+- **Abolished silent `async → flex` & `google-vertex` inline `deferred` mutations (`ADR-0008`)**: Streaming `before_provider_request` payloads no longer inject `service_tier: "flex"` or invalid inline `service_tier: "deferred"` on `generateContentStream` for `async`.
+
 ## [0.5.3] - 2026-12-08
 
 ### Added
@@ -73,7 +85,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.0...v0.5.1

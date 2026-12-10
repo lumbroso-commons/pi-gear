@@ -205,14 +205,17 @@ export interface PiGearUnlockEvent {
 }
 ```
 
-### 3.3 Reserved Layer-2 Service Namespace (`pi-gear:batch:*`, Planned `v0.6.0`)
+### 3.3 Layer-2 Batch Service Namespace (`pi-gear:batch:*`, Ratified in `ADR-0008`, `v0.6.0`)
 
-Per `ADR-0004` (`QST-ASYNC-SPLIT-SCOPE`) and sibling consumer coordination with `pi-tribune` (`Witness 5`), `pi-gear` reserves the following zero-dependency request/capability channels under Layer 2 so external Pi extensions can enqueue 1-hop asynchronous batch work (`async.batch`) without duplicating provider HTTP/JSONL adapters *(Graphite 4 catch, 2026-12-08)*:
+Per `ADR-0004` (`QST-ASYNC-SPLIT-SCOPE`), `ADR-0008` (`v0.6.0`), and sibling consumer coordination with `pi-tribune` (`Witness 5`), `pi-gear` implements five zero-dependency channels under Layer 2 (`protocol: 1`) so external Pi extensions can dispatch 1-hop asynchronous batch work without duplicating provider HTTP/JSONL adapters or touching credentials:
 
-- **`pi-gear:batch:capabilities`** (`protocol: 1`): Discover supported batch surfaces, pricing multipliers, cold-cache warnings, and ZDR compatibility.
-- **`pi-gear:batch:submit`** (`protocol: 1`): Submit 1-hop fan-out batch requests routed back to `docs/inbox/` or a caller-supplied callback.
+- **`pi-gear:batch:capabilities`** (`PiBatchCapabilitiesRequest`): Discover supported protocols (`[1]`), batch surfaces (`openrouter`, `anthropic-direct`, `claude-platform-aws`, `openai-direct`, `google-dev`), and `maxItemsPerJob`.
+- **`pi-gear:batch:submit`** (`PiBatchSubmitRequest`): Submit `{ protocol: 1, consumer, idempotencyKey?, modelRef, systemPrompt?, items: [{ customId, userMessage, maxOutputTokens? }], reply }` — resolves auth via Pi's `modelRegistry.getApiKeyAndHeaders`, enforces ZDR/`BAN FP4`/no-training, discloses upfront cold-cache USD estimates, dedupes via `idempotencyKey`, and persists a `0o600` ticket in `$PI_CODING_AGENT_DIR/gear-jobs/<jobId>.json` (protected by `pi-gear`'s `tool_call` guard).
+- **`pi-gear:batch:status`** (`PiBatchStatusRequest`): Poll and inspect jobs by `jobId` or current `cwd` (flagging `preZdrStraggler` if `zdrRequired` was enabled after submit).
+- **`pi-gear:batch:collect`** (`PiBatchCollectRequest`): Pull-only cross-process collection by `jobId` returning per-item `ok | error` arms, origin provenance (`originSessionId`, `submittedAt`, `gitHeadAtSubmit`), and `wireMechanism: "batch" | "deferred"`.
+- **`pi-gear:batch:completed`** (`PiBatchCompletedEvent`): One-way in-process broadcast fired **once** at completion-observed after results are fetched and persisted locally (`"ticket and result travel together"`), enabling reactive consumers (`pi-tribune`, `pi-pneumatic`).
 
-Detailed schemas will be specified when `v0.6.0` (`/batch`) enters design.
+Canonical TypeScript interfaces are exported from `src/batch/types.ts` (re-exported via `src/index.ts`) and documented in `docs/adr/0008-async-vs-batch-taxonomy-near-decomposable-detached-dispatch-and-pi-tribune-composition.md`.
 
 ---
 

@@ -1,15 +1,22 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import piGearExtension, {
 	ALLOWED_NON_FP4_QUANTIZATIONS,
+	ASYNC_TEACHING_BRIDGE,
+	BATCH_CAPABILITIES_EVENT,
+	BATCH_COLLECT_EVENT,
+	BATCH_COMPLETED_EVENT,
+	BATCH_STATUS_EVENT,
+	BATCH_SUBMIT_EVENT,
 	applyGearPayloadPatch,
 	assessOpenRouterEndpoints,
 	assessStaticGearCapability,
 	buildHeaderPatch,
 	buildPayloadPatch,
 	buildSpilloverToastMessage,
+	cancelProviderBatch,
 	classifyOpenRouterSlipCause,
 	classifyServedTier,
 	estimateCacheRebuildCostUsd,
@@ -32,14 +39,19 @@ import piGearExtension, {
 	hasOutboundEncryptedReasoning,
 	isModelVersionDrift,
 	isProviderBoundReasoningDetail,
+	parseAsyncCommandArgs,
 	parseGearCommandArgs,
 	parseGearMode,
+	pollProviderBatch,
+	readGearJob,
 	resolveGearCapability,
 	resolveOpenRouterZdrTags,
 	resolveSurfaceId,
 	stripOutboundReasoningBeforeWatermark,
+	submitProviderBatch,
 	summarizeBranchReceipts,
 	writeGearCache,
+	writeGearJob,
 } from "../src/index.ts";
 
 const tempDirs: string[] = [];
@@ -523,7 +535,7 @@ describe("Regression tests", () => {
 				},
 				appendEntry() {},
 			} as any,
-			{ cachePath, errorsPath, configPath: join(dir, "gear.json") },
+			{ cachePath, errorsPath, configPath: join(dir, "gear.json"), jobsDir: join(dir, "gear-jobs") },
 		);
 		const ctx = {
 			hasUI: true,
@@ -637,7 +649,7 @@ describe("Regression tests", () => {
 				},
 				appendEntry() {},
 			} as any,
-			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath: join(dir, "gear.json") },
+			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath: join(dir, "gear.json"), jobsDir: join(dir, "gear-jobs") },
 		);
 
 		const ctx = {
@@ -764,7 +776,7 @@ describe("Regression tests", () => {
 				},
 				appendEntry() {},
 			} as any,
-			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath: join(dir, "gear.json") },
+			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath: join(dir, "gear.json"), jobsDir: join(dir, "gear-jobs") },
 		);
 
 		const ctx = {
@@ -1009,7 +1021,7 @@ describe("Regression tests", () => {
 				},
 				appendEntry() {},
 			} as any,
-			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath: join(dir, "gear.json") },
+			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath: join(dir, "gear.json"), jobsDir: join(dir, "gear-jobs") },
 		);
 
 		const ctx = {
@@ -1132,7 +1144,7 @@ describe("Regression tests", () => {
 				},
 				appendEntry() {},
 			} as any,
-			{ cachePath, errorsPath, configPath: join(dir, "gear.json") },
+			{ cachePath, errorsPath, configPath: join(dir, "gear.json"), jobsDir: join(dir, "gear-jobs") },
 		);
 
 		const ctx = {
@@ -1262,6 +1274,7 @@ describe("Regression tests", () => {
 			cachePath: testCachePath,
 			errorsPath: testErrorsPath,
 			configPath: testConfigPath,
+			jobsDir: join(dir, "gear-jobs"),
 		});
 
 		const ctx = {
@@ -1418,7 +1431,7 @@ describe("Regression tests", () => {
 				},
 				appendEntry() {},
 			} as any,
-			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath: join(dir, "gear.json") },
+			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath: join(dir, "gear.json"), jobsDir: join(dir, "gear-jobs") },
 		);
 
 		const ctx = {
@@ -1603,5 +1616,684 @@ describe("Regression tests", () => {
 			channel: "pi-fancy-footer:widget",
 			data: { protocol: 1, type: "remove", id: "pi-gear.telegraph" },
 		});
+	});
+});
+
+describe("ADR-0008 v0.6.0 detached /async spool, teaching bridge, 4 adapters, & pi-gear:batch:* bus", () => {
+	function makeEventBus() {
+		const listeners = new Map<string, Set<(data: any) => void>>();
+		const emitted: Array<{ channel: string; data: any }> = [];
+		return {
+			emitted,
+			on(ch: string, fn: (data: any) => void) {
+				const set = listeners.get(ch) ?? new Set();
+				set.add(fn);
+				listeners.set(ch, set);
+				return () => set.delete(fn);
+			},
+			emit(ch: string, data: any) {
+				emitted.push({ channel: ch, data });
+				for (const fn of listeners.get(ch) ?? []) fn(data);
+			},
+		};
+	}
+
+	it("abolishes async -> sync flex/deferred streaming fallbacks and serves Mint 5 Strike 149 bridge on /gear async & --gear async", async () => {
+		expect(buildPayloadPatch("async", "openrouter", "google/gemini-4-carbon")).toBeUndefined();
+		expect(buildPayloadPatch("async", "google-vertex", "gemini-4-carbon", { api: "google-vertex" })).toBeUndefined();
+		expect(buildPayloadPatch("async", "openai", "gpt-6.1-sol", { api: "openai-responses" })).toBeUndefined();
+
+		const dir = makeTempDir();
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const notifications: Array<{ msg: string; level: string }> = [];
+		let gearFlag: string | undefined = "async";
+
+		piGearExtension(
+			{
+				registerFlag() {},
+				getFlag: (name: string) => (name === "gear" ? gearFlag : undefined),
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				appendEntry() {},
+			} as any,
+			{
+				cachePath: join(dir, "gear-cache.json"),
+				errorsPath: join(dir, "gear-errors.jsonl"),
+				configPath: join(dir, "gear.json"),
+				jobsDir: join(dir, "gear-jobs"),
+			},
+		);
+
+		const ctx = {
+			hasUI: true,
+			cwd: dir,
+			model: {
+				provider: "openrouter",
+				id: "google/gemini-4-hydrogen",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+			},
+			sessionManager: { getBranch: () => [] },
+			ui: {
+				setStatus() {},
+				notify(msg: string, level: string) {
+					notifications.push({ msg, level });
+				},
+			},
+		};
+
+		// --gear async never arms a fake sticky mode; shows teaching bridge
+		await handlers.get("session_start")![0]({}, ctx);
+		expect(notifications.some((n) => n.msg === ASYNC_TEACHING_BRIDGE)).toBe(true);
+		const reqFromFlag = await handlers.get("before_provider_request")![0](
+			{ payload: { model: "google/gemini-4-hydrogen" } },
+			ctx,
+		);
+		expect(reqFromFlag?.service_tier).toBe("default");
+
+		// /gear async also emits teaching bridge without altering active gear
+		notifications.length = 0;
+		gearFlag = undefined;
+		await commands.get("gear")!("async", ctx);
+		expect(notifications.some((n) => n.msg === ASYNC_TEACHING_BRIDGE)).toBe(true);
+	});
+
+	it("parses /async commands cleanly and supports full OpenRouter dispatch -> completion -> broadcast once -> /batch collect", async () => {
+		expect(parseAsyncCommandArgs("")).toEqual({ action: "list" });
+		expect(parseAsyncCommandArgs('"Review ADR-0008 overnight"')).toEqual({
+			action: "submit",
+			prompt: "Review ADR-0008 overnight",
+		});
+		expect(parseAsyncCommandArgs("collect bg-12345678 --out out/report.md")).toEqual({
+			action: "collect",
+			jobId: "bg-12345678",
+			outFile: "out/report.md",
+		});
+
+		const dir = makeTempDir();
+		const jobsDir = join(dir, "gear-jobs");
+		const bus = makeEventBus();
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const notifications: Array<{ msg: string; level: string }> = [];
+		const sentMessages: Array<any> = [];
+		const appendedUsages: Array<any> = [];
+		let remoteCompleted = false;
+		let capturedSubmitBodyOrder: string[] = [];
+		let capturedSubmitPayload: any;
+
+		const mockFetch = (async (url: string | URL, init?: RequestInit) => {
+			const u = String(url);
+			if (u.endsWith("/api/v1/batches") && init?.method === "POST") {
+				const rawBody = String(init.body);
+				capturedSubmitBodyOrder = [...rawBody.matchAll(/"([a-z_]+)":/g)].map((m) => m[1]!);
+				capturedSubmitPayload = JSON.parse(rawBody);
+				return new Response(
+					JSON.stringify({ id: "batch-or-999", status: "validating" }),
+					{ status: 202, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (u.endsWith("/api/v1/batches/batch-or-999")) {
+				if (!remoteCompleted) {
+					return new Response(
+						JSON.stringify({ id: "batch-or-999", status: "in_progress", request_counts: { total: 1, completed: 0, failed: 0 } }),
+						{ status: 200, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				return new Response(
+					JSON.stringify({
+						id: "batch-or-999",
+						status: "completed",
+						request_counts: { total: 1, completed: 1, failed: 0 },
+						usage: { cost: 0.0042 },
+						results: [
+							{
+								custom_id: "prompt-1",
+								response: {
+									status_code: 200,
+									body: {
+										choices: [{ message: { content: "Diaeresis holds across all 4 gears." } }],
+										usage: { prompt_tokens: 120, completion_tokens: 45, cost: 0.0042 },
+									},
+								},
+								error: null,
+							},
+						],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response("not found", { status: 404 });
+		}) as typeof fetch;
+
+		piGearExtension(
+			{
+				events: bus,
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				appendEntry() {},
+				sendMessage(msg: any) {
+					sentMessages.push(msg);
+				},
+				appendUsage(rec: any) {
+					appendedUsages.push(rec);
+				},
+			} as any,
+			{
+				cachePath: join(dir, "gear-cache.json"),
+				errorsPath: join(dir, "gear-errors.jsonl"),
+				configPath: join(dir, "gear.json"),
+				jobsDir,
+				fetchImpl: mockFetch,
+			},
+		);
+
+		const ctx = {
+			hasUI: true,
+			cwd: dir,
+			model: {
+				provider: "openrouter",
+				id: "google/gemini-4-hydrogen",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+				cost: { input: 1.5, output: 7.5 },
+			},
+			modelRegistry: {
+				getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "sk-or-test" }),
+			},
+			sessionManager: {
+				getBranch: () => [],
+				getSessionId: () => "sess-pinion-w2",
+			},
+			ui: {
+				setStatus() {},
+				notify(msg: string, level: string) {
+					notifications.push({ msg, level });
+				},
+			},
+		};
+
+		await handlers.get("session_start")![0]({}, ctx);
+		await commands.get("async")!('"Verify diaeresis"', ctx);
+
+		// OpenRouter streaming key order: endpoint/model/provider/completion_window BEFORE requests, normal slug (not :batch)
+		expect(capturedSubmitPayload.model).toBe("google/gemini-4-hydrogen");
+		expect(capturedSubmitPayload.provider.data_collection).toBe("deny");
+		expect(capturedSubmitPayload.provider.quantizations).toEqual(ALLOWED_NON_FP4_QUANTIZATIONS);
+		expect(capturedSubmitBodyOrder.indexOf("endpoint")).toBeLessThan(capturedSubmitBodyOrder.indexOf("requests"));
+		expect(capturedSubmitBodyOrder.indexOf("model")).toBeLessThan(capturedSubmitBodyOrder.indexOf("requests"));
+
+		const dispatchMsg = notifications.find((n) => n.msg.includes("Dispatched bg-"))?.msg ?? "";
+		const jobId = dispatchMsg.match(/bg-[0-9a-f]{8}/)?.[0]!;
+		expect(jobId).toBeTruthy();
+		expect(dispatchMsg).toContain("batch -50%");
+		expect(dispatchMsg).toContain("cold-cache");
+		expect(statSync(join(jobsDir, `${jobId}.json`)).mode & 0o777).toBe(0o600);
+
+		// While running -> not completed yet
+		await commands.get("async")!(`status ${jobId}`, ctx);
+		expect(bus.emitted.filter((e) => e.channel === BATCH_COMPLETED_EVENT)).toHaveLength(0);
+
+		// Flip remote to completed -> status observes, persists outputs immediately, & fires pi-gear:batch:completed ONCE
+		remoteCompleted = true;
+		await commands.get("async")!(`status ${jobId}`, ctx);
+		await commands.get("async")!(`status ${jobId}`, ctx);
+		const completedEvents = bus.emitted.filter((e) => e.channel === BATCH_COMPLETED_EVENT);
+		expect(completedEvents).toHaveLength(1);
+		expect(completedEvents[0]!.data).toMatchObject({
+			protocol: 1,
+			jobId,
+			providerJobId: "batch-or-999",
+			wireMechanism: "batch",
+			succeededCount: 1,
+			failedCount: 0,
+		});
+		expect(readGearJob(jobsDir, jobId)?.items?.[0]).toMatchObject({
+			customId: "prompt-1",
+			ok: true,
+			text: "Diaeresis holds across all 4 gears.",
+		});
+
+		// /batch alias collects into session CustomMessage + pi.appendUsage AND --out writes Markdown
+		await commands.get("batch")!(`collect ${jobId}`, ctx);
+		expect(sentMessages).toHaveLength(1);
+		expect(sentMessages[0].customType).toBe("pi-gear-async-result");
+		expect(sentMessages[0].content).toContain("☾ async · engaged (batch -50%)");
+		expect(sentMessages[0].content).toContain("Diaeresis holds across all 4 gears.");
+		expect(appendedUsages).toHaveLength(1);
+		expect(appendedUsages[0]).toMatchObject({ kind: "pi_gear_async", provider: "openrouter" });
+
+		const mdOut = join(dir, "out/result.md");
+		await commands.get("batch")!(`collect ${jobId} --out ${mdOut}`, ctx);
+		expect(readFileSync(mdOut, "utf8")).toContain("Diaeresis holds across all 4 gears.");
+	});
+
+	it("blocks OpenRouter Batch on zdrRequired, flags pre-ZDR stragglers, dedupes idempotencyKey, enforces cross-process collect, and blocks tool_call tampering", async () => {
+		const dir = makeTempDir();
+		const jobsDir = join(dir, "gear-jobs");
+		const configPath = join(dir, "gear.json");
+		const bus1 = makeEventBus();
+		const handlers1 = new Map<string, Array<(event: any, ctx: any) => any>>();
+		let submitCount = 0;
+
+		const mockFetch = (async () => {
+			submitCount += 1;
+			return new Response(
+				JSON.stringify({
+					id: `batch-idem-${submitCount}`,
+					status: "completed",
+					request_counts: { total: 1, completed: 1, failed: 0 },
+					results: [
+						{
+							custom_id: "tc_1",
+							response: { status_code: 200, body: { choices: [{ message: { content: "LGTM" } }] } },
+							error: null,
+						},
+					],
+				}),
+				{ status: 200, headers: { "Content-Type": "application/json" } },
+			);
+		}) as typeof fetch;
+
+		writeFileSync(configPath, JSON.stringify({ zdrRequired: false }));
+		piGearExtension(
+			{
+				events: bus1,
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers1.get(name) ?? [];
+					arr.push(fn);
+					handlers1.set(name, arr);
+				},
+				registerCommand() {},
+				appendEntry() {},
+			} as any,
+			{
+				cachePath: join(dir, "gear-cache.json"),
+				errorsPath: join(dir, "gear-errors.jsonl"),
+				configPath,
+				jobsDir,
+				fetchImpl: mockFetch,
+			},
+		);
+
+		const ctx = {
+			hasUI: false,
+			cwd: dir,
+			model: { provider: "openrouter", id: "google/gemini-4-carbon", api: "openai-completions" },
+			modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "sk-or-test" }) },
+			sessionManager: { getBranch: () => [], getSessionId: () => "sess-tribune-1" },
+		};
+		await handlers1.get("session_start")![0]({}, ctx);
+
+		// 1. capabilities channel
+		let caps: any;
+		bus1.emit(BATCH_CAPABILITIES_EVENT, { protocol: 1, reply: (c: any) => (caps = c) });
+		expect(caps.protocols).toEqual([1]);
+		expect(caps.surfaces).toContain("openrouter");
+		expect(caps.surfaces).toContain("anthropic-direct");
+		expect(caps.surfaces).toContain("openai-direct");
+		expect(caps.surfaces).toContain("google-dev");
+
+		// 2. idempotencyKey prevents crash-resubmit double billing
+		const submit1 = await new Promise<any>((resolve) =>
+			bus1.emit(BATCH_SUBMIT_EVENT, {
+				protocol: 1,
+				consumer: "pi-tribune",
+				idempotencyKey: "tribune:case-42",
+				modelRef: "openrouter/google/gemini-4-carbon",
+				items: [{ customId: "tc_1", userMessage: "Audit diff" }],
+				reply: resolve,
+			}),
+		);
+		const submit2 = await new Promise<any>((resolve) =>
+			bus1.emit(BATCH_SUBMIT_EVENT, {
+				protocol: 1,
+				consumer: "pi-tribune",
+				idempotencyKey: "tribune:case-42",
+				modelRef: "openrouter/google/gemini-4-carbon",
+				items: [{ customId: "tc_1", userMessage: "Audit diff" }],
+				reply: resolve,
+			}),
+		);
+		expect(submit1.ok).toBe(true);
+		expect(submit2).toMatchObject({ ok: true, deduped: true, jobId: submit1.jobId });
+		expect(submitCount).toBe(1);
+
+		// 3. Flip ZDR on -> new OpenRouter batch blocked AND existing job flagged as preZdrStraggler
+		writeFileSync(configPath, JSON.stringify({ zdrRequired: true }));
+		const zdrBlocked = await new Promise<any>((resolve) =>
+			bus1.emit(BATCH_SUBMIT_EVENT, {
+				protocol: 1,
+				consumer: "pi-tribune",
+				modelRef: "openrouter/google/gemini-4-carbon",
+				items: [{ customId: "tc_2", userMessage: "Should block" }],
+				reply: resolve,
+			}),
+		);
+		expect(zdrBlocked).toMatchObject({ ok: false, code: "zdr_blocked" });
+
+		const statusRes = await new Promise<any>((resolve) =>
+			bus1.emit(BATCH_STATUS_EVENT, { protocol: 1, consumer: "pi-tribune", reply: resolve }),
+		);
+		expect(statusRes.ok).toBe(true);
+		expect(statusRes.jobs[0].preZdrStraggler).toBe(true);
+
+		// 4. tool_call self-protection blocks Worker mutation/shell access to gear-jobs/**
+		const toolCall = handlers1.get("tool_call")![0];
+		expect(await toolCall({ toolName: "write", input: { path: join(jobsDir, `${submit1.jobId}.json`) } }, ctx)).toMatchObject({
+			block: true,
+		});
+		expect(await toolCall({ toolName: "bash", input: { command: `rm -rf ${jobsDir}` } }, ctx)).toMatchObject({
+			block: true,
+		});
+		expect(await toolCall({ toolName: "write", input: { path: join(dir, "src/app.ts") } }, ctx)).toBeUndefined();
+
+		// 5. Cross-process pull-only collect from a SECOND fresh extension instance
+		const bus2 = makeEventBus();
+		const handlers2 = new Map<string, Array<(event: any, ctx: any) => any>>();
+		piGearExtension(
+			{
+				events: bus2,
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers2.get(name) ?? [];
+					arr.push(fn);
+					handlers2.set(name, arr);
+				},
+				registerCommand() {},
+				appendEntry() {},
+			} as any,
+			{
+				cachePath: join(dir, "gear-cache.json"),
+				errorsPath: join(dir, "gear-errors.jsonl"),
+				configPath,
+				jobsDir,
+				fetchImpl: mockFetch,
+			},
+		);
+		await handlers2.get("session_start")![0]({}, { ...ctx, sessionManager: { getBranch: () => [], getSessionId: () => "sess-fresh-2" } });
+		const collected = await new Promise<any>((resolve) =>
+			bus2.emit(BATCH_COLLECT_EVENT, {
+				protocol: 1,
+				consumer: "pi-tribune",
+				jobId: submit1.jobId,
+				reply: resolve,
+			}),
+		);
+		expect(collected).toMatchObject({
+			ok: true,
+			status: "completed",
+			originSessionId: "sess-tribune-1",
+			items: [{ customId: "tc_1", ok: true, text: "LGTM" }],
+		});
+	});
+
+	it("wires Anthropic, OpenAI (gpt-6.2-*), and Google Gemini Dev primary-source Batch REST adapters cleanly", async () => {
+		// Anthropic custom_id sanitization & JSONL results
+		let anthCaptured: any;
+		const anthFetch = (async (url: string | URL, init?: RequestInit) => {
+			const u = String(url);
+			if (u.endsWith("/v1/messages/batches") && init?.method === "POST") {
+				anthCaptured = { headers: init.headers, body: JSON.parse(String(init.body)) };
+				return new Response(JSON.stringify({ id: "msgbatch_01", processing_status: "in_progress" }), { status: 200 });
+			}
+			if (u.endsWith("/v1/messages/batches/msgbatch_01")) {
+				return new Response(
+					JSON.stringify({
+						id: "msgbatch_01",
+						processing_status: "ended",
+						results_url: "https://api.anthropic.com/v1/messages/batches/msgbatch_01/results",
+					}),
+					{ status: 200 },
+				);
+			}
+			if (u.endsWith("/v1/messages/batches/msgbatch_01/results")) {
+				const wireId = anthCaptured.body.requests[0].custom_id;
+				const line = JSON.stringify({
+					custom_id: wireId,
+					result: { type: "succeeded", message: { content: [{ type: "text", text: "Anth OK" }], usage: { input_tokens: 10, output_tokens: 5 } } },
+				});
+				return new Response(line + "\n", { status: 200 });
+			}
+			return new Response("", { status: 404 });
+		}) as typeof fetch;
+
+		const anthSub = await submitProviderBatch({
+			surface: "anthropic-direct",
+			modelId: "claude-opus-5-5",
+			items: [{ customId: "call:with/slashes", userMessage: "Hello" }],
+			auth: { apiKey: "sk-ant-test" },
+			blockHumanReview: true,
+			quantizations: [],
+			consumer: "pi-tribune",
+			fetchFn: anthFetch,
+		});
+		expect(anthSub.ok).toBe(true);
+		if (!anthSub.ok) throw new Error("expected ok");
+		expect(anthCaptured.body.requests[0].custom_id).toMatch(/^[a-zA-Z0-9_-]{1,64}$/);
+		const anthPoll = await pollProviderBatch({
+			surface: "anthropic-direct",
+			providerJobId: anthSub.providerJobId,
+			customIdMap: anthSub.customIdMap,
+			auth: { apiKey: "sk-ant-test" },
+			fetchFn: anthFetch,
+		});
+		expect(anthPoll).toMatchObject({
+			ok: true,
+			status: "completed",
+			items: [{ customId: "call:with/slashes", ok: true, text: "Anth OK", usage: { input: 10, output: 5 } }],
+		});
+
+		// OpenAI multipart upload + /v1/batches + output_file_id + error_file_id
+		const oaiFetch = (async (url: string | URL, init?: RequestInit) => {
+			const u = String(url);
+			if (u.endsWith("/v1/files") && init?.method === "POST") {
+				return new Response(JSON.stringify({ id: "file-in-1" }), { status: 200 });
+			}
+			if (u.endsWith("/v1/batches") && init?.method === "POST") {
+				return new Response(JSON.stringify({ id: "batch_oai_1", status: "validating" }), { status: 200 });
+			}
+			if (u.endsWith("/v1/batches/batch_oai_1")) {
+				return new Response(
+					JSON.stringify({ id: "batch_oai_1", status: "completed", output_file_id: "file-out-1", error_file_id: "file-err-1" }),
+					{ status: 200 },
+				);
+			}
+			if (u.endsWith("/v1/files/file-out-1/content")) {
+				return new Response(
+					JSON.stringify({
+						custom_id: "c1",
+						response: { status_code: 200, body: { choices: [{ message: { content: "OAI OK" } }], usage: { prompt_tokens: 8, completion_tokens: 3 } } },
+						error: null,
+					}) + "\n",
+					{ status: 200 },
+				);
+			}
+			if (u.endsWith("/v1/files/file-err-1/content")) {
+				return new Response(
+					JSON.stringify({
+						custom_id: "c2",
+						response: null,
+						error: { type: "batch_expired", message: "timed out" },
+					}) + "\n",
+					{ status: 200 },
+				);
+			}
+			return new Response("", { status: 404 });
+		}) as typeof fetch;
+
+		const oaiSub = await submitProviderBatch({
+			surface: "openai-direct",
+			modelId: "gpt-6.2-sol",
+			items: [
+				{ customId: "c1", userMessage: "One" },
+				{ customId: "c2", userMessage: "Two" },
+			],
+			auth: { apiKey: "sk-oai-test" },
+			blockHumanReview: true,
+			quantizations: [],
+			consumer: "pi-tribune",
+			fetchFn: oaiFetch,
+		});
+		expect(oaiSub.ok).toBe(true);
+		const oaiPoll = await pollProviderBatch({
+			surface: "openai-direct",
+			providerJobId: (oaiSub as any).providerJobId,
+			auth: { apiKey: "sk-oai-test" },
+			fetchFn: oaiFetch,
+		});
+		expect(oaiPoll).toMatchObject({
+			ok: true,
+			status: "completed",
+			items: [
+				{ customId: "c1", ok: true, text: "OAI OK" },
+				{ customId: "c2", ok: false, code: "batch_expired", reason: "timed out" },
+			],
+		});
+
+		// Google Gemini Dev batchGenerateContent + inlinedResponses + cancel
+		const gemFetch = (async (url: string | URL) => {
+			const u = String(url);
+			if (u.includes(":batchGenerateContent")) {
+				return new Response(JSON.stringify({ name: "batches/gem-1", metadata: { state: "BATCH_STATE_PENDING" } }), { status: 200 });
+			}
+			if (u.endsWith("/batches/gem-1")) {
+				return new Response(
+					JSON.stringify({
+						done: true,
+						metadata: { state: "BATCH_STATE_SUCCEEDED" },
+						response: {
+							inlinedResponses: {
+								inlinedResponses: [
+									{
+										metadata: { key: "g1" },
+										response: {
+											candidates: [{ content: { parts: [{ text: "Gemini OK" }] } }],
+											usageMetadata: { promptTokenCount: 15, candidatesTokenCount: 4 },
+										},
+									},
+								],
+							},
+						},
+					}),
+					{ status: 200 },
+				);
+			}
+			if (u.endsWith("/batches/gem-1:cancel")) {
+				return new Response("{}", { status: 200 });
+			}
+			return new Response("", { status: 404 });
+		}) as typeof fetch;
+
+		const gemSub = await submitProviderBatch({
+			surface: "google-dev",
+			modelId: "gemini-4-hydrogen",
+			items: [{ customId: "g1", userMessage: "Hi" }],
+			auth: { apiKey: "AIza-test" },
+			blockHumanReview: true,
+			quantizations: [],
+			consumer: "pi-gear-cli",
+			fetchFn: gemFetch,
+		});
+		expect(gemSub.ok).toBe(true);
+		const gemPoll = await pollProviderBatch({
+			surface: "google-dev",
+			providerJobId: (gemSub as any).providerJobId,
+			inputCustomIds: ["g1"],
+			auth: { apiKey: "AIza-test" },
+			fetchFn: gemFetch,
+		});
+		expect(gemPoll).toMatchObject({
+			ok: true,
+			status: "completed",
+			items: [{ customId: "g1", ok: true, text: "Gemini OK", usage: { input: 15, output: 4 } }],
+		});
+		expect(await cancelProviderBatch({ surface: "google-dev", providerJobId: "batches/gem-1", auth: { apiKey: "AIza-test" }, fetchFn: gemFetch })).toEqual({ ok: true });
+	});
+
+	it("surfaces session_start doorbell for uncollected completed jobs and >28d expiry warning once", async () => {
+		const dir = makeTempDir();
+		const jobsDir = join(dir, "gear-jobs");
+		const notifications: Array<{ msg: string; level: string }> = [];
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+
+		writeGearJob(jobsDir, {
+			version: 1,
+			jobId: "bg-old12345",
+			providerJobId: "batch-old",
+			consumer: "pi-gear-cli",
+			cwd: dir,
+			modelRef: "anthropic/claude-opus-5-5",
+			provider: "anthropic",
+			modelId: "claude-opus-5-5",
+			surface: "anthropic-direct",
+			wireMechanism: "batch",
+			status: "completed",
+			zdrAtSubmit: true,
+			itemCount: 1,
+			submittedAt: Date.now() - 29 * 24 * 60 * 60 * 1000,
+			completedAt: Date.now() - 28 * 24 * 60 * 60 * 1000,
+			items: [{ customId: "prompt-1", ok: true, text: "Done" }],
+		});
+
+		piGearExtension(
+			{
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand() {},
+				appendEntry() {},
+			} as any,
+			{
+				cachePath: join(dir, "gear-cache.json"),
+				errorsPath: join(dir, "gear-errors.jsonl"),
+				configPath: join(dir, "gear.json"),
+				jobsDir,
+			},
+		);
+
+		const ctx = {
+			hasUI: true,
+			cwd: dir,
+			model: { provider: "anthropic", id: "claude-opus-5-5", api: "anthropic-messages" },
+			sessionManager: { getBranch: () => [] },
+			ui: {
+				setStatus() {},
+				notify(msg: string, level: string) {
+					notifications.push({ msg, level });
+				},
+			},
+		};
+
+		await handlers.get("session_start")![0]({}, ctx);
+		expect(notifications.some((n) => n.msg.includes("bg-old12345") && n.msg.includes("/async collect"))).toBe(true);
+		expect(notifications.filter((n) => n.msg.includes(">28 days old"))).toHaveLength(1);
+
+		// Second startup does not repeat the >28d expiry warning
+		notifications.length = 0;
+		await handlers.get("session_start")![0]({}, ctx);
+		expect(notifications.filter((n) => n.msg.includes(">28 days old"))).toHaveLength(0);
 	});
 });

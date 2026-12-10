@@ -59,7 +59,7 @@ Rather than exposing vendor marketing names (`flex`, `nitro`, `priority`, `turbo
 
 | Gear | Shortcut | Typical Rate | Latency | Wire Translation |
 |---|---|---|---|---|
-| **`async`** | **`/async`** · `/gear async` | **Typically −50%** | Queued ("the overnight freight") | Gemini/Vertex `service_tier: "deferred"`; falls back to `flex` on interactive streams |
+| **`async`** | **`/async`** (alias `/batch`) | **Typically −50%** | Detached queue ("the overnight freight") | Non-blocking Batch REST: Anthropic `/v1/messages/batches` · OpenAI `/v1/batches` (incl. `gpt-6.2-*`) · Gemini `batchGenerateContent` · OpenRouter `/api/v1/batches` (when ZDR off) |
 | **`slow`** | **`/slow`** · `/gear slow` | **Typically −30–50%** | 1–15m target | `service_tier: "flex"` (OpenRouter, OpenAI, Azure, Google) · `service_tier: "spot"` (Fireworks) · `X-Vertex-AI-LLM-Shared-Request-Type: flex` (Vertex) · `serviceTier.type: "flex"` (Bedrock) |
 | **`normal`** | `/gear normal` | Standard (1×) | Standard | Omits tier override (or pins `service_tier: "default"` on OpenRouter when no peer controller is active) |
 | **`fast`** | **`/fast`** · `/gear fast` | 1.8×–2.5× | Priority / Turbo | `service_tier: "priority"` / `speed: "fast"` (`anthropic/fast`, OpenRouter, OpenAI, Azure/Foundry, Google, Vertex, Bedrock, Fireworks, xAI, Mistral) |
@@ -70,8 +70,8 @@ Rather than exposing vendor marketing names (`flex`, `nitro`, `priority`, `turbo
 
 - **`/slow [strict] [unlock]`** — Toggle **`slow`** (economy tier, typically −30–50% by provider) on or off for this session
 - **`/fast [strict] [unlock]`** — Toggle **`fast` (priority)** on or off for this session
-- **`/async [strict] [unlock]`** — Toggle **`async` (overnight freight)** on or off for this session
-- **`/gear [async | slow | normal | fast | ultrafast | strict | nostrict | unlock | probe | receipt [N] | status | off]`** — Shift gear, toggle `strict` mode (`allow_fallbacks: false` + `provider.only` tier slugs on OpenRouter), pass `unlock` to strip pre-unlock outbound encrypted reasoning when migrating an existing session across OpenRouter endpoints (leaving saved session logs intact), run `/gear probe` (alias `retry`) to re-check capacity on demand, run `/gear receipt [N]` to audit per-turn token counts (`in + cached + out`) and sticker vs. provider-billed totals (`0.500×`), or run `/gear status` to inspect live OpenRouter tier endpoints and pricing
+- **`/async "<prompt>" | status [id] | collect [id] [--out file] | cancel <id>`** (alias **`/batch`**) — Dispatch or manage detached ~50%-off batch jobs persisted under `~/.pi/agent/gear-jobs/<jobId>.json`
+- **`/gear [slow | normal | fast | ultrafast | strict | nostrict | unlock | probe | receipt [N] | status | off]`** — Shift synchronous turn gear (passing `async` prints the `/async` dispatch bridge), toggle `strict` mode (`allow_fallbacks: false` + `provider.only` tier slugs on OpenRouter), pass `unlock` to strip pre-unlock outbound encrypted reasoning when migrating an existing session across OpenRouter endpoints (leaving saved session logs intact), run `/gear probe` (alias `retry`) to re-check capacity on demand, run `/gear receipt [N]` to audit per-turn token counts (`in + cached + out`) and sticker vs. provider-billed totals (`0.500×`), or run `/gear status` to inspect live OpenRouter tier endpoints and pricing
 - **`pi --gear slow [--strict] [--auto-retry]`** — Start a Pi process directly in a chosen gear (with optional strict lock and active-retrying footer indicator)
 
 ### Built-in Safeguards
@@ -103,7 +103,7 @@ This raises the idle stream ceiling to **15 minutes** (`900000` ms) and rides au
 Synchronous gears (`slow`, `normal`, `fast`, `ultrafast`) and asynchronous queued jobs (`async`) operate on **two distinct timescales** (Simon's near-decomposability):
 
 - **The `/gear` Dial Holds States (Turns)**: Sticky standing orders applied to live streaming turns (`seconds → ~2m`), where the conversation waits and the prompt cache stays hot.
-- **The `/async` Verb Runs Processes (Jobs)**: Detached ticket-and-collect execution (`15m → 24h`, ~50% off across Anthropic Message Batches, OpenAI `/v1/batches` & `background: true`, Gemini `batchGenerateContent`, Vertex `deferred`, and OpenRouter `:batch` when ZDR is off). Typing `/gear async` never arms a fake sticky mode — it teaches the bridge directly:
+- **The `/async` Verb Runs Processes (Jobs)**: Detached ticket-and-collect execution (`15m → 24h`, ~50% off across Anthropic Message Batches, OpenAI `/v1/batches`, Gemini `batchGenerateContent`, Vertex `deferred`, and OpenRouter `/api/v1/batches` when ZDR is off). Typing `/gear async` never arms a fake sticky mode — it teaches the bridge directly:
   `☾ async is the dispatch gear — it runs jobs, not turns. Dispatch: /async "<prompt>" · check: /async status · fetch: /async collect [id]`
 
 ```text

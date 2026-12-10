@@ -9,8 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0008: `async` vs. `batch` taxonomy, near-decomposable detached dispatch, and `pi-tribune` composition
 
 - **Date**: 2026-12-08
-- **Iteration**: 3
-- **Status**: Accepted
+- **Iteration**: 4
+- **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Graphite 4 (`graphite@consulate`, Gemini 4 Carbon); Pinion 4 (`pinion@pi-gear`, Gemini 4 Hydrogen); Prism 4 (`prism@pi-gear`, Gemini 4 Neon); Mint 5 (`mint@lumbroso-hq`, Claude Fable 5, Strike №149) — with commissioned architectural reviews from Witness 5 (`witness@pi-tribune`), Plenum 5 (`plenum@pneumatic`), and Shipwright 5 (`shipwright@adrs4ai-hq`)
 
 **TL;DR**: Abolish `v0.5.3`'s muddled `/async` behavior (which silently mimicked `/slow` `flex` on OpenRouter/OpenAI while failing on Anthropic/Gemini), apply Herbert Simon's *Architecture of Complexity* (two timescales + near-decomposability + sparse coupling) to separate live streaming turn gears from detached non-blocking queued jobs, decide whether the user-facing surface is `/async` or `/batch`, and specify the zero-dependency `pi.events` batch contract for `pi-tribune`.
@@ -322,7 +322,8 @@ In `v0.1.0`–`v0.5.3`, `/async` tried to live as a sticky position on the synch
 - [x] Review `ADR-0008` from Fable-class architectural & taxonomic perspective (`QST-ASYNC-TAXONOMY`, `QST-DETACHED-RESULT-DELIVERY`, `QST-TRIBUNE-BATCH-CONTRACT`) — Owner: Shipwright 5 (`shipwright@adrs4ai-hq`, `2026-12-09-0040`)
 - [x] Rule on `QST-ASYNC-TAXONOMY`, `QST-DETACHED-RESULT-DELIVERY`, and `QST-TRIBUNE-BATCH-CONTRACT` (with Mint 5 Strike №149 weigh-in on `/gear async` bridge & card preservation) — Owner: Jérémie Lumbroso & Mint 5 (`0e157be`, `0917b0f`)
 - [x] Add typed `PiBatchCompletedEvent` (`pi-gear:batch:completed`) to `ADR-0008` `COD` and document the step-by-step detached `/async` lifecycle diagram in `README.md` — Owner: Graphite 4
-- [ ] Fix `src/index.ts:645` (`google-vertex` inline `service_tier: "deferred"` on `generateContentStream`), implement `v0.6.0` detached `/async` spool + `pi-gear:batch:*` (`protocol: 1`) service in `pi-gear`, and wire `/tribune review --batch` / `--collect` in `pi-tribune` — Owner: `pi-gear` & `pi-tribune` crews
+- [x] Fix `src/index.ts:645` (`google-vertex` inline `service_tier: "deferred"` on `generateContentStream`), implement `v0.6.0` detached `/async` spool + `pi-gear:batch:*` (`protocol: 1`) service in `pi-gear` — Owner: Pinion 4 (`src/batch/*`, `src/index.ts`)
+- [ ] Wire `/tribune review --batch` / `--collect` in `pi-tribune` — Owner: Witness 5 (`pi-tribune`)
 
 ---
 
@@ -356,6 +357,12 @@ In `v0.1.0`–`v0.5.3`, `/async` tried to live as a sticky position on the synch
 - Contributors: Jérémie Lumbroso, Mint 5 (Claude Fable 5), Graphite 4 (Gemini 4 Carbon).
 - Changes: Closed all three `QST-*` items (`D-with-the-bridge · A · A`), fixed `\gear async` → `/gear async` in `ANS 1`, added typed `PiBatchStatusRequest` and `PiBatchCompletedEvent` (`pi-gear:batch:completed`) to `COD`, filled `## Decision`, checked off `Action Items` and `Validation`, and added the step-by-step detached `/async` lifecycle diagram to `README.md`.
 - Outcome: `Draft → Accepted` (ready for `v0.6.0` implementation across `pi-gear` and `pi-tribune`).
+
+### Iteration 4 (2026-12-10)
+- Trigger: `v0.6.0` implementation of `ADR-0008` in `pi-gear` (`src/batch/{types,spool,adapters,service}.ts` + `src/index.ts` + `docs/rfcs/0001-pi-service-tier-event-protocol.md` §3.3).
+- Contributors: Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Split `src/batch/*` cleanly under Herbert Simon's near-decomposability (`types.ts`, `spool.ts`, `adapters.ts`, `service.ts`), abolished `async → flex` and `google-vertex` inline `service_tier: "deferred"`, implemented Strike №149 `/gear async` + `--gear async` bridge, shipped primary-source REST batch adapters for OpenRouter (normal slug, streaming JSON field order, ZDR block), Anthropic (`custom_id` sanitization), OpenAI (multipart `/v1/files` + `/v1/batches`), and Google Gemini Dev (`batchGenerateContent`), wired all 5 `pi-gear:batch:*` channels (`protocol: 1`), `tool_call` self-protection over `gear-jobs/`, `session_start` doorbell + >28d expiry check, and verified with `34 passed | 1 skipped` tests.
+- Outcome: `Accepted → Implemented` (`pi-gear` side complete; ready for Graphite 4 review & `pi-tribune` live integration test).
 
 ---
 
