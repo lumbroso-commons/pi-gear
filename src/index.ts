@@ -3172,19 +3172,25 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				const refusedGear = activeGear;
 				activeGear = "normal";
 				strictMode = false;
-				if (ctx.hasUI) {
-					ctx.ui.notify(
-						formatUnsupportedGearMessage(
-							currentModel.provider,
-							currentModel.id,
-							refusedGear,
-							activeGear,
-							staticCheck,
-							code,
-						),
-						"warning",
-					);
+				if (restored?.gear && restored.gear !== "normal") {
+					pi.appendEntry<GearStateEntry>(CUSTOM_ENTRY_TYPE, {
+						gear: "normal",
+						strict: false,
+						autoRetry: autoRetryMode,
+						unlockPending,
+						...(unlockWatermark !== undefined ? { unlockWatermark } : {}),
+					});
 				}
+				const refusedMsg = formatUnsupportedGearMessage(
+					currentModel.provider,
+					currentModel.id,
+					refusedGear,
+					activeGear,
+					staticCheck,
+					code,
+				);
+				if (ctx.hasUI) ctx.ui.notify(refusedMsg, "warning");
+				else console.log(refusedMsg);
 			} else {
 				activeAliasedDeployment = staticCheck.aliasedDeployment;
 			}
@@ -3242,19 +3248,16 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 						timestamp: Date.now(),
 					} satisfies PiGearPrivacyObservationEvent);
 				}
-				if (ctx.hasUI) {
-					ctx.ui.notify(
-						formatUnsupportedGearMessage(
-							currentModel.provider,
-							currentModel.id,
-							next,
-							activeGear,
-							assessment,
-							code,
-						),
-						"warning",
-					);
-				}
+				const refusedMsg = formatUnsupportedGearMessage(
+					currentModel.provider,
+					currentModel.id,
+					next,
+					activeGear,
+					assessment,
+					code,
+				);
+				if (ctx.hasUI) ctx.ui.notify(refusedMsg, "warning");
+				else console.log(refusedMsg);
 				return;
 			}
 			nextAlias = assessment.aliasedDeployment;
@@ -3592,19 +3595,23 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				const refusedGear = activeGear;
 				activeGear = "normal";
 				strictMode = false;
-				if (ctx.hasUI) {
-					ctx.ui.notify(
-						formatUnsupportedGearMessage(
-							currentModel.provider,
-							currentModel.id,
-							refusedGear,
-							activeGear,
-							staticCheck,
-							code,
-						),
-						"warning",
-					);
-				}
+				pi.appendEntry<GearStateEntry>(CUSTOM_ENTRY_TYPE, {
+					gear: "normal",
+					strict: false,
+					autoRetry: autoRetryMode,
+					unlockPending,
+					...(unlockWatermark !== undefined ? { unlockWatermark } : {}),
+				});
+				const refusedMsg = formatUnsupportedGearMessage(
+					currentModel.provider,
+					currentModel.id,
+					refusedGear,
+					activeGear,
+					staticCheck,
+					code,
+				);
+				if (ctx.hasUI) ctx.ui.notify(refusedMsg, "warning");
+				else console.log(refusedMsg);
 			} else {
 				activeAliasedDeployment = staticCheck.aliasedDeployment;
 			}

@@ -2549,9 +2549,20 @@ describe("ADR-0008 v0.6.0 detached /async spool, teaching bridge, 4 adapters, & 
 		await handlers.get("session_start")![0]({}, openaiCtx);
 		await commands.get("slow")!("", openaiCtx);
 		expect(notifications.some((n) => n.msg.includes("ChatGPT subscription sign-in (OAuth)"))).toBe(true);
+		await commands.get("fast")!("", openaiCtx);
+		expect(notifications.some((n) => n.msg.includes("managed 'auto' plan scheduler"))).toBe(true);
 		expect(
 			await handlers.get("before_provider_request")![0]({ payload: { model: "gpt-6-astra" } }, openaiCtx),
 		).toBeUndefined();
+
+		// Persisted branch gear:fast on an OAuth session auto-heals to gear:normal on session_start /reload
+		branchEntries = [{ type: "custom", customType: "pi-gear.state", data: { gear: "fast", strict: false } }];
+		appendedEntries.length = 0;
+		notifications.length = 0;
+		await handlers.get("session_start")![0]({}, openaiCtx);
+		expect(appendedEntries.at(-1)?.data).toMatchObject({ gear: "normal", strict: false });
+		expect(notifications.some((n) => n.msg.includes("managed 'auto' plan scheduler"))).toBe(true);
+		branchEntries = [];
 
 		// 3. Universal non-OpenRouter 400 "Unsupported service_tier: flex" auto-disengages, caches negative verdict, emits changed events, & rewrites error
 		usingOAuth = false;
