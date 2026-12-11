@@ -1,0 +1,15 @@
+{
+  "magistrateModel": "openrouter/anthropic/claude-haiku-5.5",
+  "appellateModel": "openrouter/anthropic/claude-opus-5.5",
+  "allow": [
+    "Bash(pneumatic pulse*)",
+    "Bash(pneumatic wake:*)",
+    "Bash(pneumatic last:*)",
+    "Bash(pneumatic update-titles*)",
+    "Bash(env -u PNEUMATIC_CONFIG pneumatic pulse*)",
+    "Bash(env -u PNEUMATIC_CONFIG pneumatic wake:*)",
+    "Bash(env -u PNEUMATIC_CONFIG pneumatic last:*)",
+    "Bash(env -u PNEUMATIC_CONFIG pneumatic update-titles*)",
+    "Write(~/Programming/*/docs/inbox/**)"
+  ]
+}
