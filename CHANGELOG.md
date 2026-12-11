@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-11
+
+### Added
+- **OpenAI ChatGPT subscription (`SIWC` OAuth) `flex` guard**: Checks Pi's zero-secret `ctx.modelRegistry.isUsingOAuth(model)` (`subscription_oauth` rule on `openai-direct` `slow`), refusing `/slow`, `--gear slow`, and `PI_GEAR=slow` upfront on flat-rate subscription sessions before sending a failing `service_tier: "flex"` request — while leaving pay-per-token OpenAI API key (`sk-...`) `flex` (`0.5×`) active.
+- **Universal `Unsupported service_tier` 400 auto-disengage across all 15 surfaces**: When any direct provider or proxy rejects a `service_tier` / `serviceTier` parameter in `message_end`, `pi-gear` caches the negative capability in `gear-cache.json`, logs an 8-char `unsupported_service_tier_rejected` incident code, automatically disengages back to `gear:normal (1×)` (emitting `pi:service-tier:state` `idle`, `pi:service-tier:changed`, and `pi-gear:changed`), and rewrites the error so immediate retry succeeds without hitting Pi's `/bug` prompt.
+- **`PI_GEAR` environment variable boot fallback**: `restoreBranchGear` now honors `restoredBranch > --gear > PI_GEAR > "normal"`, enabling crash-proof `PI_GEAR=slow` injection in tmux/pneumatic seat launches even before checking per-machine extension installs.
+
 ## [0.6.0] - 2026-12-10
 
 ### Added
@@ -85,7 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.1...v0.5.2

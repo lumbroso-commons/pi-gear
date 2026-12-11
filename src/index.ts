@@ -175,7 +175,7 @@ export type SurfaceId =
 	| "together"
 	| "cohere";
 
-export type AccountPredicate = "zdr_required" | "anthropic_priority_committed";
+export type AccountPredicate = "zdr_required" | "anthropic_priority_committed" | "subscription_oauth";
 
 export type WireBinding =
 	| { kind: "body"; field: "service_tier" | "speed"; value: string; extras?: Record<string, unknown> }
@@ -306,6 +306,16 @@ export interface GearCacheFile {
 		fetchedAt: number;
 		tagsByModel: Record<string, string[]>;
 	};
+	rejectedGears?: Record<
+		string,
+		{
+			gear: GearMode;
+			surface?: SurfaceId;
+			modelId: string;
+			reason: string;
+			rejectedAt: number;
+		}
+	>;
 }
 
 export interface GearIncidentRecord {
@@ -313,6 +323,7 @@ export interface GearIncidentRecord {
 	code: string;
 	kind:
 		| "unsupported_gear"
+		| "unsupported_service_tier_rejected"
 		| "strict_slip"
 		| "strict_zdr_blocked"
 		| "strict_encrypted_payload_pinned"
@@ -333,6 +344,7 @@ export interface ModelRef {
 	id?: string;
 	api?: PiModelApi;
 	baseUrl?: string;
+	isUsingOAuth?: boolean;
 	cost?: {
 		input?: number;
 		output?: number;
@@ -823,6 +835,14 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 		zdrCompatible: true,
 		strictSupported: false,
 		rules: [
+			{
+				id: "oai-flex-deny-oauth",
+				match: { type: "all" },
+				accountPredicate: "subscription_oauth",
+				status: "unsupported",
+				reason: "ChatGPT subscription sign-in (OAuth) uses included plan quota and rejects API pay-per-token service_tier 'flex'",
+				lastVerified: VERIFIED_DATE,
+			},
 			{ id: "oai-flex-deny-62", match: { type: "regex", pattern: "^gpt-6[.-]2" }, status: "unsupported", reason: "OpenAI Direct excluded gpt-6.2-* from flex (use async Background Windows or Azure OpenAI flex)", lastVerified: VERIFIED_DATE },
 			{ id: "oai-flex-eligible", match: { type: "regex", pattern: "^(gpt-6[.-]1|gpt-6-(astra|luna)|gpt-5[.-]6|o3|o4-mini)" }, status: "supported", priceMultiplier: 0.5, reason: "OpenAI Direct flex processing (0.5x)", lastVerified: VERIFIED_DATE },
 		],
@@ -1024,9 +1044,14 @@ function matchesRule(rule: ModelEligibilityRule, modelId: string): boolean {
 	return false;
 }
 
-function isAccountPredicateSatisfied(predicate: AccountPredicate, config: GearConfigFile): boolean {
+function isAccountPredicateSatisfied(
+	predicate: AccountPredicate,
+	config: GearConfigFile,
+	isUsingOAuth = false,
+): boolean {
 	if (predicate === "zdr_required") return Boolean(config.zdrRequired);
 	if (predicate === "anthropic_priority_committed") return Boolean(config.anthropicPriorityCommitted);
+	if (predicate === "subscription_oauth") return Boolean(isUsingOAuth);
 	return false;
 }
 
@@ -1041,6 +1066,7 @@ export function evaluateRuleEligibility(
 	modelId: string,
 	config: GearConfigFile = {},
 	nowMs: number = Date.now(),
+	isUsingOAuth = false,
 ): {
 	support: CapabilitySupport;
 	rule?: ModelEligibilityRule;
@@ -1048,7 +1074,7 @@ export function evaluateRuleEligibility(
 	priceMultiplier?: number;
 } {
 	for (const rule of rules) {
-		if (rule.accountPredicate && !isAccountPredicateSatisfied(rule.accountPredicate, config)) {
+		if (rule.accountPredicate && !isAccountPredicateSatisfied(rule.accountPredicate, config, isUsingOAuth)) {
 			continue;
 		}
 		if (!matchesRule(rule, modelId)) continue;
@@ -1137,7 +1163,14 @@ export function assessStaticGearCapability(
 	gear: GearMode,
 	provider: string | undefined,
 	modelId: string | undefined,
-	options?: { api?: PiModelApi; baseUrl?: string; config?: GearConfigFile; nowMs?: number },
+	options?: {
+		api?: PiModelApi;
+		baseUrl?: string;
+		config?: GearConfigFile;
+		nowMs?: number;
+		isUsingOAuth?: boolean;
+		cachePath?: string;
+	},
 ): CapabilityAssessment {
 	const surface = resolveSurfaceId(provider, options?.api, options?.baseUrl);
 	if (gear === "normal") {
@@ -1163,8 +1196,30 @@ export function assessStaticGearCapability(
 		for (const g of ["slow", "fast", "async", "ultrafast"] as const) {
 			const pol = findSurfaceGearPolicy(surface, g);
 			if (!pol) continue;
-			const evalRes = evaluateRuleEligibility(pol.rules, modelId ?? "", options?.config, options?.nowMs);
+			const evalRes = evaluateRuleEligibility(
+				pol.rules,
+				modelId ?? "",
+				options?.config,
+				options?.nowMs,
+				options?.isUsingOAuth,
+			);
 			if (evalRes.support === "supported") supportedGears.push(g);
+		}
+	}
+
+	if (options?.cachePath && gear !== "async") {
+		const cache = readGearCache(options.cachePath);
+		const key = `${surface ?? provider}:${modelId ?? "?"}:${gear}:${options.isUsingOAuth ? "oauth" : "key"}`;
+		const rej = cache.rejectedGears?.[key];
+		const now = options.nowMs ?? Date.now();
+		if (rej && now - rej.rejectedAt < OPENROUTER_CACHE_TTL_MS) {
+			return {
+				support: "unsupported",
+				source: "cache",
+				surface,
+				reason: rej.reason,
+				supportedGears: supportedGears.filter((g) => g !== gear),
+			};
 		}
 	}
 
@@ -1190,7 +1245,13 @@ export function assessStaticGearCapability(
 		};
 	}
 
-	const evalRes = evaluateRuleEligibility(policy.rules, modelId ?? "", options?.config, options?.nowMs);
+	const evalRes = evaluateRuleEligibility(
+		policy.rules,
+		modelId ?? "",
+		options?.config,
+		options?.nowMs,
+		options?.isUsingOAuth,
+	);
 	const effectiveWire = evalRes.rule?.wireOverride ?? policy.defaultWire;
 	const alias =
 		effectiveWire?.kind === "deployment-alias"
@@ -1324,12 +1385,39 @@ export function readGearCache(cachePath = DEFAULT_GEAR_CACHE_PATH): GearCacheFil
 				version: 1,
 				models: parsed.models,
 				...(parsed.zdr && typeof parsed.zdr === "object" ? { zdr: parsed.zdr } : {}),
+				...(parsed.rejectedGears && typeof parsed.rejectedGears === "object"
+					? { rejectedGears: parsed.rejectedGears }
+					: {}),
 			};
 		}
 	} catch {
 		// Corrupted cache degrades cleanly.
 	}
 	return { version: 1, models: {} };
+}
+
+export function recordRejectedGear(
+	cachePath: string,
+	entry: {
+		surface?: SurfaceId;
+		provider: string;
+		modelId: string;
+		gear: GearMode;
+		isUsingOAuth?: boolean;
+		reason: string;
+	},
+): void {
+	const cache = readGearCache(cachePath);
+	const key = `${entry.surface ?? entry.provider}:${entry.modelId}:${entry.gear}:${entry.isUsingOAuth ? "oauth" : "key"}`;
+	cache.rejectedGears = cache.rejectedGears ?? {};
+	cache.rejectedGears[key] = {
+		gear: entry.gear,
+		...(entry.surface ? { surface: entry.surface } : {}),
+		modelId: entry.modelId,
+		reason: entry.reason,
+		rejectedAt: Date.now(),
+	};
+	writeGearCache(cache, cachePath);
 }
 
 export function writeGearCache(cache: GearCacheFile, cachePath = DEFAULT_GEAR_CACHE_PATH): void {
@@ -1443,6 +1531,7 @@ export async function resolveGearCapability(
 		nowMs?: number;
 		ttlMs?: number;
 		fetchImpl?: typeof fetch;
+		isUsingOAuth?: boolean;
 	},
 ): Promise<CapabilityAssessment> {
 	const surface = resolveSurfaceId(provider, options?.api, options?.baseUrl);
@@ -1562,7 +1651,7 @@ export function buildPayloadPatch(
 	gear: GearMode,
 	provider: string | undefined,
 	modelId: string | undefined,
-	options?: { api?: PiModelApi; baseUrl?: string; config?: GearConfigFile },
+	options?: { api?: PiModelApi; baseUrl?: string; config?: GearConfigFile; isUsingOAuth?: boolean; cachePath?: string },
 ): Record<string, unknown> | undefined {
 	if (!provider) return undefined;
 	const surface = resolveSurfaceId(provider, options?.api, options?.baseUrl);
@@ -1711,6 +1800,8 @@ export function applyGearPayloadPatchDetailed(
 		api?: PiModelApi;
 		baseUrl?: string;
 		config?: GearConfigFile;
+		isUsingOAuth?: boolean;
+		cachePath?: string;
 		tierEndpointTags?: string[];
 		switchablePref?: SwitchableProviderPreference;
 		targetMaxCompletionTokens?: number | null;
@@ -1864,6 +1955,8 @@ export function applyGearPayloadPatch(
 		api?: PiModelApi;
 		baseUrl?: string;
 		config?: GearConfigFile;
+		isUsingOAuth?: boolean;
+		cachePath?: string;
 		tierEndpointTags?: string[];
 		switchablePref?: SwitchableProviderPreference;
 		targetMaxCompletionTokens?: number | null;
@@ -2192,6 +2285,13 @@ export interface ParsedOpenRouterError {
 }
 
 const STREAM_PREEMPTION_RE = /MALFORMED_RESPONSE|returned an empty response|stopped before completing/i;
+const UNSUPPORTED_SERVICE_TIER_RE =
+	/unsupported\s+service_tier|invalid\s+service_tier|unknown[^.\n]*service_tier|service_tier[^.\n]*not\s+supported|serviceTier[^.\n]*invalid|unsupported[^.\n]*serviceTier/i;
+
+export function isUnsupportedServiceTierError(raw: string | undefined): boolean {
+	if (!raw) return false;
+	return UNSUPPORTED_SERVICE_TIER_RE.test(raw);
+}
 
 export function parseOpenRouterErrorMessage(
 	raw: string | undefined,
@@ -2879,12 +2979,19 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	function syncModelContext(ctx: ExtensionContext): void {
 		batchService.setContext(ctx);
 		const m = ctx.model;
+		const reg = (ctx as { modelRegistry?: { isUsingOAuth?: (model: unknown) => boolean } }).modelRegistry;
+		const isOAuth = Boolean(
+			m &&
+				((typeof reg?.isUsingOAuth === "function" && reg.isUsingOAuth(m) === true) ||
+					m.provider === "openai-codex"),
+		);
 		currentModel = m
 			? {
 					provider: m.provider,
 					id: m.id,
 					api: m.api,
 					baseUrl: m.baseUrl,
+					isUsingOAuth: isOAuth,
 					cost: m.cost,
 				}
 			: {};
@@ -2963,11 +3070,13 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		const config = readGearConfig(configPath);
 		const flagRaw = pi.getFlag("gear");
 		const fromFlag = typeof flagRaw === "string" ? parseGearMode(flagRaw) : undefined;
+		const envRaw = process.env.PI_GEAR;
+		const fromEnv = typeof envRaw === "string" ? parseGearMode(envRaw) : undefined;
 		const strictFlag = pi.getFlag("strict") === true;
 		const autoRetryFlag = pi.getFlag("auto-retry") === true;
 
 		const restored = extractBranchGearState(ctx.sessionManager.getBranch());
-		const candidateGear = restored?.gear ?? fromFlag ?? "normal";
+		const candidateGear = restored?.gear ?? fromFlag ?? fromEnv ?? "normal";
 		const sawAsyncAttempt = candidateGear === "async";
 
 		activeGear = sawAsyncAttempt ? "normal" : candidateGear;
@@ -2999,6 +3108,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				api: currentModel.api,
 				baseUrl: currentModel.baseUrl,
 				config,
+				isUsingOAuth: currentModel.isUsingOAuth,
+				cachePath,
 			});
 			if (staticCheck.support === "unsupported") {
 				const code = logGearIncident(
@@ -3071,6 +3182,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				baseUrl: currentModel.baseUrl,
 				config,
 				cachePath,
+				isUsingOAuth: currentModel.isUsingOAuth,
 			});
 			if (assessment.support === "unsupported") {
 				const code = logGearIncident(
@@ -3117,7 +3229,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 		// Layer 2 cache-pool shift telemetry + ADR-0004 cost warning
 		if (next !== activeGear && prevPolicy?.cachePool !== nextPool) {
-			const usage = ctx.hasUI ? ctx.getContextUsage() : undefined;
+			const usage = ctx.hasUI ? ctx.getContextUsage?.() : undefined;
 			const estCost = estimateCacheRebuildCostUsd(usage?.tokens, currentModel.cost);
 			pi.events?.emit("pi-gear:cache-pool-shift", {
 				protocol: 1,
@@ -3390,11 +3502,17 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	});
 
 	pi.on("model_select", async (event, ctx) => {
+		const reg = (ctx as { modelRegistry?: { isUsingOAuth?: (model: unknown) => boolean } }).modelRegistry;
+		const isOAuth = Boolean(
+			(typeof reg?.isUsingOAuth === "function" && reg.isUsingOAuth(event.model) === true) ||
+				event.model.provider === "openai-codex",
+		);
 		currentModel = {
 			provider: event.model.provider,
 			id: event.model.id,
 			api: event.model.api,
 			baseUrl: event.model.baseUrl,
+			isUsingOAuth: isOAuth,
 			cost: event.model.cost,
 		};
 		lastServedTier = undefined;
@@ -3418,6 +3536,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				api: currentModel.api,
 				baseUrl: currentModel.baseUrl,
 				config,
+				isUsingOAuth: currentModel.isUsingOAuth,
+				cachePath,
 			});
 			if (staticCheck.support === "unsupported") {
 				const code = logGearIncident(
@@ -3564,6 +3684,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				api: currentModel.api,
 				baseUrl: currentModel.baseUrl,
 				config,
+				isUsingOAuth: currentModel.isUsingOAuth,
+				cachePath,
 				tierEndpointTags,
 				switchablePref,
 				targetMaxCompletionTokens,
@@ -3693,6 +3815,73 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		if (assistantMsg.stopReason === "error" && assistantMsg.errorMessage) {
 			if (activeGear === "normal") return undefined;
 			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+			if (isUnsupportedServiceTierError(assistantMsg.errorMessage)) {
+				const failedGear = activeGear;
+				recordRejectedGear(cachePath, {
+					surface,
+					provider: currentModel.provider ?? "?",
+					modelId: currentModel.id ?? "?",
+					gear: failedGear,
+					isUsingOAuth: currentModel.isUsingOAuth,
+					reason: assistantMsg.errorMessage,
+				});
+				const code = logGearIncident(
+					{
+						kind: "unsupported_service_tier_rejected",
+						provider: currentModel.provider ?? "?",
+						surface,
+						modelId: currentModel.id ?? "?",
+						requestedGear: failedGear,
+						strict: strictMode,
+						detail: assistantMsg.errorMessage,
+					},
+					errorsPath,
+				);
+				activeGear = "normal";
+				strictMode = false;
+				retryArmed = false;
+				lastServedTier = undefined;
+				activeAliasedDeployment = undefined;
+				slipCause = "busy";
+				pi.appendEntry<GearStateEntry>(CUSTOM_ENTRY_TYPE, {
+					gear: "normal",
+					strict: false,
+					autoRetry: autoRetryMode,
+					unlockPending,
+					...(unlockWatermark !== undefined ? { unlockWatermark } : {}),
+				});
+				updateUi(ctx);
+				emitServiceTierState("idle");
+				pi.events?.emit("pi:service-tier:changed", {
+					protocol: 1,
+					source: "pi-gear",
+					previousGear: failedGear,
+					gear: "normal",
+					requestedTier: "standard",
+					provider: currentModel.provider,
+					modelId: currentModel.id,
+					reason: "unsupported_service_tier_rejected",
+					incidentCode: code,
+					timestamp: Date.now(),
+				});
+				pi.events?.emit("pi-gear:changed", {
+					protocol: 1,
+					previousGear: failedGear,
+					gear: "normal",
+					reason: "unsupported_service_tier_rejected",
+					incidentCode: code,
+					timestamp: Date.now(),
+				});
+				const friendly = `⚠︎ gear:${failedGear} rejected by ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} (unsupported service_tier) — shifted automatically to gear:normal (1×). Resend your message to continue. Incident ${code} logged.`;
+				if (ctx.hasUI) ctx.ui.notify(friendly, "warning");
+				else console.log(friendly);
+				return {
+					message: {
+						...event.message,
+						errorMessage: friendly,
+					},
+				};
+			}
 			if (surface !== "openrouter") return undefined;
 
 			const parsed = parseOpenRouterErrorMessage(assistantMsg.errorMessage, activeGear);
@@ -3868,6 +4057,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 						api: currentModel.api,
 						baseUrl: currentModel.baseUrl,
 						config,
+						isUsingOAuth: currentModel.isUsingOAuth,
+						cachePath,
 					});
 					msg += `\nSupported gears on this surface/model: ${cap.supportedGears.join(", ")}`;
 				}
@@ -3890,6 +4081,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					config,
 					cachePath,
 					forceRefresh: true,
+					isUsingOAuth: currentModel.isUsingOAuth,
 				});
 				updateUi(ctx);
 				if (ctx.hasUI) {

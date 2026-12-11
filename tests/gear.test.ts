@@ -39,10 +39,12 @@ import piGearExtension, {
 	hasOutboundEncryptedReasoning,
 	isModelVersionDrift,
 	isProviderBoundReasoningDetail,
+	isUnsupportedServiceTierError,
 	parseAsyncCommandArgs,
 	parseGearCommandArgs,
 	parseGearMode,
 	pollProviderBatch,
+	readGearCache,
 	readGearJob,
 	resolveGearCapability,
 	resolveOpenRouterZdrTags,
@@ -2437,5 +2439,151 @@ describe("ADR-0008 v0.6.0 detached /async spool, teaching bridge, 4 adapters, & 
 		expect(logs.some((l) => l.includes("bg-collect1"))).toBe(true);
 		expect(logs.some((l) => l.includes("Refusing --out inside protected gear-jobs"))).toBe(true);
 		expect(existsSync(join(jobsDir, "out.md"))).toBe(false);
+	});
+
+	it("Regression (Graphite 4 0550 v0.6.1 catches): blocks OAuth ChatGPT flex upfront, auto-disengages universal 400 Unsupported service_tier, and respects PI_GEAR precedence", async () => {
+		// 1. Static OAuth vs API key check on openai/gpt-6-astra & gpt-6.1-sol
+		const oauthBlocked = assessStaticGearCapability("slow", "openai", "gpt-6-astra", {
+			api: "openai-responses",
+			isUsingOAuth: true,
+		});
+		expect(oauthBlocked.support).toBe("unsupported");
+		expect(oauthBlocked.reason).toContain("ChatGPT subscription sign-in (OAuth)");
+		expect(
+			buildPayloadPatch("slow", "openai", "gpt-6-astra", { api: "openai-responses", isUsingOAuth: true }),
+		).toBeUndefined();
+
+		const apiKeyAllowed = assessStaticGearCapability("slow", "openai", "gpt-6-astra", {
+			api: "openai-responses",
+			isUsingOAuth: false,
+		});
+		expect(apiKeyAllowed.support).toBe("supported");
+		expect(apiKeyAllowed.matchedRule?.priceMultiplier).toBe(0.5);
+		expect(
+			buildPayloadPatch("slow", "openai", "gpt-6.1-sol", { api: "openai-responses", isUsingOAuth: false }),
+		).toEqual({ service_tier: "flex" });
+
+		// 2. Live extension: OAuth /slow refuses upfront before sending a failing turn
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		const errorsPath = join(dir, "gear-errors.jsonl");
+		const bus = makeEventBus();
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const appendedEntries: Array<any> = [];
+		const notifications: Array<{ msg: string; level: string }> = [];
+		let branchEntries: Array<any> = [];
+		let gearFlag: string | undefined;
+
+		piGearExtension(
+			{
+				events: bus,
+				registerFlag() {},
+				getFlag: (n: string) => (n === "gear" ? gearFlag : undefined),
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				appendEntry(customType: string, data: any) {
+					appendedEntries.push({ type: "custom", customType, data });
+				},
+			} as any,
+			{
+				cachePath,
+				errorsPath,
+				configPath: join(dir, "gear.json"),
+				jobsDir: join(dir, "gear-jobs"),
+			},
+		);
+
+		let usingOAuth = true;
+		const openaiCtx = {
+			hasUI: true,
+			cwd: dir,
+			model: { provider: "openai", id: "gpt-6-astra", api: "openai-responses" },
+			modelRegistry: { isUsingOAuth: () => usingOAuth },
+			sessionManager: { getBranch: () => branchEntries },
+			getContextUsage: () => ({ tokens: 1000, contextWindow: 1_000_000, percent: 0.1 }),
+			ui: {
+				setStatus() {},
+				notify(msg: string, level: string) {
+					notifications.push({ msg, level });
+				},
+			},
+		};
+
+		await handlers.get("session_start")![0]({}, openaiCtx);
+		await commands.get("slow")!("", openaiCtx);
+		expect(notifications.some((n) => n.msg.includes("ChatGPT subscription sign-in (OAuth)"))).toBe(true);
+		expect(
+			await handlers.get("before_provider_request")![0]({ payload: { model: "gpt-6-astra" } }, openaiCtx),
+		).toBeUndefined();
+
+		// 3. Universal non-OpenRouter 400 "Unsupported service_tier: flex" auto-disengages, caches negative verdict, emits changed events, & rewrites error
+		usingOAuth = false;
+		notifications.length = 0;
+		bus.emitted.length = 0;
+		await commands.get("slow")!("", openaiCtx);
+		expect(
+			await handlers.get("before_provider_request")![0]({ payload: { model: "gpt-6-astra" } }, openaiCtx),
+		).toMatchObject({ service_tier: "flex" });
+
+		const raw400 = 'OpenAI API error (400): 400 {"detail":"Unsupported service_tier: flex"}';
+		expect(isUnsupportedServiceTierError(raw400)).toBe(true);
+		const msgEndRes = await handlers.get("message_end")![0](
+			{ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: raw400 } },
+			openaiCtx,
+		);
+		expect(msgEndRes?.message?.errorMessage).toContain("shifted automatically to gear:normal (1×)");
+		expect(appendedEntries.at(-1)?.data).toMatchObject({ gear: "normal", strict: false });
+		expect(bus.emitted.some((e) => e.channel === "pi:service-tier:changed" && e.data.gear === "normal")).toBe(true);
+		expect(bus.emitted.some((e) => e.channel === "pi-gear:changed" && e.data.previousGear === "slow")).toBe(true);
+		expect(readFileSync(errorsPath, "utf8")).toContain("unsupported_service_tier_rejected");
+		expect(readGearCache(cachePath).rejectedGears?.["openai-direct:gpt-6-astra:slow:key"]).toBeDefined();
+
+		// Immediate retry sends NO service_tier, and subsequent /slow refuses from negative cache
+		expect(
+			await handlers.get("before_provider_request")![0]({ payload: { model: "gpt-6-astra" } }, openaiCtx),
+		).toBeUndefined();
+		notifications.length = 0;
+		await commands.get("slow")!("", openaiCtx);
+		expect(notifications.some((n) => n.msg.includes("does not support gear:slow"))).toBe(true);
+
+		// 4. PI_GEAR env fallback precedence: restored branch > --gear > PI_GEAR > normal
+		const prevPiGear = process.env.PI_GEAR;
+		const cleanModelCtx = {
+			...openaiCtx,
+			model: { provider: "openai", id: "gpt-6.1-sol", api: "openai-responses" },
+		};
+		try {
+			process.env.PI_GEAR = "slow";
+			gearFlag = undefined;
+			branchEntries = [];
+			await handlers.get("session_start")![0]({}, cleanModelCtx);
+			expect(
+				await handlers.get("before_provider_request")![0]({ payload: { model: "gpt-6.1-sol" } }, cleanModelCtx),
+			).toMatchObject({ service_tier: "flex" });
+
+			// --gear overrides PI_GEAR
+			gearFlag = "fast";
+			await handlers.get("session_start")![0]({}, cleanModelCtx);
+			expect(
+				await handlers.get("before_provider_request")![0]({ payload: { model: "gpt-6.1-sol" } }, cleanModelCtx),
+			).toMatchObject({ service_tier: "priority" });
+
+			// persisted branch entry overrides both --gear and PI_GEAR
+			branchEntries = [{ type: "custom", customType: "pi-gear.state", data: { gear: "normal" } }];
+			await handlers.get("session_start")![0]({}, cleanModelCtx);
+			expect(
+				await handlers.get("before_provider_request")![0]({ payload: { model: "gpt-6.1-sol" } }, cleanModelCtx),
+			).toBeUndefined();
+		} finally {
+			if (prevPiGear === undefined) delete process.env.PI_GEAR;
+			else process.env.PI_GEAR = prevPiGear;
+		}
 	});
 });
