@@ -866,24 +866,42 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 		surface: "openai-direct",
 		gear: "fast",
 		defaultWire: { kind: "body", field: "service_tier", value: "priority" },
-		verify: { sources: ["json.service_tier"], engagedValues: ["priority", "fast"], slippedValues: ["default", "standard"], modelCheckField: "json.model" },
+		verify: { sources: ["json.service_tier"], engagedValues: ["priority", "fast"], slippedValues: ["default", "standard", "auto"], modelCheckField: "json.model" },
 		fallbackBehavior: "documented-downgrade",
 		cachePool: "openai-sync",
 		zdrCompatible: true,
 		strictSupported: false,
-		rules: [{ id: "oai-fast", match: { type: "regex", pattern: "^(gpt-6|gpt-5|o3|o4-mini)" }, status: "supported", priceMultiplier: 2.0, reason: "OpenAI Fast / Priority mode (silently downgrades above >50%/15m ramp)", lastVerified: VERIFIED_DATE }],
+		rules: [
+			{
+				id: "oai-fast-deny-oauth",
+				match: { type: "all" },
+				accountPredicate: "subscription_oauth",
+				status: "unsupported",
+				reason: "ChatGPT subscription sign-in (OAuth) uses OpenAI's managed 'auto' plan scheduler and ignores API pay-per-token priority/ultrafast tiers",
+				lastVerified: VERIFIED_DATE,
+			},
+			{ id: "oai-fast", match: { type: "regex", pattern: "^(gpt-6|gpt-5|o3|o4-mini)" }, status: "supported", priceMultiplier: 2.0, reason: "OpenAI Fast / Priority mode (silently downgrades above >50%/15m ramp)", lastVerified: VERIFIED_DATE },
+		],
 		sourceDocUrl: "https://developers.openai.com/api/docs/guides/fast-mode",
 	},
 	{
 		surface: "openai-direct",
 		gear: "ultrafast",
 		defaultWire: { kind: "body", field: "service_tier", value: "ultrafast" },
-		verify: { sources: ["json.service_tier"], engagedValues: ["ultrafast"], slippedValues: ["default", "priority", "fast"], modelCheckField: "json.model" },
+		verify: { sources: ["json.service_tier"], engagedValues: ["ultrafast"], slippedValues: ["default", "priority", "fast", "auto"], modelCheckField: "json.model" },
 		fallbackBehavior: "documented-downgrade",
 		cachePool: "openai-sync",
 		zdrCompatible: true,
 		strictSupported: false,
 		rules: [
+			{
+				id: "oai-ultrafast-deny-oauth",
+				match: { type: "all" },
+				accountPredicate: "subscription_oauth",
+				status: "unsupported",
+				reason: "ChatGPT subscription sign-in (OAuth) uses OpenAI's managed 'auto' plan scheduler and ignores API pay-per-token priority/ultrafast tiers",
+				lastVerified: VERIFIED_DATE,
+			},
 			{ id: "oai-ultrafast-62", match: { type: "regex", pattern: "^gpt-6[.-]2-(astra|sol)" }, status: "supported", priceMultiplier: 3.0, reason: "GPT-6.2 ultrafast promo (3.0x until 2027-02-28, then 6.0x)", lastVerified: VERIFIED_DATE, validUntil: "2027-02-28", afterValidUntil: { status: "supported", priceMultiplier: 6.0 } },
 			{ id: "oai-ultrafast-6", match: { type: "regex", pattern: "^(gpt-6-astra|gpt-6[.-]1-sol)" }, status: "supported", priceMultiplier: 6.0, reason: "OpenAI ultrafast mode (6.0x)", lastVerified: VERIFIED_DATE },
 		],
@@ -1990,6 +2008,14 @@ export function buildHeaderPatch(
 export function extractServedTier(data: unknown): string | undefined {
 	if (!data || typeof data !== "object") return undefined;
 	const rec = data as Record<string, unknown>;
+	// Ignore non-terminal OpenAI Responses SSE lifecycle chunks whose response.service_tier is an "auto" placeholder
+	if (
+		rec.type === "response.created" ||
+		rec.type === "response.in_progress" ||
+		rec.type === "response.queued"
+	) {
+		return undefined;
+	}
 	if (typeof rec.service_tier === "string" && rec.service_tier) return rec.service_tier;
 	if (typeof rec.speed === "string" && rec.speed) return rec.speed;
 	if (rec.usage && typeof rec.usage === "object") {
@@ -2012,6 +2038,9 @@ export function extractServedTier(data: unknown): string | undefined {
 	}
 	if (rec.response && typeof rec.response === "object") {
 		const r = rec.response as Record<string, unknown>;
+		if (typeof r.status === "string" && r.status !== "completed" && r.status !== "incomplete") {
+			return undefined;
+		}
 		if (typeof r.service_tier === "string" && r.service_tier) return r.service_tier;
 		if (r.usage && typeof r.usage === "object") {
 			const ru = r.usage as Record<string, unknown>;
@@ -2493,8 +2522,10 @@ export function buildSpilloverToastMessage(
 	zdrTags?: string[],
 	slipCause?: "busy" | "zdr" | "pinned",
 	observedProvider?: string,
+	surface?: SurfaceId,
 ): string {
 	const target = `${provider ?? "?"}/${modelId ?? "?"}`;
+	const resolvedSurface = surface ?? resolveSurfaceId(provider);
 	if (provider?.toLowerCase() === "openrouter") {
 		const tierTags = endpoints ? getTierEndpointTags(activeGear, endpoints) : [];
 		const tagsLabel = tierTags.length > 0 ? tierTags.join(", ") : `${activeGear} tier`;
@@ -2514,7 +2545,12 @@ export function buildSpilloverToastMessage(
 			return `Note: ${modelId}'s ${activeGear} endpoints (${listLabel}) are [non-ZDR], while OpenRouter served [ZDR] standard (1×) — usually your ${vendorZdrToggle} privacy setting (or temporary ${activeGear} pool saturation; run /${activeGear} strict to verify). To allow [non-ZDR] ${activeGear} without enabling training or human review: turn ${vendorZdrToggle} OFF at https://openrouter.ai/settings/privacy (re-enforce per key: https://openrouter.ai/settings/guardrails); pi-gear keeps data_collection: "deny".`;
 		}
 	}
-	return `Note: ${target}'s ${activeGear} pool was at capacity on this turn (served ${servedTier}, 1×). gear:${activeGear} remains armed for subsequent turns; run /gear probe to re-check capacity.`;
+	const supportsProbe =
+		resolvedSurface === "openrouter" ||
+		resolvedSurface === "google-dev" ||
+		Boolean(findSurfaceGearPolicy(resolvedSurface, activeGear)?.probe);
+	const probeHint = supportsProbe ? "; run /gear probe to re-check capacity" : "";
+	return `Note: ${target}'s ${activeGear} pool was at capacity on this turn (served ${servedTier}, 1×). gear:${activeGear} remains armed for subsequent turns${probeHint}.`;
 }
 
 export interface ReceiptTurnItem {
@@ -3373,6 +3409,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 						zdrTags,
 						slipCause,
 						currentTurnObservedProvider,
+						surface,
 					),
 					"info",
 				);

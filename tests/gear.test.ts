@@ -2452,6 +2452,36 @@ describe("ADR-0008 v0.6.0 detached /async spool, teaching bridge, 4 adapters, & 
 		expect(
 			buildPayloadPatch("slow", "openai", "gpt-6-astra", { api: "openai-responses", isUsingOAuth: true }),
 		).toBeUndefined();
+		expect(
+			assessStaticGearCapability("fast", "openai", "gpt-6-astra", {
+				api: "openai-responses",
+				isUsingOAuth: true,
+			}).support,
+		).toBe("unsupported");
+		expect(
+			assessStaticGearCapability("ultrafast", "openai", "gpt-6.2-astra", {
+				api: "openai-responses",
+				isUsingOAuth: true,
+			}).support,
+		).toBe("unsupported");
+
+		// OpenAI Responses SSE non-terminal "auto" placeholders are ignored until response.completed
+		expect(
+			extractServedTier({ type: "response.created", response: { status: "in_progress", service_tier: "auto" } }),
+		).toBeUndefined();
+		expect(
+			extractServedTier({ type: "response.in_progress", response: { status: "in_progress", service_tier: "auto" } }),
+		).toBeUndefined();
+		expect(
+			extractServedTier({ type: "response.completed", response: { status: "completed", service_tier: "priority" } }),
+		).toBe("priority");
+
+		// /gear probe is only suggested on probe-capable surfaces (openrouter, google-dev)
+		expect(buildSpilloverToastMessage("openai", "gpt-6-astra", "fast", "auto")).not.toContain("/gear probe");
+		expect(buildSpilloverToastMessage("openrouter", "google/gemini-4-carbon", "slow", "default")).toContain(
+			"/gear probe",
+		);
+		expect(buildSpilloverToastMessage("google", "gemini-4-carbon", "slow", "standard")).toContain("/gear probe");
 
 		const apiKeyAllowed = assessStaticGearCapability("slow", "openai", "gpt-6-astra", {
 			api: "openai-responses",
