@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-15
+
+### Added
+- **Dated Provider Service-Tier Inspection Ledger & reproducible verifier (`README.md`, `docs/research/2026-12-15-provider-service-tier-inspection-ledger.md`, `npm run inspect:tiers`)**: Added a facility-door compatibility table across all Pi-supported inference providers/gateways and a reproducible verification script (`scripts/inspect-provider-tiers.mjs`).
+
+### Fixed
+- **December-2026 provider wire catches (`src/surfaces.ts`, `src/telegraph.ts`, `src/types.ts`)**: Added Mistral `service_tier: "auto"` baseline/echo handling, OpenAI `gpt-6.3*` `flex` exclusion, Gemini 3 / 2.5 regex & Vertex Claude fast-mode updates, and Cerebras / DeepSeek surface coverage (`tests/vendor-contracts.test.ts`).
+- **Idempotent `set_gear` same-gear shifts & clean return-to-baseline attribution (`src/autonomous.ts`, `src/index.ts`)**: Calling `set_gear` for the already-active gear is now a clean no-op preserving `strictMode` and human attribution, and returning to `baseline` from an upshift (`fast → slow`/`normal`) clears `modelGear` / `modelReason` back to human attribution (`47 passed | 1 skipped`).
+
 ## [0.7.1] - 2026-12-15
 
 ### Added
@@ -126,7 +135,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.2...v0.6.3

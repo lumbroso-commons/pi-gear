@@ -42,6 +42,11 @@ That same afternoon, Jérémie tested the symmetric half of `ADR-0009` in `.pi/g
 Inside this very session (`PI_SESSION_ID=70461aa4-a5e2-435e-aad4-4648c5168ebc`):
 1. **Before `.pi/gear.json` (`allowDiscretionaryGearUpShift: false` default)**: calling `set_gear("normal", ...)` above the human `slow` baseline refused cleanly with `upshift_disabled`, while `set_gear("slow", ...)` (`2dbe05f`) stayed an idempotent no-op preserving human attribution.
 2. **After adding `.pi/gear.json`**: calling `set_gear("fast", ...)` shifted `slow → fast` live in-session, immediately updating the inline tail telemetry inside `toolResult` (`active_gear=fast ... · baseline=slow · baseline_gap=above_baseline (fast > slow)`) without mutating KV prompt prefixes or injecting phantom `user` turns — bounded automatically by the `10`-turn / `5`-minute TTL and `$1.00` session upshift budget.
+3. **Live 737-turn `/gear receipt` proof**: Across `737` turns (`334.37M` cached tokens), the session billed **`$46.91` vs. `$72.00` sticker (`0.652×` · `$25.09` saved; `0.540×` across `449` `slow` turns)** — and during the live `slow → fast → slow` burst at **`758k–785k` context**, cache parity held seamlessly (`99.7%` `slow` at `0.500×` → `99.6%` `fast` at `1.800×` → `99.7%` `slow` at `0.500×`) with **zero KV-cache rebuild**.
+4. **Spontaneous cross-package replication (minutes later)**: In a completely separate repository (`pi-soundings`), another fresh seat immediately downshifted on its own initiative too:
+   ```text
+   ⚙︎ Model shifted gear: normal → slow (Unattended implementation of pi-soundings v0.1.0 modules and Vitest suite)
+   ```
 
 ## Why This Matters
 
