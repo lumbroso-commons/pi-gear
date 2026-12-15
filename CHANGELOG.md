@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-15
+
+### Changed
+- **Modular near-decomposable architecture (`src/*`)**: Decomposed the 4,234-line monolith in `src/index.ts` into a strict acyclic DAG of focused modules (`src/types.ts`, `src/surfaces.ts`, `src/cache.ts`, `src/openrouter.ts`, `src/payload.ts`, `src/telegraph.ts`, `src/receipts.ts`, alongside `src/batch/*`) while preserving every re-export on `src/index.ts` and clean `jiti` `/reload` loading.
+
 ## [0.6.2] - 2026-12-15
 
 ### Added
@@ -102,7 +107,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.3...v0.6.0

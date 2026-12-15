@@ -1,0 +1,422 @@
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export type GearMode = "async" | "slow" | "normal" | "fast" | "ultrafast";
+export type CapabilitySupport = "supported" | "unsupported" | "unknown";
+
+// ─── RFC-0001 Rev 3: Zero-Dependency Dual-Channel pi.events Protocol (protocol: 1) ─
+
+export type PiServiceTier = "async" | "flex" | "standard" | "priority" | "ultrafast";
+export type PiServiceTierVerification = "idle" | "armed" | "engaged" | "slipped" | "unverified";
+export type PiServiceTierSlipCause = "busy" | "zdr" | "pinned" | "quota" | "unsupported" | "unknown";
+
+export interface PiServiceTierStateEvent {
+	protocol: 1;
+	source: string;
+	requestedTier: PiServiceTier;
+	displayLabel?: string;
+	strict?: boolean;
+	paused?: boolean;
+	provider?: string;
+	modelId?: string;
+	sessionId?: string;
+	verification: PiServiceTierVerification;
+	servedTier?: string;
+	slipCause?: PiServiceTierSlipCause;
+	expectedMultiplier?: number;
+	timestamp: number;
+}
+
+export interface PiServiceTierTurnEvent {
+	protocol: 1;
+	source: string;
+	provider?: string;
+	modelId?: string;
+	sessionId?: string;
+	turnSeq?: number;
+	responseId?: string;
+	messageTimestamp?: number;
+	requestedTier: PiServiceTier;
+	servedTier?: string;
+	verification: Exclude<PiServiceTierVerification, "idle" | "armed">;
+	slipCause?: PiServiceTierSlipCause;
+	billedMultiplier?: number;
+	expectedMultiplier?: number;
+	timestamp: number;
+}
+
+export interface PiServiceTierQueryEvent {
+	protocol: 1;
+	requester: string;
+}
+
+export interface PiGearCachePoolShiftEvent {
+	protocol: 1;
+	fromPool: string;
+	toPool: string;
+	contextTokens: number;
+	estimatedRebuildUsd?: number;
+	timestamp: number;
+}
+
+export interface PiGearPrivacyObservationEvent {
+	protocol: 1;
+	kind: "zdr_passive_fallback" | "strict_zdr_blocked" | "fp4_filtered" | "model_drift";
+	modelId: string;
+	expectedProvider?: string;
+	observedProvider?: string;
+	incidentCode?: string;
+	timestamp: number;
+}
+
+export interface PiGearUnlockEvent {
+	protocol: 1;
+	phase: "armed" | "bound";
+	watermarkIndex?: number;
+	strippedMessages?: number;
+	timestamp: number;
+}
+
+export function gearToServiceTier(gear: GearMode): PiServiceTier {
+	switch (gear) {
+		case "async":
+			return "async";
+		case "slow":
+			return "flex";
+		case "normal":
+			return "standard";
+		case "fast":
+			return "priority";
+		case "ultrafast":
+			return "ultrafast";
+	}
+}
+
+export type PiModelApi =
+	| "openai-completions"
+	| "openai-responses"
+	| "azure-openai-responses"
+	| "anthropic-messages"
+	| "bedrock-converse-stream"
+	| "google-generative-ai"
+	| "google-vertex"
+	| string;
+
+export type SurfaceId =
+	| "openai-direct"
+	| "azure-openai"
+	| "anthropic-direct"
+	| "aws-bedrock"
+	| "claude-platform-aws"
+	| "google-dev"
+	| "google-vertex"
+	| "openrouter"
+	| "deepseek-direct"
+	| "xai"
+	| "groq"
+	| "fireworks"
+	| "mistral"
+	| "together"
+	| "cohere";
+
+export type AccountPredicate = "zdr_required" | "anthropic_priority_committed" | "subscription_oauth";
+
+export type WireBinding =
+	| { kind: "body"; field: "service_tier" | "speed"; value: string; extras?: Record<string, unknown> }
+	| { kind: "google-genai-config"; serviceTier: "flex" | "priority" | "standard" }
+	| { kind: "headers"; headers: Record<string, string> }
+	| { kind: "bedrock-converse"; serviceTierType: "flex" | "priority" | "default" }
+	| {
+			kind: "openrouter";
+			serviceTier: "flex" | "priority" | "ultrafast" | "default";
+			strictAllowFallbacks?: false;
+			quantizations?: string[];
+	  }
+	| { kind: "deployment-alias"; targetDeploymentSuffix: string; attestedSameCheckpoint: true }
+	| { kind: "async-job"; mode: "batch" | "deferred"; endpoint: string; completionWindow?: string }
+	| { kind: "time-window"; utcPeakSchedule: string };
+
+export interface ServedTierSpec {
+	sources: Array<
+		| "json.service_tier"
+		| "json.usage.service_tier"
+		| "json.usage.speed"
+		| "header.x-gemini-service-tier"
+		| "chunk.usageMetadata.serviceTier"
+		| "chunk.usageMetadata.trafficType"
+		| "none"
+	>;
+	engagedValues: string[];
+	slippedValues?: string[];
+	modelCheckField: "json.model" | "chunk.modelVersion" | "provider-echoes-nothing";
+}
+
+export interface ModelEligibilityRule {
+	id: string;
+	match: { type: "prefix" | "regex" | "all"; pattern?: string };
+	accountPredicate?: AccountPredicate;
+	status: CapabilitySupport;
+	priceMultiplier?: number;
+	extraHeaders?: Record<string, string>;
+	wireOverride?: WireBinding;
+	reason: string;
+	lastVerified: string;
+	validUntil?: string;
+	afterValidUntil?: { status: "supported" | "unknown"; priceMultiplier?: number };
+}
+
+export interface SurfaceGearPolicy {
+	surface: SurfaceId;
+	gear: GearMode;
+	defaultWire?: WireBinding;
+	verify: ServedTierSpec;
+	fallbackBehavior: "spillover" | "documented-downgrade" | "hard-error" | "none";
+	cachePool?: string;
+	zdrCompatible: boolean;
+	strictSupported: boolean;
+	probe?: { method: "canary" | "docs-only"; maxCostUsd?: number };
+	rules: ModelEligibilityRule[];
+	sourceDocUrl: string;
+}
+
+export interface GearConfigFile {
+	zdrRequired?: boolean;
+	/** Default true: sends provider.data_collection="deny" on OpenRouter to block training & human-review endpoints. */
+	blockHumanReview?: boolean;
+	allowDataCollection?: boolean;
+	/** Opt-in persistent permission for cross-endpoint encrypted reasoning migration (/gear unlock). */
+	allowCrossEndpointMigrate?: boolean;
+	/** Default true (ADR-0005 Option B): softly prefer a switchable provider family on OpenRouter normal when zdrRequired is false. */
+	preferSwitchableFamily?: boolean;
+	quietNotices?: boolean;
+	quietZdrNotice?: boolean;
+	anthropicPriorityCommitted?: boolean;
+	cacheWarningMinUsd?: number;
+	quietCacheNotice?: boolean;
+	autoSlowWindow?: string;
+}
+
+export interface GearStateEntry {
+	gear: GearMode;
+	strict?: boolean;
+	autoRetry?: boolean;
+	unlockPending?: boolean;
+	unlockWatermark?: number;
+}
+
+export interface OpenRouterEndpoint {
+	tag?: string;
+	provider_name?: string;
+	service_tier?: string | null;
+	quantization?: string | null;
+	max_completion_tokens?: number | null;
+	pricing?: {
+		prompt?: string;
+		completion?: string;
+	};
+}
+
+export interface SwitchableProviderPreference {
+	prefix: string;
+	providerName?: string;
+	standardTag: string;
+	maxCompletionTokens?: number | null;
+}
+
+export interface CapabilityAssessment {
+	support: CapabilitySupport;
+	source: "static" | "cache" | "live" | "unknown";
+	reason: string;
+	supportedGears: GearMode[];
+	surface?: SurfaceId;
+	matchedRule?: ModelEligibilityRule;
+	effectiveWire?: WireBinding;
+	extraHeaders?: Record<string, string>;
+	aliasedDeployment?: string;
+	cachePool?: string;
+}
+
+export interface GearCacheFile {
+	version: 1;
+	models: Record<
+		string,
+		{
+			fetchedAt: number;
+			validUntil?: string;
+			endpoints: OpenRouterEndpoint[];
+		}
+	>;
+	zdr?: {
+		fetchedAt: number;
+		tagsByModel: Record<string, string[]>;
+	};
+	rejectedGears?: Record<
+		string,
+		{
+			gear: GearMode;
+			surface?: SurfaceId;
+			modelId: string;
+			reason: string;
+			rejectedAt: number;
+		}
+	>;
+}
+
+export interface GearIncidentRecord {
+	ts: string;
+	code: string;
+	kind:
+		| "unsupported_gear"
+		| "unsupported_service_tier_rejected"
+		| "upstream_rate_limited"
+		| "strict_slip"
+		| "strict_zdr_blocked"
+		| "strict_encrypted_payload_pinned"
+		| "strict_capacity_blocked"
+		| "economy_stream_preempted"
+		| "model_drift";
+	provider: string;
+	surface?: SurfaceId;
+	modelId: string;
+	requestedGear: GearMode;
+	servedTier?: string;
+	strict: boolean;
+	detail: string;
+}
+
+export interface ModelRef {
+	provider?: string;
+	id?: string;
+	api?: PiModelApi;
+	baseUrl?: string;
+	isUsingOAuth?: boolean;
+	cost?: {
+		input?: number;
+		output?: number;
+		cacheRead?: number;
+		cacheWrite?: number;
+	};
+}
+
+export const CUSTOM_ENTRY_TYPE = "pi-gear.state";
+export const VALID_GEARS = new Set<GearMode>(["async", "slow", "normal", "fast", "ultrafast"]);
+export const DEFAULT_TIER_MAX_OUTPUT_TOKENS = 65536;
+export const OPENROUTER_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+export const DEFAULT_CACHE_WARNING_MIN_USD = 0.5;
+export const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+export const BANNED_QUANTIZATIONS = new Set(["fp4", "mxfp4", "nvfp4", "int4"]);
+export const ALLOWED_NON_FP4_QUANTIZATIONS = ["int8", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32", "unknown"];
+
+export const DEFAULT_GEAR_CACHE_PATH = join(homedir(), ".pi", "agent", "gear-cache.json");
+export const DEFAULT_GEAR_ERRORS_PATH = join(homedir(), ".pi", "agent", "gear-errors.jsonl");
+export const DEFAULT_GEAR_CONFIG_PATH = join(homedir(), ".pi", "agent", "gear.json");
+
+const GEAR_ALIASES: Record<string, GearMode> = {
+	async: "async",
+	batch: "async",
+	deferred: "async",
+	slow: "slow",
+	flex: "slow",
+	economy: "slow",
+	normal: "normal",
+	standard: "normal",
+	default: "normal",
+	off: "normal",
+	fast: "fast",
+	priority: "fast",
+	nitro: "fast",
+	ultrafast: "ultrafast",
+};
+
+export function normalizeModelId(modelId: string | undefined): string {
+	return (modelId ?? "").trim().toLowerCase();
+}
+
+export function parseGearMode(raw: string | undefined): GearMode | undefined {
+	if (!raw) return undefined;
+	return GEAR_ALIASES[raw.trim().toLowerCase()];
+}
+
+export interface ParsedGearCommand {
+	action: "status" | "retry" | "receipt" | "shift" | "invalid";
+	gear?: GearMode;
+	strict?: boolean;
+	unlock?: boolean;
+	receiptLimit?: number;
+	raw?: string;
+}
+
+export function parseGearCommandArgs(args: string | undefined): ParsedGearCommand {
+	const trimmed = (args ?? "").trim();
+	if (!trimmed) return { action: "status" };
+	const tokens = trimmed.split(/\s+/).filter(Boolean);
+
+	let strict: boolean | undefined;
+	let unlock: boolean | undefined;
+	const remaining: string[] = [];
+	for (const tok of tokens) {
+		const lower = tok.toLowerCase();
+		if (lower === "strict" || lower === "--strict") {
+			strict = true;
+		} else if (lower === "nostrict" || lower === "--no-strict" || lower === "no-strict") {
+			strict = false;
+		} else if (lower === "unlock" || lower === "--unlock") {
+			unlock = true;
+		} else {
+			remaining.push(tok);
+		}
+	}
+
+	if (remaining.length === 0) {
+		return { action: "shift", strict, unlock };
+	}
+	if (remaining[0]!.toLowerCase() === "receipt" || remaining[0]!.toLowerCase() === "receipts") {
+		if (remaining.length === 1) return { action: "receipt", receiptLimit: 5 };
+		if (remaining.length === 2 && /^\d+$/.test(remaining[1]!)) {
+			const n = Math.max(1, Math.min(25, Number(remaining[1])));
+			return { action: "receipt", receiptLimit: n };
+		}
+		return { action: "invalid", raw: trimmed };
+	}
+	if (remaining.length === 1) {
+		const lower = remaining[0]!.toLowerCase();
+		if (lower === "status") return { action: "status" };
+		if (lower === "retry" || lower === "probe") return { action: "retry" };
+		const gear = parseGearMode(remaining[0]);
+		if (gear) return { action: "shift", gear, strict, unlock };
+	}
+	return { action: "invalid", raw: trimmed };
+}
+
+export function readGearConfig(configPath = DEFAULT_GEAR_CONFIG_PATH): GearConfigFile {
+	try {
+		if (!existsSync(configPath)) return {};
+		const parsed = JSON.parse(readFileSync(configPath, "utf8")) as Partial<GearConfigFile>;
+		return parsed && typeof parsed === "object" ? parsed : {};
+	} catch {
+		return {};
+	}
+}
+
+export function extractBranchGearState(branchEntries: ReadonlyArray<unknown>): GearStateEntry | undefined {
+	let restored: GearStateEntry | undefined;
+	for (const raw of branchEntries) {
+		if (!raw || typeof raw !== "object") continue;
+		const entry = raw as Record<string, unknown>;
+		if (entry.type === "custom" && entry.customType === CUSTOM_ENTRY_TYPE) {
+			const data = entry.data as Partial<GearStateEntry> | undefined;
+			if (data?.gear && VALID_GEARS.has(data.gear)) {
+				restored = {
+					gear: data.gear,
+					strict: data.strict,
+					autoRetry: data.autoRetry,
+					unlockPending: data.unlockPending,
+					unlockWatermark: data.unlockWatermark,
+				};
+			}
+		}
+	}
+	return restored;
+}
