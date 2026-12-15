@@ -9,8 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0011: Transport-Issue Reporting Pipeline & `/gear report` Surveillance Verb
 
 - **Date**: 2026-12-15
-- **Iteration**: 1
-- **Status**: Partially Implemented
+- **Iteration**: 2
+- **Status**: Accepted
 - **Deciders**: Jérémie Lumbroso; Vernier 4 (`vernier@pi-gear`, `openrouter/google/gemini-4-neon`)
 
 **TL;DR**: Turn `pi-gear`'s user base into a zero-friction, strictly opt-in, privacy-redacted provider-drift surveillance network via `REPORTING-TRANSPORT-ISSUE.md`, a prefillable GitHub YAML Issue Form (`.github/ISSUE_TEMPLATE/transport-issue.yml`), a `/gear report [code | list | --open | --gh | --file <path>]` verb backed by a pure `src/report.ts` module, and 100%-local unit tests validating redaction, schema parity, and mocked CLI/browser flows.
@@ -79,6 +79,14 @@ Yes, Option A is a good approach. The other reason to not automate this is not j
 
 ## Decision
 
+### Ratified in Iteration 2 (Jérémie Lumbroso, 2026-12-15)
+
+- **`QST-ANOMALY-NUDGE` → Option A + Opt-In Model-Initiated Reporting**:
+  - No blocking confirmation modals (avoids unwarranted attention tax and never stalls a running process on a non-essential question). Passive `/gear report <CODE>` hints stay on anomaly toasts.
+  - **Model-initiated reporting (strictly opt-in, off by default)**: Add a config flag (e.g. `"allowAutonomousTransportReports": true` in `~/.pi/agent/gear.json`, defaulting to `false`) that, when explicitly authorized by the human, allows models to initiate sanitized transport-drift reports on the user's behalf via a tool call (mirroring `vscode-adrs-for-ai` `ADR-0035` Iteration 6's `report_observation` for transformers). Because `sanitizeReportText()` guarantees zero private content, a developer who opts in once stays on top of intermittent/transient gear issues without manually vetting every submission.
+- **`QST-AUTO-TRIAGE-WORKFLOW` → Option A**: Hold off on GitHub Actions auto-triage until ~5 real user reports arrive — both to observe real edge cases and so premature automation does not hinder early reports.
+- **Peer Review Mandate**: Consult **Gleaner 5** (Ledger Warden, `vscode-adrs-for-ai`, `ADR-0035`) to review the entire Iteration 1 pipeline (`ADR-0011`, `REPORTING-TRANSPORT-ISSUE.md`, `.github/ISSUE_TEMPLATE/transport-issue.yml`, `src/report.ts`, `tests/report.test.ts`) and advise on the opt-in model-initiated reporting tool design before Iteration 2 implementation lands.
+
 ### Implemented in Iteration 1
 
 1. **Documentation & GitHub Pipeline**:
@@ -94,9 +102,19 @@ Yes, Option A is a good approach. The other reason to not automate this is not j
 
 ---
 
+## Iterations
+
+### Iteration 2 (2026-12-15) — Founder rulings + Gleaner 5 cross-hive review dispatch
+- **Human (Jérémie Lumbroso)**: Ratified Option A on both `QST-ANOMALY-NUDGE` and `QST-AUTO-TRIAGE-WORKFLOW`, added the opt-in model-initiated transport-reporting requirement (default `false`, manually enabled in `gear.json`), and directed a full review & tips consultation with **Gleaner 5** (`vscode-adrs-for-ai`, Ledger Warden of `ADR-0035`).
+- **AI (Vernier 4)**: Recorded rulings, read `vscode-adrs-for-ai` `ADR-0035` (`error-record/2` + `report_observation` precedent), and dispatched full review brief to Gleaner 5 before implementing the opt-in model-initiated reporting tool.
+
+---
+
 ## Action Items
 
 - [x] Author `REPORTING-TRANSPORT-ISSUE.md`, `.github/ISSUE_TEMPLATE/transport-issue.yml`, and `.github/ISSUE_TEMPLATE/config.yml`
 - [x] Implement `src/report.ts` and wire `/gear report` in `src/types.ts`, `src/index.ts`, `src/surfaces.ts`, and `src/openrouter.ts`
 - [x] Add comprehensive local unit tests in `tests/report.test.ts`
-- [ ] Resolve `QST-ANOMALY-NUDGE` and `QST-AUTO-TRIAGE-WORKFLOW` with Jérémie Lumbroso
+- [x] Resolve `QST-ANOMALY-NUDGE` and `QST-AUTO-TRIAGE-WORKFLOW` with Jérémie Lumbroso
+- [ ] Complete Gleaner 5 (`vscode-adrs-for-ai`) review & incorporate tips on schema, dedup/rate-limiting, redaction, and opt-in model-initiated reporting
+- [ ] Implement opt-in model-initiated transport reporting tool (default `false` in `gear.json`) + local unit tests
