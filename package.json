@@ -66,6 +66,7 @@
   "scripts": {
     "test": "vitest run",
     "test:live": "PI_GEAR_LIVE_TESTS=1 vitest run tests/vendor-contracts.test.ts",
+    "inspect:tiers": "node scripts/inspect-provider-tiers.mjs",
     "typecheck": "tsc --noEmit"
   }
 }
