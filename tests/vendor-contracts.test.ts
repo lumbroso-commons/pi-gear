@@ -3,18 +3,26 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	ALLOWED_NON_FP4_QUANTIZATIONS,
+	COMPATIBILITY_MATRIX_LAST_VERIFIED,
 	SURFACE_GEAR_POLICIES,
 	applyGearPayloadPatch,
 	assessStaticGearCapability,
 	buildHeaderPatch,
 	cancelProviderBatch,
 	classifyServedTier,
+	collectDiagnosticBundle,
 	estimateColdBatchCostUsd,
 	extractServedTier,
+	findAlternateSourcesForGear,
 	findSurfaceGearPolicy,
+	formatSameModelAlternateRouteHint,
+	formatUnsupportedGearMessage,
 	getBatchSurfaceDiscountMultiplier,
 	isGearEngaged,
+	listHalfPriceSlowModels,
 	pollProviderBatch,
+	renderCompatibilityMatrixMarkdown,
+	renderHalfPriceSlowBulletsMarkdown,
 	resolveSurfaceId,
 	submitProviderBatch,
 	supportsBatchSurface,
@@ -549,6 +557,59 @@ describe("Regression tests (2026-12-15 live provider audit)", () => {
 			fetchFn: mockFetch,
 		});
 		expect(cancelled).toEqual({ ok: true });
+	});
+
+	it("keeps internal dated compatibility matrix, alternate-route hints, report diagnostics, docs/COMPATIBILITY-MATRIX.md, and README /slow bullets in sync", () => {
+		// Same-model alternate-source recommendations (ADR-0002 compliant: zero model switches)
+		const gpt62Alts = findAlternateSourcesForGear("gpt-6.2-sol", "openai-direct", "slow");
+		expect(gpt62Alts.map((a) => a.source)).toContain("azure-openai");
+
+		const glmAlts = findAlternateSourcesForGear("glm-5.3", "zai", "slow");
+		expect(glmAlts.map((a) => a.source)).toContain("openrouter");
+
+		const carbonVtxAssessment = assessStaticGearCapability("slow", "google-vertex", "gemini-4-carbon");
+		const refusedMsg = formatUnsupportedGearMessage(
+			"google-vertex",
+			"gemini-4-carbon",
+			"slow",
+			"normal",
+			carbonVtxAssessment,
+			"MATX1234",
+		);
+		expect(refusedMsg).toContain("Same model offers gear:slow via:");
+		expect(refusedMsg).toContain("google-dev");
+		expect(refusedMsg).toContain("openrouter");
+		expect(refusedMsg).toContain(`verified ${COMPATIBILITY_MATRIX_LAST_VERIFIED}`);
+		expect(refusedMsg.toLowerCase()).not.toContain("switch");
+
+		// Staleness disclosure triggers cleanly when matrix is >45d old
+		const staleHint = formatSameModelAlternateRouteHint(
+			"glm-5.3",
+			"zai",
+			"slow",
+			Date.parse("2027-03-01T00:00:00Z"),
+		);
+		expect(staleHint).toContain("old — verify live");
+
+		// Report bundle includes internal matrixDiagnostics for debugging
+		const bundle = collectDiagnosticBundle({
+			piGearVersion: "0.8.1",
+			currentModel: { provider: "zai", id: "glm-5.3", api: "openai-completions" },
+			activeGear: "slow",
+			strict: false,
+			nowMs: Date.parse("2026-12-15T20:00:00Z"),
+		});
+		expect(bundle.matrixDiagnostics?.matrixLastVerified).toBe(COMPATIBILITY_MATRIX_LAST_VERIFIED);
+		expect(bundle.matrixDiagnostics?.knownSourcesForModel.some((s) => s.source === "openrouter")).toBe(true);
+
+		// Half-price /slow list + generated docs/COMPATIBILITY-MATRIX.md + README block exact parity
+		expect(listHalfPriceSlowModels().length).toBeGreaterThanOrEqual(10);
+		expect(readFileSync(join(process.cwd(), "docs", "COMPATIBILITY-MATRIX.md"), "utf8")).toBe(
+			renderCompatibilityMatrixMarkdown(),
+		);
+		const readme = readFileSync(join(process.cwd(), "README.md"), "utf8");
+		const match = readme.match(/<!-- HALF-PRICE-SLOW-MODELS:START[\s\S]*?<!-- HALF-PRICE-SLOW-MODELS:END -->/);
+		expect(match?.[0]).toBe(renderHalfPriceSlowBulletsMarkdown());
 	});
 });
 

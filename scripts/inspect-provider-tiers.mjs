@@ -15,10 +15,16 @@
  *   node scripts/inspect-provider-tiers.mjs [--live] [--json] [--max-age-days 45]
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SURFACE_DESCRIPTORS, SURFACE_GEAR_POLICIES } from "../src/surfaces.ts";
+import {
+	COMPATIBILITY_MATRIX_LAST_VERIFIED,
+	SURFACE_DESCRIPTORS,
+	SURFACE_GEAR_POLICIES,
+	renderCompatibilityMatrixMarkdown,
+	renderHalfPriceSlowBulletsMarkdown,
+} from "../src/surfaces.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -26,22 +32,26 @@ const ROOT = join(__dirname, "..");
 function parseArgs(argv) {
 	let live = false;
 	let json = false;
+	let matrix = false;
+	let write = false;
 	let maxAgeDays = 45;
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === "--live") live = true;
 		else if (arg === "--json") json = true;
+		else if (arg === "--matrix") matrix = true;
+		else if (arg === "--write") write = true;
 		else if (arg === "--max-age-days" && argv[i + 1]) {
 			const n = Number(argv[++i]);
 			if (Number.isFinite(n) && n > 0) maxAgeDays = n;
 		} else if (arg === "--help" || arg === "-h") {
 			console.log(
-				"Usage: node scripts/inspect-provider-tiers.mjs [--live] [--json] [--max-age-days 45]",
+				"Usage: node scripts/inspect-provider-tiers.mjs [--live] [--matrix] [--write] [--json] [--max-age-days 45]",
 			);
 			process.exit(0);
 		}
 	}
-	return { live, json, maxAgeDays };
+	return { live, json, matrix, write, maxAgeDays };
 }
 
 function parseDeclaredSurfaceIds(typesSource) {
@@ -241,8 +251,28 @@ async function main() {
 	const nowMs = Date.now();
 	const todayStr = new Date(nowMs).toISOString().slice(0, 10);
 
+	const expectedMatrixMd = renderCompatibilityMatrixMarkdown();
+	const expectedSlowBullets = renderHalfPriceSlowBulletsMarkdown();
+	const matrixPath = join(ROOT, "docs", "COMPATIBILITY-MATRIX.md");
+	const readmePath = join(ROOT, "README.md");
+
+	if (opts.matrix) {
+		if (opts.write) {
+			writeFileSync(matrixPath, expectedMatrixMd, "utf8");
+			const curReadme = readFileSync(readmePath, "utf8");
+			const markerRe = /<!-- HALF-PRICE-SLOW-MODELS:START[\s\S]*?<!-- HALF-PRICE-SLOW-MODELS:END -->/;
+			if (markerRe.test(curReadme)) {
+				writeFileSync(readmePath, curReadme.replace(markerRe, expectedSlowBullets), "utf8");
+			}
+			console.log(`Wrote ${matrixPath} and synced README.md half-price /slow callout (verified ${COMPATIBILITY_MATRIX_LAST_VERIFIED}).`);
+		} else {
+			console.log(expectedMatrixMd);
+		}
+		process.exit(0);
+	}
+
 	const typesSource = readFileSync(join(ROOT, "src", "types.ts"), "utf8");
-	const readmeSource = readFileSync(join(ROOT, "README.md"), "utf8");
+	const readmeSource = readFileSync(readmePath, "utf8");
 
 	const declaredSurfaces = parseDeclaredSurfaceIds(typesSource);
 	const policyBySurface = new Map();
@@ -332,6 +362,34 @@ async function main() {
 		if (!readmeSurfacesSeen.has(surface)) {
 			failures.push(`SurfaceId "${surface}" is missing from README.md Provider Service-Tier Inspection Ledger`);
 		}
+	}
+
+	// Verify internal compatibility matrix freshness + generated docs/COMPATIBILITY-MATRIX.md + README half-price /slow bullets
+	const matrixAge = daysBetween(COMPATIBILITY_MATRIX_LAST_VERIFIED, nowMs);
+	if (matrixAge > opts.maxAgeDays) {
+		failures.push(
+			`Internal MODEL_COMPATIBILITY_MATRIX is stale (${COMPATIBILITY_MATRIX_LAST_VERIFIED}, ${matrixAge}d > ${opts.maxAgeDays}d)`,
+		);
+	}
+	if (!existsSync(matrixPath)) {
+		failures.push("docs/COMPATIBILITY-MATRIX.md is missing (run `npm run inspect:tiers -- --matrix --write`)");
+	} else {
+		const actualMatrixMd = readFileSync(matrixPath, "utf8");
+		if (actualMatrixMd !== expectedMatrixMd) {
+			failures.push(
+				"docs/COMPATIBILITY-MATRIX.md is out of sync with src/surfaces/compatibility-matrix.ts (run `npm run inspect:tiers -- --matrix --write`)",
+			);
+		}
+	}
+	const slowBlockMatch = readmeSource.match(
+		/<!-- HALF-PRICE-SLOW-MODELS:START[\s\S]*?<!-- HALF-PRICE-SLOW-MODELS:END -->/,
+	);
+	if (!slowBlockMatch) {
+		failures.push("README.md is missing the HALF-PRICE-SLOW-MODELS generated block");
+	} else if (slowBlockMatch[0] !== expectedSlowBullets) {
+		failures.push(
+			"README.md HALF-PRICE-SLOW-MODELS bullets are out of sync with src/surfaces/compatibility-matrix.ts (run `npm run inspect:tiers -- --matrix --write`)",
+		);
 	}
 
 	let liveOpenRouter = [];

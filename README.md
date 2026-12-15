@@ -27,6 +27,19 @@ Or try it for a single session directly in economy gear without installing:
 pi -e npm:pi-gear --gear slow
 ```
 
+<!-- HALF-PRICE-SLOW-MODELS:START verified=2026-12-15 -->
+### Half-Price `/slow` Models (−50% synchronous, verified `2026-12-15`)
+
+Models you can run right now at **50% off** in live streaming Pi turns with `/slow` (full model × source breakdown in [`docs/COMPATIBILITY-MATRIX.md`](https://github.com/lumbroso-commons/pi-gear/blob/main/docs/COMPATIBILITY-MATRIX.md)):
+
+- **OpenAI**: `gpt-6.2-astra / gpt-6.2-sol` (*azure-openai*) · `gpt-6.1-sol / gpt-6-astra` (*openai-direct, openrouter [ZDR]*) · `gpt-6-sol / gpt-6-luna` (*openai-direct, openrouter [ZDR]*) · `gpt-5.6 / o3 / o4-mini` (*openai-direct*)
+- **Google Gemini**: `gemini-4-carbon / neon / hydrogen` (*google-dev, openrouter [non-ZDR]*) · `gemini-4-argon` (*google-dev*) · `gemini-3.8-flash (and 3.x / 2.5-flash-lite)` (*google-dev*) · `gemini-3.8-flash (and 3.x)` (*google-vertex*) · `gemini-3.8-flash` (*openrouter [ZDR]*)
+- **DeepSeek**: `deepseek-v4-pro` (*openrouter [ZDR]*) · `deepseek-v4.1-flash` (*openrouter [ZDR]*)
+- **Z.ai / GLM**: `glm-5.3` (*openrouter [ZDR]*) · `glm-5.3-flash` (*openrouter [ZDR]*)
+- **Open-Weight / Bedrock / Fireworks**: `nova / qwen / gpt-oss / deepseek` (*aws-bedrock*) · `serverless models` (*fireworks*)
+- *Need −50% on Anthropic Claude or OpenAI GPT-6.2/6.3?* Use detached `/async` Batch (Anthropic, OpenAI, Gemini, OpenRouter; xAI Grok `/async` is −20%).
+<!-- HALF-PRICE-SLOW-MODELS:END -->
+
 ## Why?
 
 Inside a flat-rate coding subscription, token economics stay largely abstract. The moment you step outside a subscription onto pay-per-token APIs — routing through OpenRouter or direct provider keys to work with frontier models across vendors — every token becomes concrete, and every provider hides its economy and priority tiers behind a different dialect of vendor jargon: `flex` here, `spot` there, `deferred` on one surface, `speed: "fast"` on another, dual custom headers on Vertex, nested `config.serviceTier` on Gemini, silent `fp4` quantization on fast routes, and opaque ZDR or encrypted-reasoning locks that quietly drop you back to 1× standard billing.

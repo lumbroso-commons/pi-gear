@@ -7,7 +7,14 @@ import { promisify } from "node:util";
 import { generateIncidentCode, readGearCache } from "./cache.ts";
 import { getEndpointQuantizationStatus } from "./openrouter.ts";
 import type { BranchReceiptSummary } from "./receipts.ts";
-import { assessStaticGearCapability, findSurfaceGearPolicy, resolveSurfaceId } from "./surfaces.ts";
+import {
+	COMPATIBILITY_MATRIX_LAST_VERIFIED,
+	assessStaticGearCapability,
+	findModelMatrixRows,
+	findSurfaceGearPolicy,
+	getCompatibilityMatrixAgeDays,
+	resolveSurfaceId,
+} from "./surfaces.ts";
 import {
 	DEFAULT_GEAR_CACHE_PATH,
 	DEFAULT_GEAR_ERRORS_PATH,
@@ -140,6 +147,16 @@ export interface GearReportBundle {
 		unlockPending: boolean;
 		lastUnlockStrippedMessages?: number;
 		selectedSwitchableStandardTag?: string;
+	};
+	matrixDiagnostics?: {
+		matrixLastVerified: string;
+		matrixAgeDays: number;
+		knownSourcesForModel: Array<{
+			source: string;
+			slow: string;
+			fast: string;
+			async: string;
+		}>;
 	};
 }
 
@@ -491,6 +508,18 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 			}
 		: undefined;
 
+	const matrixRows = findModelMatrixRows(effectiveModelId);
+	const matrixDiagnostics = {
+		matrixLastVerified: COMPATIBILITY_MATRIX_LAST_VERIFIED,
+		matrixAgeDays: getCompatibilityMatrixAgeDays(nowMs),
+		knownSourcesForModel: matrixRows.map((r) => ({
+			source: r.sourceLabel ?? r.source,
+			slow: r.slow.status === "supported" ? r.slow.summary : r.slow.status,
+			fast: r.fast.status === "supported" ? r.fast.summary : r.fast.status,
+			async: r.async.status === "supported" ? r.async.summary : r.async.status,
+		})),
+	};
+
 	return {
 		schema: REPORT_SCHEMA_VERSION,
 		generatedAt: nowIso,
@@ -546,6 +575,7 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 		...(receiptSummary ? { receiptSummary } : {}),
 		...(modelAttribution ? { modelAttribution } : {}),
 		...(routingContext ? { routingContext } : {}),
+		matrixDiagnostics,
 	};
 }
 

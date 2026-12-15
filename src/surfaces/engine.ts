@@ -12,6 +12,7 @@ import {
 	type SurfaceGearPolicy,
 	type SurfaceId,
 } from "../types.ts";
+import { formatSameModelAlternateRouteHint } from "./compatibility-matrix.ts";
 import type { SameCheckpointAlias, SurfaceDescriptor } from "./types.ts";
 
 /**
@@ -285,9 +286,11 @@ export function formatUnsupportedGearMessage(
 ): string {
 	const target = `${provider ?? "?"}/${modelId ?? "?"}`;
 	const supported = assessment.supportedGears.join(", ");
+	const altHint = formatSameModelAlternateRouteHint(modelId, assessment.surface, requestedGear);
 	return [
 		`⚠︎ ${target} does not support gear:${requestedGear} (${assessment.reason}).`,
 		`Supported gears on this model: ${supported}. Staying in gear:${activeGear}.`,
+		...(altHint ? [altHint] : []),
 		`Incident ${incidentCode} — stale verdict? Run /gear report ${incidentCode} --open (or report: https://github.com/lumbroso-commons/pi-gear/issues/new?template=transport-issue.yml&title=Capability+verdict+${incidentCode})`,
 	].join("\n");
 }

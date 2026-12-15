@@ -28,6 +28,7 @@ import { XAI_SURFACE } from "./xai.ts";
 import { ZAI_SURFACE } from "./zai.ts";
 
 export type { SameCheckpointAlias, SurfaceDescriptor } from "./types.ts";
+export * from "./compatibility-matrix.ts";
 export {
 	evaluateRuleEligibility,
 	formatUnsupportedGearMessage,
