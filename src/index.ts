@@ -1877,6 +1877,23 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				};
 			}
 
+			if (parsedTarget === currentSyncGear) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `Already in gear:${currentSyncGear} (baseline: ${verdict.baseline}); no shift needed.`,
+						},
+					],
+					details: {
+						ok: true,
+						unchanged: true,
+						gear: currentSyncGear,
+						baseline: verdict.baseline,
+					},
+				};
+			}
+
 			const prevGear = activeGear;
 			activeGear = parsedTarget;
 			strictMode = false;

@@ -147,6 +147,14 @@ export function evaluateModelGearShift(input: EvaluateModelGearShiftInput): Eval
 	}
 
 	const baseline = computeEffectiveBaseline(cfg, input.humanGear);
+	if (targetGear === input.currentGear) {
+		return {
+			allowed: true,
+			baseline,
+			isReturnToBaseline: false,
+			isUpShiftAboveBaseline: false,
+		};
+	}
 	const baselineRank = GEAR_SPEED_RANK[baseline];
 	const targetRank = GEAR_SPEED_RANK[targetGear];
 	const currentRank = GEAR_SPEED_RANK[input.currentGear];

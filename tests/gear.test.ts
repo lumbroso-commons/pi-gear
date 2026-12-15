@@ -2872,6 +2872,11 @@ describe("ADR-0009 v0.7.0 autonomous agent gear-shifting (set_gear) & autoSlowWi
 		expect(returnRes.isError).toBeUndefined();
 		expect(returnRes.details).toMatchObject({ ok: true, gear: "normal", baseline: "normal" });
 
+		// 5b. Calling set_gear for the already-active gear is an idempotent no-op (never overwrites human attribution or strictMode)
+		const noopRes = await setGear.execute("tc-5b", { gear: "normal", reason: "no-op check" }, undefined, undefined, ctx);
+		expect(noopRes.isError).toBeUndefined();
+		expect(noopRes.details).toMatchObject({ ok: true, unchanged: true, gear: "normal", baseline: "normal" });
+
 		// 6. Enable discretionary upshift -> verify subAgentGearInheritance="baseline" keeps child on "normal" AND TTL auto-reverts
 		writeFileSync(
 			join(projDir, ".pi", "gear.json"),
