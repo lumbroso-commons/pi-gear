@@ -124,10 +124,83 @@ The promise of `pi-gear` is to only require the human user to pay attention to w
 ## Open Follow-ups
 
 ### QST-AGENT-SELF-SHIFTING: Should autonomous agent loops eventually be allowed to downshift their own gear (`slow`/`async`) when human latency doesn't bind?
-- Status: deferred — future milestone after v0.4.0 (`ADR-0005`); surfaced by Jérémie Lumbroso (2026-12-08) for token-constrained multi-agent communities
+- Status: answered
 - Why deferring: Needs clear permission/telegraph boundaries (e.g., an extension tool `set_gear` vs. human-only `/gear` authority, plus cache-partition & `strict` guardrails) before exposing gear shifts to model tool calls.
 
-**ANS:** [Pending future milestone]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+**ANS:** (by Jérémie Lumbroso)
+Yes, I think autonomous agents should definitely be allowed to shift their own gear. Here are my current thoughts:
+
+1. Settings should be granular; ideally they should be overridable not just per-project, but per-session. The specific *gear setting* should be a session setting, such that various sessions in the same project can set their own gear independently.
+2. If we allow autonomous gear shifting, we should distinguish and store differently:
+   A. **Human-set gear speed**, the human has set it consciously
+   B. **Model-set gear speed**, the model might be toggling from one mode to another in a transitory way
+3. We should always know when the human last set the gear, and what it was
+4. We should partition this into the following parameters:
+   A. `allowAutonomousGearShifting` or `enableGearShiftTool`, defaults to `true`, is a gate to enable/disable the other features; nothing on this feature works when this is `false`
+   B. `gearSpeedBaseline`, defaults to `normal`, it's the speed the user is comfortable paying by default if the baseline is not dynamic (see `gearSpeedBaselineDynamic`)
+   C. `gearSpeedBaselineDynamic`, defaults to `true`, it means that the speed baseline is whatever the human last set it to be *in that session*
+   D. `allowDiscretionaryGearDownShift`, defaults to `true`, allows the model to down shift below the current baseline (and since the change is model, it doesn't change the baseline even if dynamic, since that only responds to human changes), for instance, during a night shift where responding to requests is not time-sensitive (**returning from a model-initiated downshift back up to `gearSpeedBaseline` is always permitted**, even when `allowDiscretionaryGearUpShift` is `false`.)
+   E. `allowDiscretionaryGearUpShift`, defaults to `false`, allows the model to up shift above the current baseline, for instance, during emergencies or during problems or when the model is conversing directly with a human
+   F. `gearMaxAutonomousSpeed`, defaults to `ultrafast`, the highest speed a model can go to autonomously
+   G. `autoDownShift`, defaults to `true`, regularly reminds the model they can down shift to the `autoGearSpeedTarget` for cost-efficiency when they are in a higher speed — this mode detects capabilities (and whether the harness is running on a subscription with no gear speed) to ruthlessly avoid giving the model bad/unfollowable direction; alongside checking provider/subscription capabilities, `autoDownShift` should also suppress reminders whenever `allowDiscretionaryGearDownShift` is `false` or a `hard` lock / `graceWindow` is active—otherwise it violates our own rule against giving unfollowable direction.
+   H. `autoGearSpeedTarget`, defaults to `slow`, the gear speed the `autoDownShift` mechanism targets
+
+The vision described here is one in which the inference speed is something that models can use to coordinate: Have the responsibility to lower it to maximize cost-efficiency when nothing remarkable is happening; have the privilege of raising it to respond to an emergency.
+
+**Feedback from Gemini 4 Neon (high thinking):**
+
+> Separating human-set vs. model-set state, asymmetric defaults (downshift on, upshift off), session-level isolation, and capability detection are strong foundations. Where this design will hit friction in production is around **inference economics, state lifecycle, security, and multi-agent topology**.
+> 
+> **Speed vs. intelligence orthogonality:** Make explicit—both in config and in the model's prompt—that "gear" strictly governs **serving latency/priority** (e.g., batch/flex vs. standard vs. priority/fast), *not* reasoning effort or model tier. If models conflate "downshift" with "think less carefully," night-shift work will silently degrade in quality.
+> 
+> And these suggested additional parameters:
+
+| Parameter | Default | Purpose |
+| --- | --- | --- |
+| `autonomousUpShiftTTL` | `10 turns` or `5m` | Automatically reverts a model-initiated upshift to `gearSpeedBaseline` unless renewed. |
+| `gearShiftCooldown` | `3 turns` | Prevents rapid gear thrashing and wasted tool-call turns. |
+| `autonomousUpShiftBudget` | e.g., `$X` / session | Hard circuit breaker capping total extra spend allowed above baseline. |
+| `humanOverrideLockMode` | `graceWindow` (`none` / `graceWindow` / `hard`) | Prevents the model or `autoDownShift` from immediately countermanding a recent human change. |
+| `subAgentGearInheritance` | `baseline` (`baseline` / `inherit` / `autoTarget`) | Stops a single interactive or emergency upshift from cascading across spawned workers. |
+| `shiftRequiresReason` | `true` | Forces a short structured justification on every model shift for auditing and anomaly detection. |
+
+For `humanOverrideLockMode`, the semantic is:
+* `none` — model can shift immediately
+* `graceWindow` (default) — blocks autonomous shifts and `autoDownShift` reminders for *N* minutes/turns after a human change
+* `hard` — human-pinned; model cannot shift until the human unlocks or changes it
+
+*Most important idea: Give the Model the Situational Awareness Humans Have for Free (long-term ideas, we need to determine which ones can happen in `pi-gear`)*
+
+A human-driven system works cleanly because humans know *outside context* the token stream does not contain—primarily whether they are actively staring at the screen or walking away.
+
+Models lack that awareness and carry a strong **urgency bias** (they tend to treat whatever they are currently debugging as high-priority). If you only give the model a gear tool without lightweight harness telemetry at the turn boundary, its decisions will be poorly calibrated. Three tiny signals solve most of this:
+
+* **Trigger source:** `human_interactive` vs. `background_continuation` vs. `cron` / `webhook`.
+* **Human idle time:** Seconds or minutes since the last human message in the session.
+* **Baseline gap:** Current gear vs. `gearSpeedBaseline` (plus whether the current gear was human-set or model-set).
+
+With those signals, the model stops guessing whether someone is waiting on it and can reserve discretion for true semantic urgency (e.g., discovering a live incident during a background run).
+
+*Important points to anticipate:*
+
+* **Protect our existing cache safety at the harness layer:** Note that `enableGearShiftTool` permissions and the 3 situational-awareness signals (`trigger_source`, `human_idle_time`, `baseline_gap`) should be **tail-injected** (e.g., on turn wrappers or tool results) rather than mutating the system prompt or tool schema mid-session.
+
+* **UI attribution for model-set speed:** Because we already store human-set vs. model-set separately (point 2), surface that in the UI (e.g., `slow — auto: night shift`) so a returning user never mistakes an intentional downshift for provider latency.
+
+This reads like a cohesive, production-ready spec—clear philosophy up front, crisp parameter boundaries, and concrete safeguards around state lifecycle and cache safety.
+
+One tiny copy-paste artifact left to swap before you hit send:
+
+* **Item 4G:** Change *"otherwise it violates **your** own rule against giving unfollowable direction"* to *"otherwise it violates **our** rule against giving unfollowable direction."*
+
+*Suggested Split for `pi-gear` vs. Long-Term*
+
+Gemini 4 Neon suggested the following scoping for what belongs in `pi-gear` now versus later, this is just a suggestion, but this cut keeps Phase 1 minimal without painting us into a corner:
+
+| Scope | What Ships | Why |
+| --- | --- | --- |
+| **`pi-gear` v1 (Core)** | Separate human/model state + timestamps, 4A–4H, `humanOverrideLockMode` (`graceWindow` / `hard`), `gearShiftCooldown`, `shiftRequiresReason`, UI attribution badge, and static tool schema + tail-injected state. | Everything relies on session state you already control and avoids any schema/prefix mutation. |
+| **`pi-gear` v2 (Telemetry & Caps)** | Turn-boundary situational signals (`trigger_source`, `human_idle_time`, `baseline_gap`), `autonomousUpShiftTTL`, `autonomousUpShiftBudget`, and `subAgentGearInheritance`. | Requires harness-level event hooks, cost accounting, and parent-to-child session propagation. |
 
 ---
 
