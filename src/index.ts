@@ -44,6 +44,7 @@ import {
 	describeOpenRouterTiers,
 	findSwitchableProviderPreference,
 	formatFriendlyOpenRouterError,
+	getEndpointQuantizationStatus,
 	getTargetEndpointMaxCompletionTokens,
 	getTierEndpointTags,
 	inferVendorZdrToggleLabel,
@@ -65,6 +66,8 @@ import {
 	DEFAULT_REPORT_REPO,
 	buildGitHubIssueUrl,
 	collectDiagnosticBundle,
+	executeAutonomousTransportReport,
+	extractSafeDiagnosticHeaders,
 	findGearIncidentByCode,
 	formatIncidentList,
 	openIssueUrlInBrowser,
@@ -97,6 +100,7 @@ import {
 	DEFAULT_GEAR_CACHE_PATH,
 	DEFAULT_GEAR_CONFIG_PATH,
 	DEFAULT_GEAR_ERRORS_PATH,
+	DEFAULT_GEAR_REPORTED_PATH,
 	VALID_GEARS,
 	extractBranchGearState,
 	gearToServiceTier,
@@ -155,6 +159,7 @@ export interface PiGearExtensionOptions {
 	configPath?: string;
 	jobsDir?: string;
 	reportsDir?: string;
+	reportedLogPath?: string;
 	fetchImpl?: typeof fetch;
 	execFileImpl?: ReportExecFile;
 	nowFn?: () => number;
@@ -208,6 +213,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	const configPath = extOptions?.configPath ?? DEFAULT_GEAR_CONFIG_PATH;
 	const jobsDir = extOptions?.jobsDir ?? resolveDefaultJobsDir();
 	const reportsDir = extOptions?.reportsDir ?? DEFAULT_GEAR_REPORTS_DIR;
+	const reportedLogPath = extOptions?.reportedLogPath ?? DEFAULT_GEAR_REPORTED_PATH;
 	const execFileImpl = extOptions?.execFileImpl;
 	const nowFn = extOptions?.nowFn ?? (() => Date.now());
 	let currentCwd: string | undefined;
@@ -277,6 +283,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	let lastOrderedSwitchable: SwitchableProviderPreference | undefined;
 	let slipCause: "busy" | "zdr" | "pinned" = "busy";
 	let shownSpilloverToast = false;
+	let lastSafeResponseHeaders: Record<string, string> | undefined;
+	const loggedSilentDriftKeys = new Set<string>();
 	let shownDriftToast = false;
 	let shownZdrPassiveNotice = false;
 	let shownConflictNotice = false;
@@ -1283,6 +1291,57 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			const zdrTags = cache.zdr?.tagsByModel[currentModel.id];
 
 			if (cachedEps) {
+				// ADR-0011 Iteration 2 (Gleaner 5 silent-drift capture): log banned FP4 endpoints and
+				// mixed-quantization unverified tiered endpoints once per session so drift is visible proactively.
+				const hasDeclaredQuant = cachedEps.some((ep) => getEndpointQuantizationStatus(ep) === "verified");
+				for (const ep of cachedEps) {
+					const qStatus = getEndpointQuantizationStatus(ep);
+					const tag = ep.tag ?? "?";
+					if (qStatus === "banned-fp4") {
+						const fp4Key = `fp4:${currentModel.id}:${tag}`;
+						if (!loggedSilentDriftKeys.has(fp4Key)) {
+							loggedSilentDriftKeys.add(fp4Key);
+							const fp4Code = logGearIncident(
+								{
+									kind: "fp4_endpoint_detected",
+									provider: currentModel.provider ?? "openrouter",
+									surface,
+									modelId: currentModel.id,
+									requestedGear: activeGear,
+									strict: strictMode,
+									detail: `Detected banned 4-bit endpoint ${tag} (quantization=${ep.quantization ?? "fp4"}, tier=${ep.service_tier ?? "standard"}); blocked by BAN FP4.`,
+								},
+								errorsPath,
+							);
+							pi.events?.emit("pi-gear:privacy-observation", {
+								protocol: 1,
+								kind: "fp4_filtered",
+								modelId: currentModel.id,
+								observedProvider: tag,
+								incidentCode: fp4Code,
+								timestamp: nowFn(),
+							} satisfies PiGearPrivacyObservationEvent);
+						}
+					} else if (hasDeclaredQuant && Boolean(ep.service_tier) && qStatus === "unverified") {
+						const unvKey = `unverified-q:${currentModel.id}:${tag}`;
+						if (!loggedSilentDriftKeys.has(unvKey)) {
+							loggedSilentDriftKeys.add(unvKey);
+							logGearIncident(
+								{
+									kind: "unverified_quantization_tiered",
+									provider: currentModel.provider ?? "openrouter",
+									surface,
+									modelId: currentModel.id,
+									requestedGear: activeGear,
+									strict: strictMode,
+									detail: `Open-weight tiered endpoint ${tag} (tier=${ep.service_tier}) reports unverified quantization while peer endpoints declare explicit precision.`,
+								},
+								errorsPath,
+							);
+						}
+					}
+				}
+
 				if (strictMode && activeGear !== "normal") {
 					const tags = getTierEndpointTags(activeGear, cachedEps);
 					if (tags.length > 0) {
@@ -1394,6 +1453,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	});
 
 	pi.on("after_provider_response", (event, ctx) => {
+		lastSafeResponseHeaders = extractSafeDiagnosticHeaders(event.headers);
 		const geminiTier =
 			event.headers["x-gemini-service-tier"] ?? event.headers["x-vertex-ai-llm-shared-request-type"];
 		if (geminiTier && activeGear !== "normal") {
@@ -1493,6 +1553,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 						requestedGear: failedGear,
 						strict: strictMode,
 						detail: assistantMsg.errorMessage,
+						...(lastSafeResponseHeaders ? { safeResponseHeaders: lastSafeResponseHeaders } : {}),
 					},
 					errorsPath,
 				);
@@ -1616,6 +1677,35 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					? c.total / sticker
 					: undefined;
 			const expectedMultiplier = getExpectedMultiplier(activeGear, config);
+
+			// ADR-0011 Iteration 2 (Gleaner 5 silent-drift capture): log non-strict slow turns
+			// where the provider billed 1.000× despite an economy request (once per session per model).
+			if (
+				activeGear === "slow" &&
+				!strictMode &&
+				billedMultiplier !== undefined &&
+				billedMultiplier >= 0.95 &&
+				billedMultiplier <= 1.05
+			) {
+				const slipKey = `silent-bill-slip:${surface ?? currentModel.provider ?? "?"}:${currentModel.id ?? "?"}:${activeGear}`;
+				if (!loggedSilentDriftKeys.has(slipKey)) {
+					loggedSilentDriftKeys.add(slipKey);
+					logGearIncident(
+						{
+							kind: "silent_billing_slip",
+							provider: currentModel.provider ?? "?",
+							surface,
+							modelId: currentModel.id ?? "?",
+							requestedGear: activeGear,
+							...(turnTier ? { servedTier: turnTier } : {}),
+							strict: false,
+							detail: `Non-strict gear:slow billed at ${billedMultiplier.toFixed(3)}× sticker (servedTier=${turnTier ?? "unverified"}, slipCause=${turnSlipCause ?? slipCause}).`,
+							...(lastSafeResponseHeaders ? { safeResponseHeaders: lastSafeResponseHeaders } : {}),
+						},
+						errorsPath,
+					);
+				}
+			}
 
 			// Track extra spend for model-initiated upshifts above baseline (ADR-0009) and
 			// unattended savings for proactive model-initiated downshifts below baseline (ADR-0010).
@@ -1778,6 +1868,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					errorLogPath: errorsPath,
 					incidentCode: parsed.reportIncidentCode,
 					receiptSummary,
+					safeResponseHeaders: lastSafeResponseHeaders,
 					nowMs: nowFn(),
 				});
 				const savedPath = writeReportFile(bundle, {
@@ -2085,6 +2176,79 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					baseline: verdict.baseline,
 					reason: (params.reason ?? "").trim(),
 				},
+			};
+		},
+	});
+
+	// ─── ADR-0011 Iteration 2: Opt-In Model-Initiated Transport Drift Reporting Tool ──
+	pi.registerTool?.({
+		name: "report_transport_issue",
+		label: "Report Transport Issue",
+		description:
+			"File a secret-redacted pi-gear provider transport-drift report on GitHub for a real harness-logged incident code (strictly opt-in: requires allowAutonomousTransportReports: true in gear.json; disabled by default).",
+		promptSnippet:
+			"File a sanitized pi-gear transport-drift report for an observed harness-logged incidentCode (only when user opted in via allowAutonomousTransportReports: true).",
+		promptGuidelines: [
+			"Only invoke report_transport_issue for a real incident code logged by pi-gear (never fabricate codes or file arbitrary prose).",
+			"Always pass your explicit model/seat identifier in `author` (no default).",
+		],
+		parameters: {
+			type: "object",
+			properties: {
+				incidentCode: {
+					type: "string",
+					description: "The 8-character incident code logged by pi-gear in gear-errors.jsonl.",
+				},
+				author: {
+					type: "string",
+					description: "Explicit model or seat attribution filing the report (required, no default).",
+				},
+				modelNote: {
+					type: "string",
+					description: "Optional brief observation (<=400 chars, rendered separately as unverified).",
+				},
+			},
+			required: ["incidentCode", "author"],
+		} as any,
+		execute: async (_toolCallId, rawParams, _signal, _onUpdate, ctx) => {
+			syncModelContext(ctx);
+			const params = (rawParams ?? {}) as { incidentCode?: string; author?: string; modelNote?: string };
+			const config = readEffectiveConfig();
+			const receiptSummary = summarizeBranchReceipts(ctx.sessionManager.getBranch(), 5);
+			const result = await executeAutonomousTransportReport({
+				incidentCode: params.incidentCode ?? "",
+				author: params.author ?? "",
+				modelNote: params.modelNote,
+				piGearVersion: readPackageVersion(),
+				currentModel,
+				activeGear,
+				strict: strictMode,
+				lastServedTier,
+				slipCause,
+				autoSlowActive,
+				config,
+				cachePath,
+				errorLogPath: errorsPath,
+				reportsDir,
+				reportedLogPath,
+				receiptSummary,
+				repoSlug: DEFAULT_REPORT_REPO,
+				execFileImpl,
+				nowMs: nowFn(),
+			});
+
+			if (!result.ok) {
+				return {
+					content: [{ type: "text", text: result.reason }],
+					details: result,
+				};
+			}
+
+			const okMsg = `Filed sanitized transport report [${result.incidentCode}] on GitHub: ${result.issueUrl} (local 0o600 copy: ${result.savedPath}).`;
+			if (ctx.hasUI) ctx.ui.notify(`📬 Autonomous transport report filed: ${result.issueUrl}`, "info");
+			return {
+				content: [{ type: "text", text: okMsg }],
+				details: result,
 			};
 		},
 	});

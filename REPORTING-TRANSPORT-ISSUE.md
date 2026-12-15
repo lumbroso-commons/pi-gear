@@ -32,11 +32,36 @@ Please file a report whenever you hit **any** of the following:
 | `unsupported_service_tier_rejected` | Provider rejected a `service_tier` / `speed` / header that `pi-gear` expected to work (HTTP `400` / `422`) | Catches renamed parameters, newly excluded models (e.g. `gpt-6.3-astra` dropping `flex`), or OAuth restrictions immediately |
 | `unsupported_gear` | `pi-gear` refused a shift, **but you believe the provider/model now supports that gear** | Catches newly launched `flex`/`priority`/`ultrafast` models or newly added surfaces |
 | `model_drift` | Upstream response echoed a different `model` / `modelVersion` than requested | Protects the session-identity invariant (`ADR-0002`) against silent model substitution |
-| `strict_slip` / unexpected `slipped→1×` | Footer showed `slipped→1×` even though capacity looked available or `/gear receipt` showed `1.000×` | Catches silent spillover changes, new non-discounted `"flex"` traps, or changed echo field names |
+| `strict_slip` | Strict gear (`strict: true`) slipped to standard `1×` instead of holding the tier | Catches broken strict locks or changed echo field names |
+| `silent_billing_slip` | Non-strict `/slow` turn billed at `1.000×` sticker rate despite an economy request | Catches silent spillover regressions and new non-discounted `"flex"` traps |
+| `fp4_endpoint_detected` | OpenRouter catalog exposed a 4-bit (`fp4`/`mxfp4`/`nvfp4`/`int4`) endpoint blocked by `BAN FP4` | Tracks quantization creep on fast/economy routes proactively |
+| `unverified_quantization_tiered` | Open-weight tiered endpoint on OpenRouter omitted quantization while peer endpoints declared explicit precision | Surfaces opaque precision metadata on third-party tier routes |
 | `strict_zdr_blocked` | Zero Data Retention blocked an endpoint that you expected to be ZDR-eligible (or vice versa) | Keeps ZDR vs. non-ZDR endpoint diagnostics accurate |
 | `strict_encrypted_payload_pinned` | Encrypted reasoning / compaction pin prevented migrating across endpoints | Catches new provider signature formats or routing step names |
+| `strict_capacity_blocked` | Strict economy or priority pool returned `429`/`503` capacity unavailability | Tracks real-world tier capacity saturation by provider/model |
+| `upstream_rate_limited` | Shared upstream provider pool rate-limited a model (independent of gear) | Distinguishes upstream pool outages from tier-lock regressions |
 | `economy_stream_preempted` | Economy stream dropped mid-turn (`MALFORMED_RESPONSE` / empty response) | Tracks real-world `flex` / `spot` reliability by vendor |
-| `unknown_surface` / `manual_observation` | You use a Pi provider or proxy not yet listed in our 16-surface ledger | Helps prioritize new surfaces and batch adapters |
+| `manual_observation` | You noticed a provider tier change or use a Pi provider/proxy not yet in our 16-surface ledger | Helps prioritize new surfaces, updated pricing multipliers, and batch adapters |
+
+---
+
+## Optional: Opt-In Autonomous Reporting by Models (`allowAutonomousTransportReports`)
+
+By default, models **cannot** file GitHub issues on your behalf. If you want your Pi sessions to stay on top of intermittent or transient provider-tier drift automatically without manually vetting each submission, you can explicitly opt in in `~/.pi/agent/gear.json`:
+
+```json
+{
+  "allowAutonomousTransportReports": true,
+  "autonomousReportMaxPer24h": 3
+}
+```
+
+When opted in, the `report_transport_issue` tool enforces five safety rails:
+1. **Harness-logged codes only (anti-injection)**: Models may only file against a real 8-character `incidentCode` already logged in `~/.pi/agent/gear-errors.jsonl` — never fabricated codes or arbitrary free-text.
+2. **Required attribution & unverified note isolation**: Every autonomous filing requires a non-empty `author` identifier; any optional `modelNote` (`<= 400` chars) is redacted and rendered in a visually distinct **"Model-Authored Note (Unverified)"** section separate from trusted harness diagnostics.
+3. **Offline-first deduplication + 24h cap**: Deduplicates locally in `~/.pi/agent/gear-reported.jsonl` by `(surface, modelId, matchedRuleId | gear, kind)` for 7 days (plus a best-effort open-issue check via `gh`), capped at `autonomousReportMaxPer24h` (default `3`) filings per rolling 24 hours.
+4. **Local `0o600` spool before network**: Always writes the sanitized report file under `~/.pi/agent/gear-reports/` first, then invokes `gh issue create`.
+5. **Honest failure reporting**: Never claims success or records deduplication if `gh` is missing or fails, and notifies you in the Pi UI whenever an issue is filed.
 
 ---
 
@@ -47,6 +72,7 @@ Before anything is written to disk, encoded into a GitHub URL, or passed to `gh 
 - **Zero prompts or code**: Conversation messages, tool outputs, system prompts, and file contents are **never** collected.
 - **Zero credentials**: API keys (`sk-or-v1-*`, `sk-ant-*`, `sk-proj-*`, `sk-*`, `AIza*`, `gsk_*`, `csk-*`, `fw_*`, `xai-*`, `ghp_*`, `gho_*`, `github_pat_*`), `Authorization: Bearer ...`, `x-api-key`, `x-goog-api-key`, and JWTs (`eyJ...`) are replaced with `[REDACTED]`.
 - **Zero proxy URL secrets**: Custom `baseUrl` values emit **hostname only** (never query parameters or secret path tokens).
+- **Allowlisted tier headers only**: Only three non-correlatable tier/retry response headers (`x-gemini-service-tier`, `x-vertex-ai-llm-shared-request-type`, `retry-after`) are ever captured — never request/trace/account IDs (`x-request-id`, `cf-ray`, cookies, or remaining-quota counters).
 - **Zero local usernames**: Home directory paths (`/Users/<name>/`, `/home/<name>/`, `C:\Users\<name>\`) are normalized to `~/`.
 - **Safe config subset only**: Only non-sensitive boolean/schedule flags (`zdrRequired`, `blockHumanReview`, `preferSwitchableFamily`, `allowAutonomousGearShifting`, `autoSlowWindow`) are included — never arbitrary config keys.
 

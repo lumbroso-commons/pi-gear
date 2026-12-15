@@ -201,6 +201,9 @@ export function logGearIncident(
 		...(incident.servedTier ? { servedTier: incident.servedTier } : {}),
 		strict: incident.strict,
 		detail: incident.detail,
+		...(incident.safeResponseHeaders && Object.keys(incident.safeResponseHeaders).length > 0
+			? { safeResponseHeaders: incident.safeResponseHeaders }
+			: {}),
 	};
 	try {
 		mkdirSync(dirname(errorLogPath), { recursive: true });

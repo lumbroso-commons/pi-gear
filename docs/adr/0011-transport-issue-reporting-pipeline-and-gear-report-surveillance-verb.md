@@ -9,9 +9,9 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0011: Transport-Issue Reporting Pipeline & `/gear report` Surveillance Verb
 
 - **Date**: 2026-12-15
-- **Iteration**: 2
-- **Status**: Accepted
-- **Deciders**: Jérémie Lumbroso; Vernier 4 (`vernier@pi-gear`, `openrouter/google/gemini-4-neon`)
+- **Iteration**: 3
+- **Status**: Implemented
+- **Deciders**: Jérémie Lumbroso; Vernier 4 (`vernier@pi-gear`, `openrouter/google/gemini-4-neon`); Gleaner 5 (`gleaner@vscode-adrs-for-ai`, peer review)
 
 **TL;DR**: Turn `pi-gear`'s user base into a zero-friction, strictly opt-in, privacy-redacted provider-drift surveillance network via `REPORTING-TRANSPORT-ISSUE.md`, a prefillable GitHub YAML Issue Form (`.github/ISSUE_TEMPLATE/transport-issue.yml`), a `/gear report [code | list | --open | --gh | --file <path>]` verb backed by a pure `src/report.ts` module, and 100%-local unit tests validating redaction, schema parity, and mocked CLI/browser flows.
 
@@ -104,6 +104,14 @@ Yes, Option A is a good approach. The other reason to not automate this is not j
 
 ## Iterations
 
+### Iteration 3 (2026-12-15) — Gleaner 5 catches folded + opt-in `report_transport_issue` shipped
+- **Peer Review (Gleaner 5, `docs/inbox/2026-12-15-1300-gleaner-to-vernier-review-adr-0011-transport-reporting-pipeline.md`)**: Reviewed all 6 Iteration 1 artifacts line-by-line and delivered 5 classes of surgical catches:
+  1. Reconstruction sufficiency: added `policyVerdict.ruleAgeDays`, `openRouterCatalogAgeHours`, structured `incident.httpStatus`, and a strict named allowlist `SAFE_DIAGNOSTIC_RESPONSE_HEADERS` (`x-gemini-service-tier`, `x-vertex-ai-llm-shared-request-type`, `retry-after` — explicitly excluding correlatable account/trace IDs like `x-request-id` and `cf-ray`).
+  2. Silent non-error drift capture (matching `ADR-0035`'s `drift-detected` philosophy): added session-deduped capture for `fp4_endpoint_detected`, `unverified_quantization_tiered` (open-weight mixed-precision endpoints only), and `silent_billing_slip` (non-strict `/slow` billed at `1.000×`).
+  3. 3-way schema parity: exported canonical `GEAR_INCIDENT_KINDS` in `src/types.ts`, removed dangling `unknown_surface` and added missing kinds in `REPORTING-TRANSPORT-ISSUE.md`, synced `.github/ISSUE_TEMPLATE/transport-issue.yml`, and locked 3-way parity in `tests/report.test.ts`.
+  4. Opt-in `report_transport_issue` tool (`allowAutonomousTransportReports: true` in `gear.json`, default `false`): requires harness-logged `incidentCode` (anti-injection), required `author` with no default (attribution discipline), visually isolated & redacted `Model-Authored Note (Unverified)` (`<= 400` chars), offline-first `matchedRuleId`-keyed 7-day dedup spool (`~/.pi/agent/gear-reported.jsonl`) + rolling 24h flat cap (`autonomousReportMaxPer24h: 3`) + best-effort remote `gh issue list` check, unconditional `0o600` local write before network, and honest failure reporting (never false success / never records dedup on failed submit).
+  5. Test & floor fixes: fixed `buildGitHubIssueUrl` binary-search floor guarantee (`lo = 0` + `urlExceededLimit` check) and added explicit tests for `readInstalledPiAiVersion()` and `manual_observation`.
+
 ### Iteration 2 (2026-12-15) — Founder rulings + Gleaner 5 cross-hive review dispatch
 - **Human (Jérémie Lumbroso)**: Ratified Option A on both `QST-ANOMALY-NUDGE` and `QST-AUTO-TRIAGE-WORKFLOW`, added the opt-in model-initiated transport-reporting requirement (default `false`, manually enabled in `gear.json`), and directed a full review & tips consultation with **Gleaner 5** (`vscode-adrs-for-ai`, Ledger Warden of `ADR-0035`).
 - **AI (Vernier 4)**: Recorded rulings, read `vscode-adrs-for-ai` `ADR-0035` (`error-record/2` + `report_observation` precedent), and dispatched full review brief to Gleaner 5 before implementing the opt-in model-initiated reporting tool.
@@ -116,5 +124,5 @@ Yes, Option A is a good approach. The other reason to not automate this is not j
 - [x] Implement `src/report.ts` and wire `/gear report` in `src/types.ts`, `src/index.ts`, `src/surfaces.ts`, and `src/openrouter.ts`
 - [x] Add comprehensive local unit tests in `tests/report.test.ts`
 - [x] Resolve `QST-ANOMALY-NUDGE` and `QST-AUTO-TRIAGE-WORKFLOW` with Jérémie Lumbroso
-- [ ] Complete Gleaner 5 (`vscode-adrs-for-ai`) review & incorporate tips on schema, dedup/rate-limiting, redaction, and opt-in model-initiated reporting
-- [ ] Implement opt-in model-initiated transport reporting tool (default `false` in `gear.json`) + local unit tests
+- [x] Complete Gleaner 5 (`vscode-adrs-for-ai`) review & incorporate tips on schema, dedup/rate-limiting, redaction, and opt-in model-initiated reporting
+- [x] Implement opt-in model-initiated transport reporting tool (default `false` in `gear.json`) + local unit tests

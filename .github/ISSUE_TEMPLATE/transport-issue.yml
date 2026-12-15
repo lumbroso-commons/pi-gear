@@ -26,6 +26,9 @@ body:
         - strict_capacity_blocked
         - economy_stream_preempted
         - upstream_rate_limited
+        - silent_billing_slip
+        - fp4_endpoint_detected
+        - unverified_quantization_tiered
         - manual_observation
     validations:
       required: true

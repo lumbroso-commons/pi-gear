@@ -248,6 +248,12 @@ export interface GearConfigFile {
 	earnedCreditMinIdleSeconds?: number;
 	/** Sub-agent inheritance policy via pi-agents:hooks:discover (default "baseline"). */
 	subAgentGearInheritance?: "baseline" | "inherit" | "autoTarget";
+
+	// ─── ADR-0011 Opt-In Autonomous Transport Drift Reporting ────────────────
+	/** Default false: when explicitly set to true, allows models to file sanitized GitHub transport reports via `report_transport_issue`. */
+	allowAutonomousTransportReports?: boolean;
+	/** Rolling 24-hour cap on autonomous model-initiated reports (default 3). */
+	autonomousReportMaxPer24h?: number;
 }
 
 export interface GearStateEntry {
@@ -327,19 +333,27 @@ export interface GearCacheFile {
 	>;
 }
 
+export const GEAR_INCIDENT_KINDS = [
+	"unsupported_gear",
+	"unsupported_service_tier_rejected",
+	"upstream_rate_limited",
+	"strict_slip",
+	"strict_zdr_blocked",
+	"strict_encrypted_payload_pinned",
+	"strict_capacity_blocked",
+	"economy_stream_preempted",
+	"model_drift",
+	"silent_billing_slip",
+	"fp4_endpoint_detected",
+	"unverified_quantization_tiered",
+] as const;
+
+export type GearIncidentKind = (typeof GEAR_INCIDENT_KINDS)[number];
+
 export interface GearIncidentRecord {
 	ts: string;
 	code: string;
-	kind:
-		| "unsupported_gear"
-		| "unsupported_service_tier_rejected"
-		| "upstream_rate_limited"
-		| "strict_slip"
-		| "strict_zdr_blocked"
-		| "strict_encrypted_payload_pinned"
-		| "strict_capacity_blocked"
-		| "economy_stream_preempted"
-		| "model_drift";
+	kind: GearIncidentKind;
 	provider: string;
 	surface?: SurfaceId;
 	modelId: string;
@@ -347,6 +361,7 @@ export interface GearIncidentRecord {
 	servedTier?: string;
 	strict: boolean;
 	detail: string;
+	safeResponseHeaders?: Record<string, string>;
 }
 
 export interface ModelRef {
@@ -375,6 +390,7 @@ export const ALLOWED_NON_FP4_QUANTIZATIONS = ["int8", "fp6", "fp8", "mxfp8", "fp
 
 export const DEFAULT_GEAR_CACHE_PATH = join(homedir(), ".pi", "agent", "gear-cache.json");
 export const DEFAULT_GEAR_ERRORS_PATH = join(homedir(), ".pi", "agent", "gear-errors.jsonl");
+export const DEFAULT_GEAR_REPORTED_PATH = join(homedir(), ".pi", "agent", "gear-reported.jsonl");
 export const DEFAULT_GEAR_CONFIG_PATH = join(homedir(), ".pi", "agent", "gear.json");
 
 const GEAR_ALIASES: Record<string, GearMode> = {

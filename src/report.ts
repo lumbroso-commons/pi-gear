@@ -11,7 +11,9 @@ import { assessStaticGearCapability, findSurfaceGearPolicy, resolveSurfaceId } f
 import {
 	DEFAULT_GEAR_CACHE_PATH,
 	DEFAULT_GEAR_ERRORS_PATH,
+	DEFAULT_GEAR_REPORTED_PATH,
 	type GearConfigFile,
+	type GearIncidentKind,
 	type GearIncidentRecord,
 	type GearMode,
 	type ModelRef,
@@ -25,8 +27,22 @@ export const TRANSPORT_ISSUE_TEMPLATE = "transport-issue.yml";
 export const REPORT_SCHEMA_VERSION = "pi-gear-report/v1";
 export const MAX_GITHUB_URL_LENGTH = 7200;
 export const DEFAULT_GEAR_REPORTS_DIR = join(homedir(), ".pi", "agent", "gear-reports");
+export const DEFAULT_AUTONOMOUS_REPORT_MAX_PER_24H = 3;
+export const AUTONOMOUS_REPORT_DEDUP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+export const MAX_MODEL_NOTE_CHARS = 400;
 
-export type ReportIncidentKind = GearIncidentRecord["kind"] | "manual_observation";
+/**
+ * Strict named allowlist of tier/capability response headers safe to include in public reports.
+ * Deliberately excludes correlatable account/trace identifiers (`x-request-id`, `cf-ray`,
+ * `x-ratelimit-remaining-*`, cookies, auth headers) per ADR-0011 Iteration 2 review.
+ */
+export const SAFE_DIAGNOSTIC_RESPONSE_HEADERS = new Set([
+	"x-gemini-service-tier",
+	"x-vertex-ai-llm-shared-request-type",
+	"retry-after",
+]);
+
+export type ReportIncidentKind = GearIncidentKind | "manual_observation";
 
 export type ReportExecFile = (file: string, args: string[]) => Promise<{ stdout: string; stderr: string }>;
 
@@ -41,6 +57,7 @@ export interface GearReportSafeConfig {
 	preferSwitchableFamily?: boolean;
 	allowCrossEndpointMigrate?: boolean;
 	allowAutonomousGearShifting?: boolean;
+	allowAutonomousTransportReports?: boolean;
 	autoSlowWindow?: string;
 }
 
@@ -74,6 +91,7 @@ export interface GearReportBundle {
 		source: string;
 		matchedRuleId?: string;
 		matchedRuleLastVerified?: string;
+		ruleAgeDays?: number;
 		effectiveWireKind?: string;
 		sourceDocUrl?: string;
 		supportedGears: GearMode[];
@@ -86,17 +104,20 @@ export interface GearReportBundle {
 		requestedGear: GearMode;
 		servedTier?: string;
 		strict: boolean;
+		httpStatus?: number;
+		safeResponseHeaders?: Record<string, string>;
 		detail: string;
 	};
 	recentIncidents: Array<{
 		code: string;
 		ts: string;
-		kind: GearIncidentRecord["kind"];
+		kind: GearIncidentKind;
 		surface?: string;
 		modelId: string;
 		requestedGear: GearMode;
 		servedTier?: string;
 	}>;
+	openRouterCatalogAgeHours?: number;
 	openRouterCatalog?: Array<{
 		tag: string;
 		tier: string;
@@ -110,6 +131,22 @@ export interface GearReportBundle {
 		slippedTurns: number;
 		billedToStickerRatio?: number;
 	};
+	modelAttribution?: {
+		author: string;
+		note?: string;
+	};
+}
+
+export interface ReportedLedgerRecord {
+	ts: string;
+	signature: string;
+	incidentCode: string;
+	kind: ReportIncidentKind;
+	surface: string;
+	modelId: string;
+	author: string;
+	issueUrl: string;
+	localReportPath: string;
 }
 
 /**
@@ -137,6 +174,28 @@ export function sanitizeReportText(raw: string): string {
 	out = out.replace(/\/home\/[^/\s"'`<>]+/g, "~");
 	out = out.replace(/[A-Za-z]:\\Users\\[^\\\s"'`<>]+/g, "~");
 	return out;
+}
+
+export function extractSafeDiagnosticHeaders(
+	headers: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+	if (!headers || typeof headers !== "object") return undefined;
+	const safe: Record<string, string> = {};
+	for (const [k, v] of Object.entries(headers)) {
+		const lower = k.trim().toLowerCase();
+		if (!SAFE_DIAGNOSTIC_RESPONSE_HEADERS.has(lower)) continue;
+		if (typeof v !== "string" || !v.trim()) continue;
+		safe[lower] = sanitizeReportText(v.trim()).slice(0, 128);
+	}
+	return Object.keys(safe).length > 0 ? safe : undefined;
+}
+
+export function extractHttpStatusFromDetail(detail: string | undefined): number | undefined {
+	if (!detail) return undefined;
+	const match = detail.match(/(?:^|\b(?:http|status|code)\s*[:=]?\s*|\b)([45]\d{2})(?:\b|:)/i);
+	if (!match) return undefined;
+	const n = Number(match[1]);
+	return Number.isInteger(n) && n >= 400 && n <= 599 ? n : undefined;
 }
 
 export function extractSafeBaseUrlHost(baseUrl: string | undefined): string | undefined {
@@ -192,10 +251,11 @@ export function readGearIncidents(
 				typeof parsed.modelId === "string" &&
 				typeof parsed.requestedGear === "string"
 			) {
+				const safeHeaders = extractSafeDiagnosticHeaders(parsed.safeResponseHeaders);
 				records.push({
 					ts: typeof parsed.ts === "string" ? parsed.ts : "",
 					code: parsed.code,
-					kind: parsed.kind as GearIncidentRecord["kind"],
+					kind: parsed.kind as GearIncidentKind,
 					provider: parsed.provider,
 					...(parsed.surface ? { surface: parsed.surface } : {}),
 					modelId: parsed.modelId,
@@ -203,6 +263,7 @@ export function readGearIncidents(
 					...(parsed.servedTier ? { servedTier: parsed.servedTier } : {}),
 					strict: Boolean(parsed.strict),
 					detail: typeof parsed.detail === "string" ? parsed.detail : "",
+					...(safeHeaders ? { safeResponseHeaders: safeHeaders } : {}),
 				});
 			}
 		} catch {
@@ -252,13 +313,16 @@ export interface CollectDiagnosticBundleInput {
 	errorLogPath?: string;
 	incidentCode?: string;
 	receiptSummary?: BranchReceiptSummary;
+	safeResponseHeaders?: Record<string, string>;
+	modelAttribution?: { author: string; note?: string };
 	nowMs?: number;
 }
 
 export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): GearReportBundle {
 	const errorLogPath = input.errorLogPath ?? DEFAULT_GEAR_ERRORS_PATH;
 	const cachePath = input.cachePath ?? DEFAULT_GEAR_CACHE_PATH;
-	const nowIso = new Date(input.nowMs ?? Date.now()).toISOString();
+	const nowMs = input.nowMs ?? Date.now();
+	const nowIso = new Date(nowMs).toISOString();
 
 	const allRecent = readGearIncidents(errorLogPath, 10);
 	const matchedIncident = input.incidentCode
@@ -278,14 +342,27 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 		config: input.config,
 		isUsingOAuth: input.currentModel.isUsingOAuth,
 		cachePath,
-		nowMs: input.nowMs,
+		nowMs,
 	});
 	const policy = findSurfaceGearPolicy(resolvedSurface, effectiveGear);
 
+	let ruleAgeDays: number | undefined;
+	if (assessment.matchedRule?.lastVerified) {
+		const verifiedMs = Date.parse(`${assessment.matchedRule.lastVerified}T00:00:00Z`);
+		if (Number.isFinite(verifiedMs)) {
+			ruleAgeDays = Math.max(0, Math.floor((nowMs - verifiedMs) / (24 * 60 * 60 * 1000)));
+		}
+	}
+
 	let openRouterCatalog: GearReportBundle["openRouterCatalog"];
+	let openRouterCatalogAgeHours: number | undefined;
 	if (resolvedSurface === "openrouter" && effectiveModelId && effectiveModelId !== "unknown") {
 		const cache = readGearCache(cachePath);
-		const eps = cache.models[effectiveModelId]?.endpoints;
+		const modelCache = cache.models[effectiveModelId];
+		const eps = modelCache?.endpoints;
+		if (modelCache && typeof modelCache.fetchedAt === "number" && Number.isFinite(modelCache.fetchedAt)) {
+			openRouterCatalogAgeHours = Number(Math.max(0, (nowMs - modelCache.fetchedAt) / (60 * 60 * 1000)).toFixed(2));
+		}
 		const zdrSet = cache.zdr?.tagsByModel[effectiveModelId]
 			? new Set(cache.zdr.tagsByModel[effectiveModelId])
 			: undefined;
@@ -316,10 +393,21 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 		...(cfg.allowAutonomousGearShifting !== undefined
 			? { allowAutonomousGearShifting: Boolean(cfg.allowAutonomousGearShifting) }
 			: {}),
+		...(cfg.allowAutonomousTransportReports !== undefined
+			? { allowAutonomousTransportReports: Boolean(cfg.allowAutonomousTransportReports) }
+			: {}),
 		...(typeof cfg.autoSlowWindow === "string" && cfg.autoSlowWindow
 			? { autoSlowWindow: sanitizeReportText(cfg.autoSlowWindow) }
 			: {}),
 	};
+
+	const safeHeaders = extractSafeDiagnosticHeaders(
+		matchedIncident?.safeResponseHeaders ?? input.safeResponseHeaders,
+	);
+	const detailText = matchedIncident
+		? sanitizeReportText(matchedIncident.detail).slice(0, 1200)
+		: "Manual transport / provider service-tier observation filed via /gear report.";
+	const httpStatus = matchedIncident ? extractHttpStatusFromDetail(matchedIncident.detail) : undefined;
 
 	const incident: GearReportBundle["incident"] = matchedIncident
 		? {
@@ -329,7 +417,9 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 				requestedGear: matchedIncident.requestedGear,
 				...(matchedIncident.servedTier ? { servedTier: matchedIncident.servedTier } : {}),
 				strict: matchedIncident.strict,
-				detail: sanitizeReportText(matchedIncident.detail).slice(0, 1200),
+				...(httpStatus !== undefined ? { httpStatus } : {}),
+				...(safeHeaders ? { safeResponseHeaders: safeHeaders } : {}),
+				detail: detailText,
 			}
 		: {
 				code: input.incidentCode ? input.incidentCode.trim().toUpperCase() : generateIncidentCode(),
@@ -338,7 +428,8 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 				requestedGear: input.activeGear,
 				...(input.lastServedTier ? { servedTier: input.lastServedTier } : {}),
 				strict: input.strict,
-				detail: "Manual transport / provider service-tier observation filed via /gear report.",
+				...(safeHeaders ? { safeResponseHeaders: safeHeaders } : {}),
+				detail: detailText,
 			};
 
 	const receiptSummary =
@@ -358,6 +449,17 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 						: {}),
 				}
 			: undefined;
+
+	const modelAttribution = input.modelAttribution?.author?.trim()
+		? {
+				author: sanitizeReportText(input.modelAttribution.author.trim()).slice(0, 120),
+				...(input.modelAttribution.note?.trim()
+					? {
+							note: sanitizeReportText(input.modelAttribution.note.trim()).slice(0, MAX_MODEL_NOTE_CHARS),
+						}
+					: {}),
+			}
+		: undefined;
 
 	return {
 		schema: REPORT_SCHEMA_VERSION,
@@ -393,6 +495,7 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 			...(assessment.matchedRule?.lastVerified
 				? { matchedRuleLastVerified: assessment.matchedRule.lastVerified }
 				: {}),
+			...(ruleAgeDays !== undefined ? { ruleAgeDays } : {}),
 			...(assessment.effectiveWire?.kind ? { effectiveWireKind: assessment.effectiveWire.kind } : {}),
 			...(policy?.sourceDocUrl ? { sourceDocUrl: policy.sourceDocUrl } : {}),
 			supportedGears: assessment.supportedGears,
@@ -408,8 +511,10 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 			requestedGear: r.requestedGear,
 			...(r.servedTier ? { servedTier: r.servedTier } : {}),
 		})),
+		...(openRouterCatalogAgeHours !== undefined ? { openRouterCatalogAgeHours } : {}),
 		...(openRouterCatalog ? { openRouterCatalog } : {}),
 		...(receiptSummary ? { receiptSummary } : {}),
+		...(modelAttribution ? { modelAttribution } : {}),
 	};
 }
 
@@ -424,24 +529,52 @@ export function formatReportTitle(bundle: GearReportBundle): string {
 
 export function formatReportMarkdown(bundle: GearReportBundle): string {
 	const env = bundle.environment;
+	const ruleAgePart =
+		bundle.policyVerdict.ruleAgeDays !== undefined ? `, age: ${bundle.policyVerdict.ruleAgeDays}d` : "";
+	const httpPart = bundle.incident.httpStatus !== undefined ? ` · HTTP ${bundle.incident.httpStatus}` : "";
 	const lines: string[] = [
 		`### Transport Diagnostic Summary (\`${bundle.incident.code}\`)`,
 		"",
-		`- **Incident Kind**: \`${bundle.incident.kind}\` (${bundle.incident.ts})`,
+		`- **Incident Kind**: \`${bundle.incident.kind}\` (${bundle.incident.ts})${httpPart}`,
 		`- **Target**: \`${bundle.target.provider}/${bundle.target.modelId}\` (surface: \`${bundle.target.surface}\`${bundle.target.api ? `, api: \`${bundle.target.api}\`` : ""}${bundle.target.baseUrlHost ? `, host: \`${bundle.target.baseUrlHost}\`` : ""}, oauth: \`${bundle.target.isUsingOAuth}\`)`,
 		`- **Gear State**: \`${bundle.incident.requestedGear}\` (strict: \`${bundle.incident.strict}\`, served: \`${bundle.incident.servedTier ?? bundle.gearState.lastServedTier ?? "unverified"}\`)`,
-		`- **Policy Verdict**: \`${bundle.policyVerdict.support}\` via \`${bundle.policyVerdict.source}\`${bundle.policyVerdict.matchedRuleId ? ` (rule \`${bundle.policyVerdict.matchedRuleId}\`, verified \`${bundle.policyVerdict.matchedRuleLastVerified ?? "?"}\`)` : ""}`,
+		`- **Policy Verdict**: \`${bundle.policyVerdict.support}\` via \`${bundle.policyVerdict.source}\`${bundle.policyVerdict.matchedRuleId ? ` (rule \`${bundle.policyVerdict.matchedRuleId}\`, verified \`${bundle.policyVerdict.matchedRuleLastVerified ?? "?"}\`${ruleAgePart})` : ""}`,
 		`- **Runtime**: \`pi-gear ${env.piGearVersion}\` · \`pi-ai ${env.piAiVersion}\` · \`node ${env.nodeVersion}\` · \`${env.platform}/${env.arch}\``,
+	];
+
+	if (bundle.incident.safeResponseHeaders && Object.keys(bundle.incident.safeResponseHeaders).length > 0) {
+		const hdrPairs = Object.entries(bundle.incident.safeResponseHeaders)
+			.map(([k, v]) => `\`${k}: ${v}\``)
+			.join(" · ");
+		lines.push(`- **Allowlisted Tier Headers**: ${hdrPairs}`);
+	}
+
+	lines.push(
 		"",
 		`### Sanitized Incident Detail`,
 		"",
 		"```text",
 		sanitizeReportText(bundle.incident.detail || "(none)"),
 		"```",
-	];
+	);
+
+	if (bundle.modelAttribution) {
+		lines.push(
+			"",
+			`### Model-Authored Note (Unverified · Autonomous Opt-In)`,
+			"",
+			`- **Attributed Author**: \`${bundle.modelAttribution.author}\``,
+			`- **Trust Boundary**: Prose below is model-authored and unverified; structured diagnostics above come directly from harness logs.`,
+		);
+		if (bundle.modelAttribution.note) {
+			lines.push("", `> ${sanitizeReportText(bundle.modelAttribution.note).replace(/\r?\n/g, "\n> ")}`);
+		}
+	}
 
 	if (bundle.openRouterCatalog && bundle.openRouterCatalog.length > 0) {
-		lines.push("", "### Cached OpenRouter Endpoints (Public Catalog)", "");
+		const ageLabel =
+			bundle.openRouterCatalogAgeHours !== undefined ? ` · cache age: ${bundle.openRouterCatalogAgeHours}h` : "";
+		lines.push("", `### Cached OpenRouter Endpoints (Public Catalog${ageLabel})`, "");
 		for (const ep of bundle.openRouterCatalog) {
 			lines.push(
 				`- \`${ep.tag}\` [tier: ${ep.tier}] [${ep.zdr}] [q: ${ep.quantization}]${ep.maxOut ? ` [maxOut: ${ep.maxOut}]` : ""}`,
@@ -488,8 +621,9 @@ export function parseReportBundleFromMarkdown(markdown: string): GearReportBundl
 export function buildGitHubIssueUrl(
 	bundle: GearReportBundle,
 	repoSlug = DEFAULT_REPORT_REPO,
-	options?: { savedFilePath?: string },
-): { url: string; truncated: boolean } {
+	options?: { savedFilePath?: string; maxLength?: number },
+): { url: string; truncated: boolean; urlExceededLimit?: boolean } {
+	const limit = options?.maxLength ?? MAX_GITHUB_URL_LENGTH;
 	const base = `https://github.com/${repoSlug}/issues/new`;
 	const env = bundle.environment;
 	const gearStateStr = `gear=${bundle.incident.requestedGear} strict=${bundle.incident.strict} served=${bundle.incident.servedTier ?? bundle.gearState.lastServedTier ?? "unverified"} oauth=${bundle.target.isUsingOAuth}`;
@@ -507,26 +641,39 @@ export function buildGitHubIssueUrl(
 		params.set("gear_state", gearStateStr);
 		params.set("pi_gear_version", versionStr);
 		params.set("incident_code", bundle.incident.code);
-		params.set("diagnostics", diagnosticsText);
+		if (diagnosticsText) {
+			params.set("diagnostics", diagnosticsText);
+		}
 		return `${base}?${params.toString()}`;
 	};
 
 	const fullUrl = makeUrl(fullMarkdown);
-	if (fullUrl.length <= MAX_GITHUB_URL_LENGTH) {
+	if (fullUrl.length <= limit) {
 		return { url: fullUrl, truncated: false };
 	}
 
-	// Binary search a safe diagnostics length so the final encoded URL stays strictly <= MAX_GITHUB_URL_LENGTH
 	const suffix = options?.savedFilePath
 		? `\n\n[Truncated for URL length — full sanitized report saved at ${sanitizeReportText(options.savedFilePath)}]`
 		: "\n\n[Truncated for URL length — paste full report from ~/.pi/agent/gear-reports/]";
-	let lo = 200;
+
+	// Verify the zero-body floor before binary searching (ADR-0011 Gleaner catch)
+	const suffixOnlyUrl = makeUrl(suffix.trim());
+	if (suffixOnlyUrl.length > limit) {
+		const minimalUrl = makeUrl("");
+		return {
+			url: minimalUrl,
+			truncated: true,
+			...(minimalUrl.length > limit ? { urlExceededLimit: true } : {}),
+		};
+	}
+
+	let lo = 0;
 	let hi = fullMarkdown.length;
-	let best = makeUrl(fullMarkdown.slice(0, lo) + suffix);
+	let best = suffixOnlyUrl;
 	while (lo <= hi) {
 		const mid = Math.floor((lo + hi) / 2);
 		const candidate = makeUrl(fullMarkdown.slice(0, mid) + suffix);
-		if (candidate.length <= MAX_GITHUB_URL_LENGTH) {
+		if (candidate.length <= limit) {
 			best = candidate;
 			lo = mid + 1;
 		} else {
@@ -623,4 +770,298 @@ export async function submitReportViaGhCli(
 			reason: detail.trim() || "gh issue create failed",
 		};
 	}
+}
+
+// ─── ADR-0011 Iteration 2: Opt-In Model-Initiated Transport Reporting ────────
+
+/**
+ * Compute offline-first deduplication signature.
+ * Prefers `matchedRuleId` over raw `requestedGear` when available so two gears hitting the same
+ * underlying rule drift collapse to one signature (Gleaner 5 review catch).
+ */
+export function computeIncidentSignature(bundle: GearReportBundle): string {
+	const surface = bundle.target.surface !== "unknown" ? bundle.target.surface : bundle.target.provider;
+	const ruleOrGear = bundle.policyVerdict.matchedRuleId ?? bundle.incident.requestedGear;
+	return `${surface}:${bundle.target.modelId}:${ruleOrGear}:${bundle.incident.kind}`.toLowerCase();
+}
+
+export function readReportedLedger(reportedLogPath = DEFAULT_GEAR_REPORTED_PATH): ReportedLedgerRecord[] {
+	if (!existsSync(reportedLogPath)) return [];
+	let raw: string;
+	try {
+		raw = readFileSync(reportedLogPath, "utf8");
+	} catch {
+		return [];
+	}
+	const out: ReportedLedgerRecord[] = [];
+	for (const line of raw.split(/\r?\n/)) {
+		const trimmed = line.trim();
+		if (!trimmed) continue;
+		try {
+			const parsed = JSON.parse(trimmed) as Partial<ReportedLedgerRecord>;
+			if (parsed && typeof parsed.signature === "string" && typeof parsed.ts === "string") {
+				out.push(parsed as ReportedLedgerRecord);
+			}
+		} catch {
+			// Skip malformed lines
+		}
+	}
+	return out;
+}
+
+export function appendReportedLedger(
+	record: ReportedLedgerRecord,
+	reportedLogPath = DEFAULT_GEAR_REPORTED_PATH,
+): void {
+	try {
+		mkdirSync(dirname(reportedLogPath), { recursive: true });
+		writeFileSync(reportedLogPath, `${JSON.stringify(record)}\n`, { encoding: "utf8", flag: "a", mode: 0o600 });
+	} catch {
+		// Failure-soft ledger write
+	}
+}
+
+export async function checkOpenGitHubDuplicateBestEffort(
+	bundle: GearReportBundle,
+	options?: { repoSlug?: string; execFileImpl?: ReportExecFile },
+): Promise<{ duplicateUrl?: string }> {
+	const execFn = options?.execFileImpl ?? defaultExecFile;
+	const repoSlug = options?.repoSlug ?? DEFAULT_REPORT_REPO;
+	const surface = bundle.target.surface !== "unknown" ? bundle.target.surface : bundle.target.provider;
+	const query = `${surface}/${bundle.target.modelId} ${bundle.incident.kind} in:title`;
+	try {
+		const res = await execFn("gh", [
+			"issue",
+			"list",
+			"--repo",
+			repoSlug,
+			"--state",
+			"open",
+			"--label",
+			"transport-issue",
+			"--search",
+			query,
+			"--json",
+			"url,title",
+			"--limit",
+			"3",
+		]);
+		const items = JSON.parse(res.stdout || "[]") as Array<{ url?: string; title?: string }>;
+		if (Array.isArray(items) && items.length > 0 && typeof items[0]?.url === "string") {
+			return { duplicateUrl: items[0].url };
+		}
+	} catch {
+		// Secondary best-effort check only; local spool is the primary gate.
+	}
+	return {};
+}
+
+export type AutonomousReportOutcome =
+	| {
+			ok: true;
+			issueUrl: string;
+			savedPath: string;
+			incidentCode: string;
+			signature: string;
+	  }
+	| {
+			ok: false;
+			code:
+				| "disabled_by_default"
+				| "missing_author"
+				| "unknown_incident_code"
+				| "deduplicated_local"
+				| "deduplicated_remote"
+				| "rate_limited_24h"
+				| "gh_missing"
+				| "gh_error";
+			reason: string;
+			savedPath?: string;
+			existingIssueUrl?: string;
+			prefilledUrl?: string;
+	  };
+
+export async function executeAutonomousTransportReport(input: {
+	incidentCode: string;
+	author: string;
+	modelNote?: string;
+	piGearVersion: string;
+	currentModel: ModelRef;
+	activeGear: GearMode;
+	strict: boolean;
+	lastServedTier?: string;
+	slipCause?: string;
+	autoSlowActive?: boolean;
+	config?: GearConfigFile;
+	cachePath?: string;
+	errorLogPath?: string;
+	reportsDir?: string;
+	reportedLogPath?: string;
+	receiptSummary?: BranchReceiptSummary;
+	repoSlug?: string;
+	execFileImpl?: ReportExecFile;
+	nowMs?: number;
+}): Promise<AutonomousReportOutcome> {
+	const nowMs = input.nowMs ?? Date.now();
+	const cfg = input.config ?? {};
+	const errorLogPath = input.errorLogPath ?? DEFAULT_GEAR_ERRORS_PATH;
+	const reportedLogPath = input.reportedLogPath ?? DEFAULT_GEAR_REPORTED_PATH;
+	const repoSlug = input.repoSlug ?? DEFAULT_REPORT_REPO;
+
+	// 1. Strict opt-in authorization gate (default false)
+	if (cfg.allowAutonomousTransportReports !== true) {
+		return {
+			ok: false,
+			code: "disabled_by_default",
+			reason:
+				'Autonomous transport reporting is OFF by default. To authorize models to file sanitized reports on your behalf, add `"allowAutonomousTransportReports": true` to ~/.pi/agent/gear.json — or run `/gear report <CODE> --open` manually.',
+		};
+	}
+
+	// 2. Write-tool attribution discipline: explicit author required, no silent default
+	const author = (input.author ?? "").trim();
+	if (!author) {
+		return {
+			ok: false,
+			code: "missing_author",
+			reason: "Refused: explicit non-empty `author` attribution (model/seat identifier) is required.",
+		};
+	}
+
+	// 3. Prompt-injection guardrail: MUST reference a real harness-logged incident in gear-errors.jsonl
+	const cleanCode = (input.incidentCode ?? "").trim().toUpperCase();
+	if (!cleanCode || !findGearIncidentByCode(cleanCode, errorLogPath)) {
+		return {
+			ok: false,
+			code: "unknown_incident_code",
+			reason: `Refused: incident code "${cleanCode || "(empty)"}" does not exist in gear-errors.jsonl. Models may only file reports backed by harness-logged transport incidents.`,
+		};
+	}
+
+	const bundle = collectDiagnosticBundle({
+		piGearVersion: input.piGearVersion,
+		currentModel: input.currentModel,
+		activeGear: input.activeGear,
+		strict: input.strict,
+		lastServedTier: input.lastServedTier,
+		slipCause: input.slipCause,
+		autoSlowActive: input.autoSlowActive,
+		config: cfg,
+		cachePath: input.cachePath,
+		errorLogPath,
+		incidentCode: cleanCode,
+		receiptSummary: input.receiptSummary,
+		modelAttribution: {
+			author,
+			...(input.modelNote?.trim() ? { note: input.modelNote.trim() } : {}),
+		},
+		nowMs,
+	});
+
+	const signature = computeIncidentSignature(bundle);
+	const prior = readReportedLedger(reportedLogPath);
+
+	// 4. Offline-first signature dedup (rolling 7 days)
+	const existing = prior.find((rec) => {
+		if (rec.signature !== signature) return false;
+		const tsMs = Date.parse(rec.ts);
+		return Number.isFinite(tsMs) && nowMs - tsMs < AUTONOMOUS_REPORT_DEDUP_WINDOW_MS;
+	});
+	if (existing) {
+		return {
+			ok: false,
+			code: "deduplicated_local",
+			reason: `Already reported signature "${signature}" on ${existing.ts} (${existing.issueUrl}); skipping duplicate submission.`,
+			existingIssueUrl: existing.issueUrl,
+		};
+	}
+
+	// 5. Flat rolling 24h rate cap backstop against distinct-code retry loops
+	const maxPer24h =
+		typeof cfg.autonomousReportMaxPer24h === "number" && cfg.autonomousReportMaxPer24h >= 1
+			? Math.floor(cfg.autonomousReportMaxPer24h)
+			: DEFAULT_AUTONOMOUS_REPORT_MAX_PER_24H;
+	const recent24h = prior.filter((rec) => {
+		const tsMs = Date.parse(rec.ts);
+		return Number.isFinite(tsMs) && nowMs - tsMs < 24 * 60 * 60 * 1000;
+	});
+	if (recent24h.length >= maxPer24h) {
+		return {
+			ok: false,
+			code: "rate_limited_24h",
+			reason: `Autonomous report rate cap reached (${recent24h.length}/${maxPer24h} in last 24h). Human can still file manually with /gear report ${cleanCode} --open.`,
+		};
+	}
+
+	// 6. Unconditional 0o600 local spool write BEFORE any network attempt
+	const savedPath = writeReportFile(bundle, { reportsDir: input.reportsDir });
+	const { url: prefilledUrl } = buildGitHubIssueUrl(bundle, repoSlug, { savedFilePath: savedPath });
+
+	// 7. Secondary best-effort open-issue duplicate check via gh CLI
+	const remoteDup = await checkOpenGitHubDuplicateBestEffort(bundle, {
+		repoSlug,
+		execFileImpl: input.execFileImpl,
+	});
+	if (remoteDup.duplicateUrl) {
+		appendReportedLedger(
+			{
+				ts: new Date(nowMs).toISOString(),
+				signature,
+				incidentCode: cleanCode,
+				kind: bundle.incident.kind,
+				surface: bundle.target.surface,
+				modelId: bundle.target.modelId,
+				author,
+				issueUrl: remoteDup.duplicateUrl,
+				localReportPath: savedPath,
+			},
+			reportedLogPath,
+		);
+		return {
+			ok: false,
+			code: "deduplicated_remote",
+			reason: `An open transport issue for "${signature}" already exists (${remoteDup.duplicateUrl}); skipped duplicate filing.`,
+			savedPath,
+			existingIssueUrl: remoteDup.duplicateUrl,
+		};
+	}
+
+	// 8. Submit via gh CLI (honest failure reporting — never records ledger or claims success on failure)
+	const sub = await submitReportViaGhCli(bundle, {
+		repoSlug,
+		bodyFilePath: savedPath,
+		execFileImpl: input.execFileImpl,
+	});
+	if (!sub.ok) {
+		return {
+			ok: false,
+			code: sub.code,
+			reason: `Local report saved at ${savedPath}, but GitHub submission did NOT succeed (${sub.reason}). Human can submit via /gear report ${cleanCode} --open.`,
+			savedPath,
+			prefilledUrl,
+		};
+	}
+
+	appendReportedLedger(
+		{
+			ts: new Date(nowMs).toISOString(),
+			signature,
+			incidentCode: cleanCode,
+			kind: bundle.incident.kind,
+			surface: bundle.target.surface,
+			modelId: bundle.target.modelId,
+			author,
+			issueUrl: sub.issueUrl,
+			localReportPath: savedPath,
+		},
+		reportedLogPath,
+	);
+
+	return {
+		ok: true,
+		issueUrl: sub.issueUrl,
+		savedPath,
+		incidentCode: cleanCode,
+		signature,
+	};
 }

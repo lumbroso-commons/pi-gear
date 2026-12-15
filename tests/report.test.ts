@@ -3,12 +3,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import piGearExtension, {
+	GEAR_INCIDENT_KINDS,
 	MAX_GITHUB_URL_LENGTH,
+	MAX_MODEL_NOTE_CHARS,
 	REPORT_SCHEMA_VERSION,
 	TRANSPORT_ISSUE_TEMPLATE,
 	buildGitHubIssueUrl,
 	collectDiagnosticBundle,
+	computeIncidentSignature,
+	executeAutonomousTransportReport,
+	extractHttpStatusFromDetail,
 	extractSafeBaseUrlHost,
+	extractSafeDiagnosticHeaders,
 	findGearIncidentByCode,
 	formatIncidentList,
 	formatReportMarkdown,
@@ -18,6 +24,8 @@ import piGearExtension, {
 	parseGearCommandArgs,
 	parseReportBundleFromMarkdown,
 	readGearIncidents,
+	readInstalledPiAiVersion,
+	readReportedLedger,
 	sanitizeReportText,
 	submitReportViaGhCli,
 	writeGearCache,
@@ -450,5 +458,432 @@ describe("Transport issue reporting pipeline (ADR-0011)", () => {
 		await gearCmd("report ZZZZ9999", ctx);
 		expect(notifications[0]?.level).toBe("warning");
 		expect(notifications[0]?.msg).toContain("was not found");
+	});
+});
+
+describe("ADR-0011 Iteration 2 (Gleaner 5 catches & opt-in model-initiated reporting)", () => {
+	it("locks 3-way parity across GEAR_INCIDENT_KINDS (src/types.ts), transport-issue.yml dropdown, and REPORTING-TRANSPORT-ISSUE.md", () => {
+		const expectedAll = [...GEAR_INCIDENT_KINDS, "manual_observation"];
+
+		// 1. YAML dropdown options in .github/ISSUE_TEMPLATE/transport-issue.yml
+		const yaml = readFileSync(
+			join(process.cwd(), ".github", "ISSUE_TEMPLATE", TRANSPORT_ISSUE_TEMPLATE),
+			"utf8",
+		);
+		const blockMatch = yaml.match(/id:\s+incident_kind[\s\S]*?options:\n((?:\s+-\s+[a-z0-9_]+\n)+)/);
+		expect(blockMatch, "incident_kind options block must exist in transport-issue.yml").toBeTruthy();
+		const yamlOptions = [...blockMatch![1]!.matchAll(/^\s+-\s+([a-z0-9_]+)\s*$/gm)].map((m) => m[1]!);
+		expect(new Set(yamlOptions)).toEqual(new Set(expectedAll));
+		expect(yamlOptions.length).toBe(expectedAll.length);
+
+		// 2. REPORTING-TRANSPORT-ISSUE.md surveillance table
+		const doc = readFileSync(join(process.cwd(), "REPORTING-TRANSPORT-ISSUE.md"), "utf8");
+		const tableKinds = [...doc.matchAll(/^\|\s*`([a-z0-9_]+)`\s*\|/gm)].map((m) => m[1]!);
+		expect(new Set(tableKinds)).toEqual(new Set(expectedAll));
+		expect(doc).not.toContain("unknown_surface");
+	});
+
+	it("derives ruleAgeDays, openRouterCatalogAgeHours, httpStatus, allowlisted tier headers, pi-ai version, and manual_observation cleanly", () => {
+		const dir = makeTempDir();
+		const errorsPath = join(dir, "gear-errors.jsonl");
+		const cachePath = join(dir, "gear-cache.json");
+		const nowMs = Date.parse("2026-12-25T18:00:00Z");
+
+		// Installed pi-ai version must resolve cleanly in this repo (not mask packaging regressions as "unknown")
+		expect(readInstalledPiAiVersion()).toMatch(/^\d+\.\d+\.\d+/);
+
+		// Strict response header allowlist: keep tier headers, strip correlatable IDs & secrets
+		const safeHdrs = extractSafeDiagnosticHeaders({
+			"X-Gemini-Service-Tier": "standard",
+			"retry-after": "30",
+			"x-request-id": "req_correlatable_account_12345",
+			"cf-ray": "8f2a9b1c-EWR",
+			"x-ratelimit-remaining-tokens": "999123",
+			"set-cookie": "session=secret",
+		});
+		expect(safeHdrs).toEqual({
+			"x-gemini-service-tier": "standard",
+			"retry-after": "30",
+		});
+
+		expect(extractHttpStatusFromDetail("400 Invalid service_tier value")).toBe(400);
+		expect(extractHttpStatusFromDetail("Upstream HTTP 503 overloaded")).toBe(503);
+		expect(extractHttpStatusFromDetail("no status code here")).toBeUndefined();
+
+		// Explicit manual_observation assertion when gear-errors.jsonl is empty
+		const manualBundle = collectDiagnosticBundle({
+			piGearVersion: "0.7.2",
+			currentModel: { provider: "openai", id: "gpt-6.3-astra", api: "openai-responses" },
+			activeGear: "slow",
+			strict: false,
+			cachePath,
+			errorLogPath: errorsPath,
+			safeResponseHeaders: safeHdrs,
+			nowMs,
+		});
+		expect(manualBundle.incident.kind).toBe("manual_observation");
+		expect(manualBundle.policyVerdict.matchedRuleId).toBe("oai-flex-deny-62");
+		expect(manualBundle.policyVerdict.ruleAgeDays).toBe(10); // 2026-12-25 - 2026-12-15
+		expect(manualBundle.incident.safeResponseHeaders).toEqual({
+			"x-gemini-service-tier": "standard",
+			"retry-after": "30",
+		});
+
+		// OpenRouter catalog age hours
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-carbon": {
+						fetchedAt: nowMs - 3.5 * 60 * 60 * 1000,
+						endpoints: [{ tag: "google-ai-studio/flex", service_tier: "flex", quantization: "unknown" }],
+					},
+				},
+			},
+			cachePath,
+		);
+		logGearIncident(
+			{
+				code: "HTTP4220",
+				kind: "unsupported_service_tier_rejected",
+				provider: "openrouter",
+				surface: "openrouter",
+				modelId: "google/gemini-4-carbon",
+				requestedGear: "slow",
+				strict: false,
+				detail: "HTTP 422 service_tier rejected",
+				safeResponseHeaders: safeHdrs,
+			},
+			errorsPath,
+		);
+		const orBundle = collectDiagnosticBundle({
+			piGearVersion: "0.7.2",
+			currentModel: { provider: "openrouter", id: "google/gemini-4-carbon", api: "openai-completions" },
+			activeGear: "slow",
+			strict: false,
+			cachePath,
+			errorLogPath: errorsPath,
+			incidentCode: "HTTP4220",
+			nowMs,
+		});
+		expect(orBundle.openRouterCatalogAgeHours).toBe(3.5);
+		expect(orBundle.incident.httpStatus).toBe(422);
+		expect(formatReportMarkdown(orBundle)).toContain("cache age: 3.5h");
+		expect(formatReportMarkdown(orBundle)).toContain("HTTP 422");
+	});
+
+	it("enforces MAX_GITHUB_URL_LENGTH floor even when fixed URL overhead leaves zero room for diagnostics", () => {
+		const dir = makeTempDir();
+		const bundle = collectDiagnosticBundle({
+			piGearVersion: "0.7.2",
+			currentModel: { provider: "openai", id: "gpt-6.3-astra", api: "openai-responses" },
+			activeGear: "slow",
+			strict: false,
+			cachePath: join(dir, "gear-cache.json"),
+			errorLogPath: join(dir, "gear-errors.jsonl"),
+			nowMs: Date.parse("2026-12-15T18:30:00Z"),
+		});
+		// Tighten maxLength so even the 200-char floor + suffix would overflow
+		const tightened = buildGitHubIssueUrl(bundle, undefined, { maxLength: 600 });
+		expect(tightened.truncated).toBe(true);
+		expect(tightened.url.length <= 600 || tightened.urlExceededLimit === true).toBe(true);
+		// Standard limit is strictly respected with zero violation
+		const standard = buildGitHubIssueUrl(bundle);
+		expect(standard.url.length).toBeLessThanOrEqual(MAX_GITHUB_URL_LENGTH);
+		expect(standard.urlExceededLimit).toBeUndefined();
+	});
+
+	it("enforces all guardrails on opt-in autonomous report_transport_issue tool (default OFF, anti-injection, attribution, dedup, 24h cap, honest failure)", async () => {
+		const dir = makeTempDir();
+		const errorsPath = join(dir, "gear-errors.jsonl");
+		const cachePath = join(dir, "gear-cache.json");
+		const reportsDir = join(dir, "gear-reports");
+		const reportedLogPath = join(dir, "gear-reported.jsonl");
+		const nowMs = Date.parse("2026-12-15T19:00:00Z");
+
+		const code1 = logGearIncident(
+			{
+				code: "DRFT1111",
+				kind: "unsupported_service_tier_rejected",
+				provider: "openai",
+				surface: "openai-direct",
+				modelId: "gpt-6.1-sol",
+				requestedGear: "slow",
+				strict: false,
+				detail: "400 unsupported service_tier 'flex'",
+			},
+			errorsPath,
+		);
+		const code2 = logGearIncident(
+			{
+				code: "DRFT2222",
+				kind: "unsupported_service_tier_rejected",
+				provider: "openai",
+				surface: "openai-direct",
+				modelId: "gpt-6.1-sol",
+				requestedGear: "slow",
+				strict: false,
+				detail: "400 unsupported service_tier 'flex' (second occurrence)",
+			},
+			errorsPath,
+		);
+		const code3 = logGearIncident(
+			{
+				code: "DRFT3333",
+				kind: "model_drift",
+				provider: "mistral",
+				surface: "mistral",
+				modelId: "mistral-large-latest",
+				requestedGear: "fast",
+				strict: false,
+				detail: "Observed model drift",
+			},
+			errorsPath,
+		);
+
+		const baseInput = {
+			piGearVersion: "0.7.2",
+			currentModel: { provider: "openai", id: "gpt-6.1-sol", api: "openai-responses" },
+			activeGear: "slow" as const,
+			strict: false,
+			cachePath,
+			errorLogPath: errorsPath,
+			reportsDir,
+			reportedLogPath,
+			nowMs,
+		};
+
+		// 1. Default OFF refuses cleanly with zero exec calls
+		let execCalls = 0;
+		const offRes = await executeAutonomousTransportReport({
+			...baseInput,
+			incidentCode: code1,
+			author: "google/gemini-4-neon",
+			config: {},
+			execFileImpl: async () => {
+				execCalls++;
+				return { stdout: "", stderr: "" };
+			},
+		});
+		expect(offRes.ok).toBe(false);
+		if (!offRes.ok) expect(offRes.code).toBe("disabled_by_default");
+		expect(execCalls).toBe(0);
+
+		// 2. Missing author refused (no silent default)
+		const noAuthor = await executeAutonomousTransportReport({
+			...baseInput,
+			incidentCode: code1,
+			author: "   ",
+			config: { allowAutonomousTransportReports: true },
+		});
+		expect(noAuthor.ok).toBe(false);
+		if (!noAuthor.ok) expect(noAuthor.code).toBe("missing_author");
+
+		// 3. Fabricated/non-existent incidentCode refused (prompt-injection guardrail)
+		const fakeCode = await executeAutonomousTransportReport({
+			...baseInput,
+			incidentCode: "FAKE9999",
+			author: "google/gemini-4-neon",
+			config: { allowAutonomousTransportReports: true },
+		});
+		expect(fakeCode.ok).toBe(false);
+		if (!fakeCode.ok) expect(fakeCode.code).toBe("unknown_incident_code");
+
+		// 4. Honest failure: writes 0o600 local report BEFORE gh call, returns failure on gh_error, does NOT write dedup ledger
+		const failedGh = await executeAutonomousTransportReport({
+			...baseInput,
+			incidentCode: code1,
+			author: "google/gemini-4-neon",
+			modelNote: "Observed twice; leaked key sk-proj-SECRET1234567890ABCDEF " + "x".repeat(500),
+			config: { allowAutonomousTransportReports: true },
+			execFileImpl: async (_file, args) => {
+				if (args[1] === "list") return { stdout: "[]", stderr: "" };
+				throw Object.assign(new Error("not logged in"), { stderr: "gh auth required" });
+			},
+		});
+		expect(failedGh.ok).toBe(false);
+		if (!failedGh.ok) {
+			expect(failedGh.code).toBe("gh_error");
+			expect(failedGh.savedPath).toBeTruthy();
+			const savedText = readFileSync(failedGh.savedPath!, "utf8");
+			expect(savedText).toContain("Model-Authored Note (Unverified");
+			expect(savedText).not.toContain("sk-proj-SECRET1234567890ABCDEF");
+			const parsed = parseReportBundleFromMarkdown(savedText);
+			expect(parsed?.modelAttribution?.author).toBe("google/gemini-4-neon");
+			expect((parsed?.modelAttribution?.note?.length ?? 0) <= MAX_MODEL_NOTE_CHARS).toBe(true);
+		}
+		expect(readReportedLedger(reportedLogPath).length).toBe(0);
+
+		// 5. Successful autonomous filing records offline-first dedup signature (matchedRuleId-based)
+		const okRes = await executeAutonomousTransportReport({
+			...baseInput,
+			incidentCode: code1,
+			author: "google/gemini-4-neon",
+			modelNote: "Hit on unattended overnight loop",
+			config: { allowAutonomousTransportReports: true, autonomousReportMaxPer24h: 1 },
+			execFileImpl: async (_file, args) => {
+				if (args[1] === "list") return { stdout: "[]", stderr: "" };
+				return { stdout: "https://github.com/lumbroso-commons/pi-gear/issues/101\n", stderr: "" };
+			},
+		});
+		expect(okRes.ok).toBe(true);
+		if (okRes.ok) {
+			expect(okRes.issueUrl).toBe("https://github.com/lumbroso-commons/pi-gear/issues/101");
+			expect(okRes.signature).toContain("oai-flex-eligible");
+			expect(okRes.signature).toBe(
+				computeIncidentSignature(
+					collectDiagnosticBundle({ ...baseInput, incidentCode: code1 }),
+				),
+			);
+		}
+
+		// 6. Second distinct incidentCode with SAME signature is blocked offline-first (0 network calls!)
+		let dupExecCalls = 0;
+		const dupRes = await executeAutonomousTransportReport({
+			...baseInput,
+			incidentCode: code2,
+			author: "google/gemini-4-neon",
+			config: { allowAutonomousTransportReports: true, autonomousReportMaxPer24h: 5 },
+			execFileImpl: async () => {
+				dupExecCalls++;
+				return { stdout: "", stderr: "" };
+			},
+		});
+		expect(dupRes.ok).toBe(false);
+		if (!dupRes.ok) expect(dupRes.code).toBe("deduplicated_local");
+		expect(dupExecCalls).toBe(0);
+
+		// 7. Distinct signature still blocked by rolling 24h rate cap (autonomousReportMaxPer24h: 1)
+		const cappedRes = await executeAutonomousTransportReport({
+			...baseInput,
+			incidentCode: code3,
+			author: "google/gemini-4-neon",
+			config: { allowAutonomousTransportReports: true, autonomousReportMaxPer24h: 1 },
+			execFileImpl: async () => {
+				dupExecCalls++;
+				return { stdout: "", stderr: "" };
+			},
+		});
+		expect(cappedRes.ok).toBe(false);
+		if (!cappedRes.ok) expect(cappedRes.code).toBe("rate_limited_24h");
+		expect(dupExecCalls).toBe(0);
+	});
+
+	it("captures silent drift proactively (fp4_endpoint_detected, unverified_quantization_tiered, silent_billing_slip) and exposes report_transport_issue tool", async () => {
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		const errorsPath = join(dir, "gear-errors.jsonl");
+		const configPath = join(dir, "gear.json");
+		const reportsDir = join(dir, "gear-reports");
+		const reportedLogPath = join(dir, "gear-reported.jsonl");
+
+		writeFileSync(configPath, JSON.stringify({ allowAutonomousTransportReports: true }), "utf8");
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"deepseek/deepseek-v4.1-flash": {
+						fetchedAt: Date.now(),
+						endpoints: [
+							{ tag: "deepinfra/fp8/flex", service_tier: "flex", quantization: "fp8" },
+							{ tag: "relace/prime", service_tier: "priority", quantization: "fp4" },
+							{ tag: "fireworks/spot", service_tier: "flex", quantization: "unknown" },
+						],
+					},
+				},
+			},
+			cachePath,
+		);
+
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const tools = new Map<string, any>();
+		const notifications: Array<{ msg: string; level: string }> = [];
+
+		const mockPi: any = {
+			registerFlag: () => {},
+			getFlag: () => undefined,
+			registerCommand: (name: string, def: any) => commands.set(name, def.handler),
+			registerTool: (def: any) => tools.set(def.name, def),
+			on: (ev: string, fn: any) => {
+				const arr = handlers.get(ev) ?? [];
+				arr.push(fn);
+				handlers.set(ev, arr);
+			},
+			appendEntry: () => {},
+			events: { emit: () => {}, on: () => {} },
+		};
+
+		piGearExtension(mockPi, {
+			cachePath,
+			errorsPath,
+			configPath,
+			reportsDir,
+			reportedLogPath,
+			execFileImpl: async (_file, args) => {
+				if (args[1] === "list") return { stdout: "[]", stderr: "" };
+				return { stdout: "https://github.com/lumbroso-commons/pi-gear/issues/202\n", stderr: "" };
+			},
+		});
+
+		const ctx: any = {
+			hasUI: true,
+			model: { provider: "openrouter", id: "deepseek/deepseek-v4.1-flash", api: "openai-completions" },
+			sessionManager: { getBranch: () => [], getSessionId: () => "sess-drift" },
+			modelRegistry: { isUsingOAuth: () => false },
+			ui: {
+				notify: (msg: string, level = "info") => notifications.push({ msg, level }),
+				setStatus: () => {},
+			},
+		};
+
+		// Trigger slow gear + before_provider_request twice (should dedup silent drift per session)
+		await commands.get("gear")!("slow", ctx);
+		for (let i = 0; i < 2; i++) {
+			for (const fn of handlers.get("before_provider_request") ?? []) {
+				await fn({ payload: { model: "deepseek/deepseek-v4.1-flash", messages: [] } }, ctx);
+			}
+		}
+
+		// Trigger non-strict 1.000x billing slip on message_end
+		for (const fn of handlers.get("message_end") ?? []) {
+			await fn(
+				{
+					message: {
+						role: "assistant",
+						stopReason: "stop",
+						usage: {
+							cost: { input: 0.5, output: 0.5, cacheRead: 0, cacheWrite: 0, total: 1.0, totalFromProvider: true },
+						},
+					},
+				},
+				ctx,
+			);
+		}
+
+		const logged = readGearIncidents(errorsPath, 10);
+		const kinds = logged.map((r) => r.kind);
+		expect(kinds).toContain("fp4_endpoint_detected");
+		expect(kinds).toContain("unverified_quantization_tiered");
+		expect(kinds).toContain("silent_billing_slip");
+		// Deduped per session: exactly 1 of each
+		expect(kinds.filter((k) => k === "fp4_endpoint_detected").length).toBe(1);
+		expect(kinds.filter((k) => k === "unverified_quantization_tiered").length).toBe(1);
+		expect(kinds.filter((k) => k === "silent_billing_slip").length).toBe(1);
+
+		// Model invokes registered report_transport_issue tool on the logged silent_billing_slip code
+		const slipRec = logged.find((r) => r.kind === "silent_billing_slip")!;
+		const reportTool = tools.get("report_transport_issue");
+		expect(reportTool).toBeDefined();
+		const res = await reportTool.execute(
+			"call-1",
+			{ incidentCode: slipRec.code, author: "openrouter/google/gemini-4-neon", modelNote: "Billed 1.0x on flex" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect(res.details.ok).toBe(true);
+		expect(res.details.issueUrl).toBe("https://github.com/lumbroso-commons/pi-gear/issues/202");
+		expect(notifications.some((n) => n.msg.includes("Autonomous transport report filed"))).toBe(true);
 	});
 });
