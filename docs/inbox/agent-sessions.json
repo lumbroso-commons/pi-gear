@@ -10,7 +10,8 @@
     "_comment": "Optional but recommended: track seat colors to avoid collisions. Claude Code's /color command accepts: red, blue, green, yellow, purple, orange, pink, cyan, default.",
     "cyan": "graphite",
     "orange": "pinion",
-    "purple": "prism"
+    "purple": "prism",
+    "blue": "vernier"
   },
   "_hive_identifier": "pi-gear",
   "_hive_display_name": "Pi Gear",
@@ -35,7 +36,8 @@
       "members": [
         "graphite",
         "pinion",
-        "prism"
+        "prism",
+        "vernier"
       ],
       "description": "All active participants. Broadcasts addressed to 'crew' wake every seat. Add alias keys to 'members' as seats register."
     }
@@ -85,7 +87,7 @@
         ],
         "_launch_cmd_note": "The -c flag suppresses Codex's startup update check — its interactive update dialog boots BEFORE the composer and has eaten unattended launches (pneumatic ADR-0039, 'boot gates are weather'). Sandbox/approval/network flags are deliberately NOT in this sample: they are per-seat judgment calls with real security surface — pneumatic's recruit composes the narrow, probe-verified shapes (socket and submodule exceptions) when founding; copy from a live row only with its reasoning.",
         "busy_marker": "esc to interrupt",
-        "prompt_prefix": "\u00bb"
+        "prompt_prefix": "»"
       }
     },
     "graphite": {
@@ -105,7 +107,7 @@
       "harness": {
         "kind": "pi",
         "session_glob": "~/.pi/agent/sessions/--Users-jlumbroso-Programming-consulate--/*_{uuid}.jsonl",
-        "busy_marker": " Working \u2500\u2500",
+        "busy_marker": " Working ──",
         "hr_box": true,
         "launch_cmd": [
           "pi",
@@ -150,7 +152,7 @@
       "harness": {
         "kind": "pi",
         "session_glob": "~/.pi/agent/sessions/--Users-jlumbroso-Programming-pi-gear--/*_{uuid}.jsonl",
-        "busy_marker": " Working \u2500\u2500",
+        "busy_marker": " Working ──",
         "hr_box": true,
         "launch_cmd": [
           "pi",
@@ -192,7 +194,7 @@
       "harness": {
         "kind": "pi",
         "session_glob": "~/.pi/agent/sessions/--Users-jlumbroso-Programming-pi-gear--/*_{uuid}.jsonl",
-        "busy_marker": " Working \u2500\u2500",
+        "busy_marker": " Working ──",
         "hr_box": true,
         "launch_cmd": [
           "pi",
@@ -207,6 +209,53 @@
           "--thinking",
           "high"
         ]
+      }
+    },
+    "vernier": {
+      "uuid": "2cc54f93-d250-4bbe-94c7-ae10f4359d71",
+      "role": "Vernier 4 — Provider Service-Tier Inspector & Compatibility-Ledger Steward for pi-gear. Audits live vendor service-tier wire contracts, maintains the dated README inspection ledger, and keeps surface rules receipt-backed.",
+      "display_name": "Vernier 4",
+      "color": "blue",
+      "color_note": "Cobalt Vernier (#1B5E9E) — blueprint and calibration-ledger blue, distinct from Graphite 4's Viridian Slate (#1F6E7A), Pinion 4's Burnished Copper (#A85820), and Prism 4's Spectral Amethyst (#7A46B8).",
+      "model": "openrouter/google/gemini-4-neon",
+      "model_note": "Seat founded 2026-12-15 by Gemini 4 Neon (pi-gear Provider Service-Tier Inspector & Compatibility-Ledger Steward, running in Pi v1.8.0). JSONL-verified openrouter/google/gemini-4-neon at founding.",
+      "registered": "2026-12-15",
+      "founded_by": "graphite@consulate",
+      "founding_brief": "/Users/jlumbroso/Programming/pi-gear/docs/inbox/2026-12-15-1758-graphite-to-recruit-neon-founding-provider-tier-inspector-and-dated-readme-compatibility-ledger.md",
+      "read_order": [
+        "AGENTS.md",
+        "docs/inbox/ONBOARDING.md",
+        "docs/inbox/CONVENTIONS.md",
+        "docs/inbox/agents/vernier.md",
+        "README.md",
+        "src/surfaces.ts",
+        "src/openrouter.ts",
+        "src/payload.ts",
+        "src/telegraph.ts",
+        "src/batch/adapters.ts"
+      ],
+      "settings": {
+        "color_hex": "#1B5E9E",
+        "context_budget": 1048576,
+        "substrate_backstop": "off"
+      },
+      "harness": {
+        "kind": "pi",
+        "session_glob": "~/.pi/agent/sessions/--Users-jlumbroso-Programming-pi-gear--/*_{uuid}.jsonl",
+        "launch_cmd": [
+          "pi",
+          "--session-id",
+          "{uuid}",
+          "--name",
+          "{display_name}",
+          "--model",
+          "{model}",
+          "--thinking",
+          "high"
+        ],
+        "busy_marker": " Working ──",
+        "prompt_prefix": "",
+        "hr_box": true
       }
     }
   }
