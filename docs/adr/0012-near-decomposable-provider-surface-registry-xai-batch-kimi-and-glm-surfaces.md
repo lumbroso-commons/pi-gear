@@ -9,8 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0012: Near-Decomposable Provider Surface Registry (`src/surfaces/`), xAI `0.8×` Batch, and Kimi / GLM Surfaces
 
 - **Date**: 2026-12-15
-- **Iteration**: 1
-- **Status**: Partially Implemented
+- **Iteration**: 2
+- **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Vernier 4 (`vernier@pi-gear`, `openrouter/google/gemini-4-neon`)
 
 **TL;DR**: Decompose `src/surfaces.ts` (~945-line monolith) into a Herbert Simon near-decomposable `src/surfaces/` hierarchy (co-located `SurfaceDescriptor` modules per vendor family + vendor-agnostic `engine.ts` + backwards-compatible `src/surfaces.ts` barrel), then add **Moonshot / Kimi** (`moonshotai`, `moonshotai-cn`, `kimi-coding`), **Z.ai / GLM** (`zai`, `zai-coding-cn`), and the **xAI Direct `/v1/batches` (`0.8×`)** adapter via stable, independently tested intermediate commits.
@@ -60,7 +60,7 @@ Applying Herbert Simon's five **Architecture of Complexity** principles:
 ## Questions
 
 ### QST-NATIVE-MXFP4-ALLOWLIST: Should `BAN FP4` stay absolute across all OpenRouter endpoints, or exempt verified native first-party `mxfp4` weights (like Moonshot's own `moonshotai/mxfp4` & `moonshotai/highspeed` for Kimi K3.1 Pro)?
-- Status: unanswered
+- Status: answered
 - Why asking: Live OpenRouter catalog inspection on `2026-12-15` revealed that **`moonshotai/kimi-k3.1-pro`**'s own first-party endpoints (`moonshotai/mxfp4` and `moonshotai/highspeed` priority at `$4/$20`) report `quantization: "mxfp4"` because Kimi K3.1 Pro is natively served in MXFP4 by Moonshot itself (distinct from third-party post-hoc `fp4` requantizations of BF16/FP8 models like `parasail/fast` or `relace/prime`). Today, `pi-gear`'s blanket `BAN FP4` blocks Moonshot's own `moonshotai/highspeed` endpoint on OpenRouter, leaving only `alibaba/prime` (`q=unknown`, `$4.60/$23`) for `/fast`.
 - Need: pick a letter (or override — any shape answers)
 
@@ -73,11 +73,14 @@ Options:
 **A — Keep `BAN FP4` absolute (current behavior) until we verify Moonshot's official native weight precision spec.** *Rationale*: On `moonshotai/kimi-k3.1-pro`, `deepinfra/bf16` (`$1.90/$9.50`) and `baseten/fp8` (`$2.00/$10.00`) exist on OpenRouter right beside `moonshotai/mxfp4` (`$2.00/$10.00`), proving higher-precision BF16/FP8 checkpoints are live in the wild at equal or lower cost; granting an `mxfp4` carve-out without primary confirmation that `mxfp4` is lossless vs. BF16/FP8 risks diluting `pi-gear`'s cleanest fidelity invariant (`ADR-0004`). *Confidence*: Medium-high — because `deepinfra/bf16` and `baseten/fp8` are live right now at `<=` the `mxfp4` price. *If wrong*: If Moonshot's technical report confirms K3.1 Pro is natively QAT-trained in MXFP4 and BF16/FP8 are upcast artifacts (with zero fidelity gap vs. MXFP4), flip to Option B (or C) scoped strictly to first-party `moonshotai/*` endpoints.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]
+OK, Option A. (It would not make sense that a natively quantized model be banned because forced quantization is something we reject to models that are not so!)
 
 ---
 
 ## Decision
+
+### Ratified Ruling on `QST-NATIVE-MXFP4-ALLOWLIST` (Iteration 2, 2026-12-15)
+- **Option A ratified for now** (`BAN FP4` remains strict across OpenRouter endpoints today while higher-precision `deepinfra/bf16` and `baseten/fp8` endpoints exist at equal or lower cost), paired with the explicit governing principle: **`BAN FP4` rejects forced post-hoc quantization of non-4-bit models** — if primary technical documentation confirms a model is natively QAT-trained at MXFP4/INT4 (never a forced downgrade), a future attested first-party exemption is justified.
 
 ### Implemented Across Stable Subassemblies (Iteration 1)
 
@@ -91,8 +94,8 @@ Options:
 ## Action Items
 
 - [x] Mint `ADR-0012` with `QST-NATIVE-MXFP4-ALLOWLIST`
-- [ ] Subassembly 2: Decompose `src/surfaces.ts` into `src/surfaces/` (zero behavior change, full green gate)
-- [ ] Subassembly 3: Add `moonshot.ts`, `zai.ts`, `xai` `async` (`0.8×`), and descriptor-driven `inspect-provider-tiers.mjs`
-- [ ] Subassembly 4: Add direct `xai` `/v1/batches` adapter + per-surface batch discount multiplier (`0.8×`)
-- [ ] Subassembly 5: Update `README.md` 18-surface Inspection Ledger & December-2026 research receipt
-- [ ] Resolve `QST-NATIVE-MXFP4-ALLOWLIST` with Jérémie Lumbroso
+- [x] Subassembly 2: Decompose `src/surfaces.ts` into `src/surfaces/` (zero behavior change, full green gate — `ac76908`)
+- [x] Subassembly 3: Add `moonshot.ts`, `zai.ts`, `xai` `async` (`0.8×`), and descriptor-driven `inspect-provider-tiers.mjs` (`cd37078`)
+- [x] Subassembly 4: Add direct `xai` `/v1/batches` adapter + per-surface batch discount multiplier (`0.8×` — `ddd874c`)
+- [x] Subassembly 5: Update `README.md` 18-surface Inspection Ledger & December-2026 research receipt
+- [x] Resolve `QST-NATIVE-MXFP4-ALLOWLIST` with Jérémie Lumbroso (Option A ratified; forced-vs-native quantization principle recorded)

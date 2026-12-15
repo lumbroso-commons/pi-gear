@@ -272,6 +272,32 @@ Auditing all **16 surfaces** (OpenRouter + 15 direct vendor surfaces) against De
 
 ---
 
+### 16. Moonshot / Kimi (`moonshotai` — `moonshotai`, `moonshotai-cn`, `kimi-coding`) — *Added in `ADR-0012`*
+- **Primary Docs**:
+  - `https://platform.kimi.com/docs/openapi.json` (fetched `2026-12-15`)
+  - `https://www.kimi.com/en/blog/kimi-k3-1-pro` (fetched `2026-12-15`)
+  - `https://www.kimi.com/membership/pricing?tab=api` (updated `2026-12-15`)
+  - `https://www.kimi.com/code/docs/en/kimi-code/whats-new.html` (updated `2026-12-11`)
+- **Tiers & Wire**:
+  - `async`: OpenAI-compatible `/v1/files` (`purpose="batch"`) + `/v1/batches` documented in `openapi.json` (policy-tracked roadmap for direct adapter).
+  - `slow`: **Unsupported** (no synchronous `flex` tier on Direct or OpenRouter).
+  - `fast`: Attested same-checkpoint `-highspeed` aliases (`kimi-k3.1-pro` → `kimi-k3.1-pro-highspeed`, `kimi-k2.7-code` → `kimi-k2.7-code-highspeed`, `k3.1-pro` → `k3.1-pro-highspeed`, `kimi-for-coding` → `kimi-for-coding-highspeed`; 2–3× speed at 2.0× input/output [`¥26/¥136` vs. `¥13/¥68`], cache hit stays `¥1.30/MTok`; Kimi Code HighSpeed 5–6× on Pro/Allegretto+).
+- **OpenRouter `BAN FP4` Watchlist (`ADR-0012` `QST-NATIVE-MXFP4-ALLOWLIST`)**: On OpenRouter, `moonshotai/kimi-k3.1-pro` lists 42 endpoints where Moonshot's own `moonshotai/mxfp4` and `moonshotai/highspeed` report `quantization: "mxfp4"` alongside `deepinfra/bf16`, `baseten/fp8`, and `alibaba/prime` (`q=unknown`).
+
+---
+
+### 17. Z.ai / GLM (`zai` — `zai`, `zai-coding-cn`) — *Added in `ADR-0012`*
+- **Primary Docs**:
+  - `https://docs.z.ai/guides/overview/pricing` (updated `2026-12-15`)
+  - `https://docs.z.ai/devpack/overview.md` (updated `2026-12-11`)
+  - `https://docs.z.ai/guides/vlm/glm-5.3-flash` (fetched `2026-12-15`)
+- **Tiers & Wire**:
+  - `async`: Not documented on global `docs.z.ai` (OpenRouter serves `z-ai/glm-5.3:batch` and `z-ai/glm-5.3-flash:batch` via `together`).
+  - `slow`: **No wire `service_tier` on Direct** — `pi-gear` informs both human and model cleanly that GLM Coding Plan (`api.z.ai/api/coding/paas/v4`) bills automatic **50% off-peak points** (incl. all day weekends, `1×` off-peak vs. `3×` peak on `glm-5.3`), while OpenRouter serves `z-ai/glm-5.3` and `z-ai/glm-5.3-flash` with live synchronous `flex` (−50% via `fireworks/spot/flex` / `fireworks/flex`).
+  - `fast`: Attested same-checkpoint aliases (`glm-5.2` → `glm-5.2-highspeed`, `glm-5.3` → `glm-5.3-highspeed`, `glm-5.3-flash` → `glm-5.3-flashx` [`200 tok/s`, `$0.37/$1.25` vs. `$0.15/$0.50`, pay-per-token API only]). On OpenRouter, `z-ai/glm-5.3` also exposes non-FP4 `baseten/fast` (`fp8`, `$2.10/$6.60`, `1.5×`).
+
+---
+
 ## Unverified / Watchlist Items (Catchability Ledger)
 
 1. **Azure OpenAI Flex exact model list**: `flex-processing.md` (`2026-12-03`) confirms `service_tier: "flex"` (−50%, Global Standard only, HTTP `400` on unsupported models since Sept 25, 2026) and shows `gpt-5.6-sol` in code examples, delegating the exact per-model matrix to the Azure portal / model catalog. If Microsoft removes `gpt-6.2-*` from Azure Flex parity, `az-flex-gpt62` will need updating (flagged for next monthly check).

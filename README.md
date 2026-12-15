@@ -104,7 +104,7 @@ This raises the idle stream ceiling to **15 minutes** (`900000` ms) and rides au
 Synchronous gears (`slow`, `normal`, `fast`, `ultrafast`) and asynchronous queued jobs (`async`) operate on **two distinct timescales** (Simon's near-decomposability):
 
 - **The `/gear` Dial Holds States (Turns)**: Sticky standing orders applied to live streaming turns (`seconds → ~2m`), where the conversation waits and the prompt cache stays hot.
-- **The `/async` Verb Runs Processes (Jobs)**: Detached ticket-and-collect execution (`15m → 24h`, ~50% off across Anthropic Message Batches, Claude Platform on AWS, OpenAI `/v1/batches`, Gemini `batchGenerateContent`, and OpenRouter `/api/v1/batches` when ZDR is off; Vertex `deferred` policy-tracked on the roadmap). Typing `/gear async` never arms a fake sticky mode — it teaches the bridge directly:
+- **The `/async` Verb Runs Processes (Jobs)**: Detached ticket-and-collect execution (`15m → 24h`, ~50% off across Anthropic Message Batches, Claude Platform on AWS, OpenAI `/v1/batches`, Gemini `batchGenerateContent`, and OpenRouter `/api/v1/batches` when ZDR is off; plus xAI `/v1/batches` at −20% [`0.8×`] on `grok-4.20–4.7`; Vertex `deferred` and Moonshot `/v1/batches` policy-tracked on the roadmap). Typing `/gear async` never arms a fake sticky mode — it teaches the bridge directly:
   `☾ async is the dispatch gear — it runs jobs, not turns. Dispatch: /async "<prompt>" · check: /async status · fetch: /async collect [id]`
 
 ```text
