@@ -1,0 +1,118 @@
+import { ALLOWED_NON_FP4_QUANTIZATIONS } from "../types.ts";
+import type { SurfaceDescriptor } from "./types.ts";
+
+const VERIFIED_DATE = "2026-12-15";
+
+export const OPENROUTER_SURFACE: SurfaceDescriptor = {
+	id: "openrouter",
+	match: (p, _a, u) => p === "openrouter" || u.includes("openrouter.ai"),
+	readmeTokens: ["openrouter"],
+	policies: [
+		{
+			surface: "openrouter",
+			gear: "normal",
+			defaultWire: { kind: "openrouter", serviceTier: "default", quantizations: [...ALLOWED_NON_FP4_QUANTIZATIONS] },
+			verify: {
+				sources: ["json.service_tier", "json.usage.service_tier"],
+				engagedValues: ["default", "standard"],
+				modelCheckField: "json.model",
+			},
+			fallbackBehavior: "spillover",
+			cachePool: "openrouter-default",
+			zdrCompatible: true,
+			strictSupported: false,
+			rules: [
+				{
+					id: "or-normal-all",
+					match: { type: "all" },
+					status: "supported",
+					priceMultiplier: 1.0,
+					reason: "Pins service_tier: default and bans fp4/int4 quantizations",
+					lastVerified: VERIFIED_DATE,
+				},
+			],
+			sourceDocUrl: "https://openrouter.ai/docs/guides/features/service-tiers.md",
+		},
+		{
+			surface: "openrouter",
+			gear: "slow",
+			defaultWire: { kind: "openrouter", serviceTier: "flex", quantizations: [...ALLOWED_NON_FP4_QUANTIZATIONS] },
+			verify: {
+				sources: ["json.service_tier", "json.usage.service_tier"],
+				engagedValues: ["flex"],
+				slippedValues: ["default", "standard", "priority"],
+				modelCheckField: "json.model",
+			},
+			fallbackBehavior: "spillover",
+			cachePool: "openrouter-flex",
+			zdrCompatible: true,
+			strictSupported: true,
+			probe: { method: "canary", maxCostUsd: 0.01 },
+			rules: [],
+			sourceDocUrl: "https://openrouter.ai/docs/guides/features/service-tiers.md",
+		},
+		{
+			surface: "openrouter",
+			gear: "async",
+			defaultWire: { kind: "async-job", mode: "batch", endpoint: "/api/v1/batches", completionWindow: "24h" },
+			verify: { sources: ["none"], engagedValues: ["batch"], modelCheckField: "json.model" },
+			fallbackBehavior: "hard-error",
+			cachePool: "openrouter-batch",
+			zdrCompatible: false,
+			strictSupported: true,
+			rules: [
+				{
+					id: "or-batch-zdr-block",
+					match: { type: "all" },
+					accountPredicate: "zdr_required",
+					status: "unsupported",
+					reason: "OpenRouter Batch retains requests/results 30 days and cannot run when zdrRequired is active",
+					lastVerified: VERIFIED_DATE,
+				},
+				{
+					id: "or-batch-core",
+					match: { type: "all" },
+					status: "supported",
+					priceMultiplier: 0.5,
+					reason: "OpenRouter Batch API (/api/v1/batches, ~50% off, detached /async)",
+					lastVerified: VERIFIED_DATE,
+				},
+			],
+			sourceDocUrl: "https://openrouter.ai/docs/guides/features/batch-api",
+		},
+		{
+			surface: "openrouter",
+			gear: "fast",
+			defaultWire: { kind: "openrouter", serviceTier: "priority", quantizations: [...ALLOWED_NON_FP4_QUANTIZATIONS] },
+			verify: {
+				sources: ["json.service_tier", "json.usage.service_tier"],
+				engagedValues: ["priority", "fast", "turbo", "highspeed", "prime"],
+				slippedValues: ["default", "standard"],
+				modelCheckField: "json.model",
+			},
+			fallbackBehavior: "spillover",
+			cachePool: "openrouter-priority",
+			zdrCompatible: true,
+			strictSupported: true,
+			rules: [],
+			sourceDocUrl: "https://openrouter.ai/docs/guides/features/service-tiers.md",
+		},
+		{
+			surface: "openrouter",
+			gear: "ultrafast",
+			defaultWire: { kind: "openrouter", serviceTier: "ultrafast", quantizations: [...ALLOWED_NON_FP4_QUANTIZATIONS] },
+			verify: {
+				sources: ["json.service_tier", "json.usage.service_tier"],
+				engagedValues: ["ultrafast"],
+				slippedValues: ["default", "standard", "priority"],
+				modelCheckField: "json.model",
+			},
+			fallbackBehavior: "spillover",
+			cachePool: "openrouter-ultrafast",
+			zdrCompatible: true,
+			strictSupported: true,
+			rules: [],
+			sourceDocUrl: "https://openrouter.ai/docs/guides/features/service-tiers.md",
+		},
+	],
+};
