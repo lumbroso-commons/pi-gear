@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SURFACE_GEAR_POLICIES } from "../src/surfaces.ts";
+import { SURFACE_DESCRIPTORS, SURFACE_GEAR_POLICIES } from "../src/surfaces.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -82,26 +82,10 @@ function parseReadmeLedgerDates(readmeSource) {
 	return rows;
 }
 
-const README_TOKEN_TO_SURFACE = {
-	openrouter: "openrouter",
-	openai: "openai-direct",
-	"openai-codex": "openai-direct",
-	azure: "azure-openai",
-	"azure-openai": "azure-openai",
-	anthropic: "anthropic-direct",
-	google: "google-dev",
-	"google-vertex": "google-vertex",
-	"amazon-bedrock": "aws-bedrock",
-	"claude-platform-aws": "claude-platform-aws",
-	fireworks: "fireworks",
-	xai: "xai",
-	mistral: "mistral",
-	groq: "groq",
-	cerebras: "cerebras",
-	deepseek: "deepseek-direct",
-	together: "together",
-	cohere: "cohere",
-};
+// Derived dynamically from SURFACE_DESCRIPTORS (ADR-0012 Empty World Hypothesis — zero duplicate maps)
+const README_TOKEN_TO_SURFACE = Object.fromEntries(
+	SURFACE_DESCRIPTORS.flatMap((desc) => desc.readmeTokens.map((tok) => [tok, desc.id])),
+);
 
 async function runLiveOpenRouterCanaries() {
 	const checks = [];

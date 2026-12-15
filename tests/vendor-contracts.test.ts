@@ -393,6 +393,42 @@ describe("Regression tests (2026-12-15 live provider audit)", () => {
 		expect(extractServedTier({ serviceTier: { type: "flex" } })).toBe("flex");
 		expect(extractServedTier({ metadata: { serviceTier: { type: "priority" } } })).toBe("priority");
 	});
+
+	it("wires Moonshot/Kimi, Z.ai/GLM attested same-checkpoint fast aliases, Z.ai off-peak/OpenRouter guidance, and xAI 0.8x Batch policy (ADR-0012)", () => {
+		// Moonshot / Kimi (moonshotai, moonshotai-cn, kimi-coding)
+		expect(resolveSurfaceId("moonshotai")).toBe("moonshotai");
+		expect(resolveSurfaceId("moonshotai-cn")).toBe("moonshotai");
+		expect(resolveSurfaceId("kimi-coding")).toBe("moonshotai");
+		expect(assessStaticGearCapability("slow", "moonshotai", "kimi-k3.1-pro").support).toBe("unsupported");
+		expect(applyGearPayloadPatch({}, "fast", "moonshotai", "kimi-k3.1-pro")).toEqual({
+			model: "kimi-k3.1-pro-highspeed",
+		});
+		expect(applyGearPayloadPatch({}, "fast", "kimi-coding", "kimi-for-coding")).toEqual({
+			model: "kimi-for-coding-highspeed",
+		});
+		expect(assessStaticGearCapability("fast", "moonshotai", "kimi-k3.1-pro-highspeed").support).toBe("unsupported");
+
+		// Z.ai / GLM (zai, zai-coding-cn)
+		expect(resolveSurfaceId("zai")).toBe("zai");
+		expect(resolveSurfaceId("zai-coding-cn")).toBe("zai");
+		const zaiSlow = assessStaticGearCapability("slow", "zai", "glm-5.3");
+		expect(zaiSlow.support).toBe("unsupported");
+		expect(zaiSlow.reason).toContain("GLM Coding Plan");
+		expect(zaiSlow.reason).toContain("OpenRouter");
+		expect(applyGearPayloadPatch({}, "fast", "zai", "glm-5.3")).toEqual({
+			model: "glm-5.3-highspeed",
+		});
+		expect(applyGearPayloadPatch({}, "fast", "zai", "glm-5.3-flash")).toEqual({
+			model: "glm-5.3-flashx",
+		});
+		expect(assessStaticGearCapability("fast", "zai", "glm-5.4").support).toBe("unsupported");
+
+		// xAI async policy: 0.8x (-20%) on grok-4.20..4.7, unsupported on non-discounted models
+		const xaiBatch = assessStaticGearCapability("async", "xai", "grok-4.7");
+		expect(xaiBatch.support).toBe("supported");
+		expect(xaiBatch.matchedRule?.priceMultiplier).toBe(0.8);
+		expect(assessStaticGearCapability("async", "xai", "grok-2-image").support).toBe("unsupported");
+	});
 });
 
 describe("Installed Pi SDK & @google/genai wire-boundary canaries", () => {

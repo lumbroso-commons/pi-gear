@@ -122,7 +122,9 @@ export type SurfaceId =
 	| "fireworks"
 	| "mistral"
 	| "together"
-	| "cohere";
+	| "cohere"
+	| "moonshotai"
+	| "zai";
 
 export type AccountPredicate = "zdr_required" | "anthropic_priority_committed" | "subscription_oauth";
 

@@ -11,6 +11,7 @@ import {
 	resolveSurfaceIdFromDescriptors,
 } from "./engine.ts";
 import { GOOGLE_DEV_SURFACE, GOOGLE_VERTEX_SURFACE } from "./google.ts";
+import { MOONSHOT_SURFACE } from "./moonshot.ts";
 import { AZURE_OPENAI_SURFACE, OPENAI_DIRECT_SURFACE } from "./openai.ts";
 import { OPENROUTER_SURFACE } from "./openrouter.ts";
 import {
@@ -24,6 +25,7 @@ import {
 } from "./secondary.ts";
 import type { SameCheckpointAlias, SurfaceDescriptor } from "./types.ts";
 import { XAI_SURFACE } from "./xai.ts";
+import { ZAI_SURFACE } from "./zai.ts";
 
 export type { SameCheckpointAlias, SurfaceDescriptor } from "./types.ts";
 export {
@@ -55,6 +57,8 @@ export const SURFACE_DESCRIPTORS: readonly SurfaceDescriptor[] = [
 	MISTRAL_SURFACE,
 	TOGETHER_SURFACE,
 	COHERE_SURFACE,
+	MOONSHOT_SURFACE,
+	ZAI_SURFACE,
 ];
 
 /** Flattened policy table assembled from every `SurfaceDescriptor` in `SURFACE_DESCRIPTORS`. */
