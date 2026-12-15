@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-15
+
 ### Added
 - **Human-vs.-model savings attribution & opt-in `"earned"` / `"hybrid"` upshift budgets (`ADR-0010`, `src/receipts.ts`, `src/autonomous.ts`)**:
   - `/gear receipt` now breaks down `By initiative: human saved $X · model-initiated saved $Y` (and tags `[... · auto]` / `[... · schedule]` turns) without exposing a Goodhart savings scoreboard inside the model's `context` telemetry.
@@ -20,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/gear receipt [N|all]` un-capped**: Supports inspecting up to `10,000` turns (or `all`) instead of silently clamping at `25`.
 
 ### Fixed
+- **Turn-1 switchable family ranking (`src/openrouter.ts`, `Azimuth 4` & `Fathom 4` catch)**: `findSwitchableProviderPreference` now scores `flex + priority` families (such as `google-ai-studio`) ahead of `priority`-only endpoints (`google-vertex/global`) regardless of OpenRouter catalog order, stopping fresh `google/gemini-4-hydrogen` sessions from accidentally pinning onto Vertex on Turn 1.
+- **Mid-tool-loop `/slow unlock` watermark & non-strict `flex` steering (`src/payload.ts`, `src/index.ts`, `Fathom 4` catch)**: Bound `unlockWatermark` to `payloadObj.messages.length` rather than `lastUserIdx` (stripping every `idx < watermark` message without clamping to `lastUserIdx`), and steered non-strict post-unlock turns via `provider.order = tierEndpointTags` so mid-loop Vertex blobs no longer survive unlock.
 - **Receipt slip disambiguation & `-0` surcharge epsilon (`src/receipts.ts`, `Azimuth 4` catch)**: Turns that requested `slow`/`async`/`fast`/`ultrafast` but settled at `~1.000×` are now annotated `[slow · slipped→1×]` (with `slipped→1×` counts on bucket summaries), and floating-point `-0` differences (`< $0.00005`) format cleanly as `saved $0.0000` instead of `surcharge +$0.00000`.
 - **Actionable pinned-session footer hint (`src/telegraph.ts`)**: When OpenRouter stays pinned on `1×` due to pre-existing encrypted reasoning, the persistent footer now displays `⚠︎ gear:slow · slipped→1× (pinned · /slow unlock)` so the unlock path stays visible even after the first toast scrolls off.
 
@@ -151,7 +155,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.3...v0.7.0

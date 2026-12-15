@@ -85,28 +85,19 @@ export function hasBranchEncryptedReasoning(branchEntries: ReadonlyArray<unknown
 }
 
 /**
- * Strip provider-bound encrypted reasoning fields strictly in-memory on completed turns below watermark
- * and strictly before the final `role === "user"` message, preserving active tool-loop signatures
- * and leaving `$PI_SESSION_FILE` completely untouched.
+ * Strip provider-bound encrypted reasoning fields strictly in-memory on all messages below
+ * the unlock watermark (`idx < watermark`), preserving post-unlock turns and active tool loops
+ * at `idx >= watermark` while leaving `$PI_SESSION_FILE` completely untouched.
  */
 export function stripOutboundReasoningBeforeWatermark(
 	messages: unknown[],
 	watermark: number,
 ): { messages: unknown[]; strippedCount: number } {
-	let lastUserIdx = -1;
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const m = messages[i];
-		if (m && typeof m === "object" && (m as Record<string, unknown>).role === "user") {
-			lastUserIdx = i;
-			break;
-		}
-	}
-	const effectiveLimit = lastUserIdx >= 0 ? Math.min(watermark, lastUserIdx) : watermark;
-	if (effectiveLimit <= 0) return { messages, strippedCount: 0 };
+	if (watermark <= 0) return { messages, strippedCount: 0 };
 
 	let strippedCount = 0;
 	const nextMessages = messages.map((rawMsg, idx) => {
-		if (idx >= effectiveLimit || !rawMsg || typeof rawMsg !== "object" || Array.isArray(rawMsg)) {
+		if (idx >= watermark || !rawMsg || typeof rawMsg !== "object" || Array.isArray(rawMsg)) {
 			return rawMsg;
 		}
 		const msg = rawMsg as Record<string, unknown>;
@@ -184,6 +175,7 @@ export function applyGearPayloadPatchDetailed(
 		isUsingOAuth?: boolean;
 		cachePath?: string;
 		tierEndpointTags?: string[];
+		preferTierOrderTags?: string[];
 		switchablePref?: SwitchableProviderPreference;
 		targetMaxCompletionTokens?: number | null;
 		stripReasoningBeforeIndex?: number;
@@ -264,6 +256,18 @@ export function applyGearPayloadPatchDetailed(
 			nextProvider.order = [options.switchablePref.standardTag];
 			providerMutated = true;
 		}
+		// Non-strict post-unlock steering: prefer target tier endpoints ahead of old pinned endpoint
+		if (
+			!options?.strict &&
+			gear !== "normal" &&
+			options?.preferTierOrderTags &&
+			options.preferTierOrderTags.length > 0 &&
+			nextProvider.order === undefined &&
+			nextProvider.only === undefined
+		) {
+			nextProvider.order = [...options.preferTierOrderTags];
+			providerMutated = true;
+		}
 		// Uniform strict economy/SLA lock across all non-normal gears (ADR-0003 & ADR-0004).
 		if (options?.strict && gear !== "normal") {
 			nextProvider.allow_fallbacks = false;
@@ -339,6 +343,7 @@ export function applyGearPayloadPatch(
 		isUsingOAuth?: boolean;
 		cachePath?: string;
 		tierEndpointTags?: string[];
+		preferTierOrderTags?: string[];
 		switchablePref?: SwitchableProviderPreference;
 		targetMaxCompletionTokens?: number | null;
 		stripReasoningBeforeIndex?: number;

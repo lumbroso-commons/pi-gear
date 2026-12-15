@@ -195,7 +195,7 @@ export function findSwitchableProviderPreference(
 	});
 
 	const standardByPrefix = new Map<string, OpenRouterEndpoint>();
-	const tieredPrefixes = new Set<string>();
+	const tierFlagsByPrefix = new Map<string, { hasFlex: boolean; hasPriority: boolean }>();
 
 	for (const ep of eligible) {
 		if (!ep.tag) continue;
@@ -205,23 +205,35 @@ export function findSwitchableProviderPreference(
 			if (!standardByPrefix.has(prefix)) standardByPrefix.set(prefix, ep);
 		} else {
 			const tier = ep.service_tier.toLowerCase();
-			if (tier === "flex" || tier === "priority" || tier === "fast") {
-				tieredPrefixes.add(prefix);
+			const flags = tierFlagsByPrefix.get(prefix) ?? { hasFlex: false, hasPriority: false };
+			if (tier === "flex") flags.hasFlex = true;
+			if (tier === "priority" || tier === "fast") flags.hasPriority = true;
+			if (flags.hasFlex || flags.hasPriority) {
+				tierFlagsByPrefix.set(prefix, flags);
 			}
 		}
 	}
 
+	// Prefer a family that supports BOTH flex + priority (e.g. google-ai-studio) over priority-only (e.g. google-vertex/global),
+	// so Turn-1 normal never accidentally pins a session away from 50%-off slow/flex!
+	let best: { score: number; pref: SwitchableProviderPreference } | undefined;
 	for (const [prefix, stdEp] of standardByPrefix.entries()) {
-		if (tieredPrefixes.has(prefix) && stdEp.tag) {
-			return {
-				prefix,
-				providerName: stdEp.provider_name,
-				standardTag: stdEp.tag,
-				maxCompletionTokens: stdEp.max_completion_tokens,
+		const flags = tierFlagsByPrefix.get(prefix);
+		if (!flags || !stdEp.tag) continue;
+		const score = (flags.hasFlex ? 2 : 0) + (flags.hasPriority ? 1 : 0);
+		if (!best || score > best.score) {
+			best = {
+				score,
+				pref: {
+					prefix,
+					providerName: stdEp.provider_name,
+					standardTag: stdEp.tag,
+					maxCompletionTokens: stdEp.max_completion_tokens,
+				},
 			};
 		}
 	}
-	return undefined;
+	return best?.pref;
 }
 
 export function getTargetEndpointMaxCompletionTokens(

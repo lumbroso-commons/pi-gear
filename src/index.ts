@@ -1341,6 +1341,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		}
 
 		let tierEndpointTags: string[] | undefined;
+		let preferTierOrderTags: string[] | undefined;
 		let switchablePref: SwitchableProviderPreference | undefined;
 		let targetMaxCompletionTokens: number | null | undefined;
 		lastOrderedSwitchable = undefined;
@@ -1408,6 +1409,11 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 						tierEndpointTags = tags;
 						targetMaxCompletionTokens = getTargetEndpointMaxCompletionTokens(cachedEps, tags);
 					}
+				} else if (activeGear !== "normal") {
+					const tags = getTierEndpointTags(activeGear, cachedEps);
+					if (tags.length > 0) {
+						preferTierOrderTags = tags;
+					}
 				} else if (
 					activeGear === "normal" &&
 					!yieldNormalPin &&
@@ -1423,27 +1429,14 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			}
 		}
 
-		// Resolve watermark on the first outbound turn after /gear unlock (Carbon Catch B)
+		// Resolve watermark on the first outbound turn after /gear unlock (Fathom fix: bind exact message
+		// length at unlock time so mid-tool-loop Vertex messages before unlock are also stripped).
 		let justBoundWatermark = false;
 		if (unlockPending && Array.isArray(payloadObj.messages)) {
-			let lastUserIdx = -1;
-			for (let i = payloadObj.messages.length - 1; i >= 0; i--) {
-				const m = payloadObj.messages[i];
-				if (m && typeof m === "object" && (m as Record<string, unknown>).role === "user") {
-					lastUserIdx = i;
-					break;
-				}
-			}
-			unlockWatermark = lastUserIdx >= 0 ? lastUserIdx : payloadObj.messages.length;
+			unlockWatermark = payloadObj.messages.length;
 			unlockPending = false;
 			justBoundWatermark = true;
-			pi.appendEntry<GearStateEntry>(CUSTOM_ENTRY_TYPE, {
-				gear: activeGear,
-				strict: strictMode,
-				autoRetry: autoRetryMode,
-				unlockPending: false,
-				unlockWatermark,
-			});
+			persistGearState();
 		}
 
 		const stripWatermark =
@@ -1465,6 +1458,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				isUsingOAuth: currentModel.isUsingOAuth,
 				cachePath,
 				tierEndpointTags,
+				preferTierOrderTags: justBoundWatermark || unlockWatermark !== undefined ? preferTierOrderTags : undefined,
 				switchablePref,
 				targetMaxCompletionTokens,
 				stripReasoningBeforeIndex: stripWatermark,

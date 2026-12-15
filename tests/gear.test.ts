@@ -3499,5 +3499,115 @@ describe("ADR-0009 v0.7.0 autonomous agent gear-shifting (set_gear) & autoSlowWi
 			ctx,
 		);
 		expect(nextReq?.messages[1].reasoning_details).toBeUndefined();
+		expect(nextReq?.provider?.order).toEqual(["google-ai-studio/flex"]);
+	});
+
+	it("Regression (Fathom 4 pi-soundings + Azimuth 4 Turn-1 catches): prefers flex-capable google-ai-studio over priority-only google-vertex/global AND strips mid-tool-loop Vertex blobs on /slow unlock", async () => {
+		// 1. Even when google-vertex/global (which has priority-only, NO flex) precedes google-ai-studio in endpoints[],
+		// findSwitchableProviderPreference MUST pick google-ai-studio!
+		const pref = findSwitchableProviderPreference([
+			{ tag: "google-vertex/global", provider_name: "Google", service_tier: null, quantization: "unknown", max_completion_tokens: 943718 },
+			{ tag: "google-vertex/global/priority", provider_name: "Google", service_tier: "priority", quantization: "unknown", max_completion_tokens: 943718 },
+			{ tag: "google-ai-studio", provider_name: "Google AI Studio", service_tier: null, quantization: "unknown", max_completion_tokens: 65536 },
+			{ tag: "google-ai-studio/flex", provider_name: "Google AI Studio", service_tier: "flex", quantization: "unknown", max_completion_tokens: 943718 },
+			{ tag: "google-ai-studio/priority", provider_name: "Google AI Studio", service_tier: "priority", quantization: "unknown", max_completion_tokens: 943718 },
+		]);
+		expect(pref?.standardTag).toBe("google-ai-studio");
+
+		// 2. Mid-tool-loop /slow unlock (Fathom scenario: lastUserIdx was 0, Vertex tool calls at 1 & 3!)
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-hydrogen": {
+						fetchedAt: Date.now(),
+						endpoints: [
+							{ tag: "google-vertex/global", provider_name: "Google", service_tier: null, quantization: "unknown" },
+							{ tag: "google-ai-studio", provider_name: "Google AI Studio", service_tier: null, quantization: "unknown" },
+							{ tag: "google-ai-studio/flex", provider_name: "Google AI Studio", service_tier: "flex", quantization: "unknown" },
+						],
+					},
+				},
+			},
+			cachePath,
+		);
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		piGearExtension(
+			{
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				registerTool() {},
+				appendEntry() {},
+			} as any,
+			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath: join(dir, "gear.json"), jobsDir: join(dir, "gear-jobs") },
+		);
+
+		const ctx = {
+			hasUI: false,
+			cwd: dir,
+			model: {
+				provider: "openrouter",
+				id: "google/gemini-4-hydrogen",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+			},
+			sessionManager: { getBranch: () => [] },
+		};
+		await handlers.get("session_start")![0]({}, ctx);
+		await commands.get("slow")!("unlock", ctx);
+
+		// User message at 0, TWO Vertex tool-loop assistant messages at 1 & 3 (all AFTER lastUserIdx=0!)
+		const midLoopReq = await handlers.get("before_provider_request")![0](
+			{
+				payload: {
+					model: "google/gemini-4-hydrogen",
+					messages: [
+						{ role: "user", content: "turn 1" },
+						{ role: "assistant", tool_calls: [], reasoning_details: [{ type: "reasoning.encrypted", data: "vtx-1" }] },
+						{ role: "tool", tool_call_id: "t1", content: "ok" },
+						{ role: "assistant", tool_calls: [], reasoning_details: [{ type: "reasoning.encrypted", data: "vtx-2" }] },
+						{ role: "tool", tool_call_id: "t2", content: "ok" },
+					],
+				},
+			},
+			ctx,
+		);
+		// BOTH pre-unlock Vertex blobs MUST be stripped & provider.order steered to google-ai-studio/flex!
+		expect(midLoopReq?.messages[1].reasoning_details).toBeUndefined();
+		expect(midLoopReq?.messages[3].reasoning_details).toBeUndefined();
+		expect(midLoopReq?.provider?.order).toEqual(["google-ai-studio/flex"]);
+
+		// Subsequent step in the NEW unlocked tool loop preserves fresh AI Studio reasoning at index 5!
+		const postUnlockStep = await handlers.get("before_provider_request")![0](
+			{
+				payload: {
+					model: "google/gemini-4-hydrogen",
+					messages: [
+						{ role: "user", content: "turn 1" },
+						{ role: "assistant", tool_calls: [], reasoning_details: [{ type: "reasoning.encrypted", data: "vtx-1" }] },
+						{ role: "tool", tool_call_id: "t1", content: "ok" },
+						{ role: "assistant", tool_calls: [], reasoning_details: [{ type: "reasoning.encrypted", data: "vtx-2" }] },
+						{ role: "tool", tool_call_id: "t2", content: "ok" },
+						{ role: "assistant", tool_calls: [], reasoning_details: [{ type: "reasoning.encrypted", data: "aistudio-new" }] },
+						{ role: "tool", tool_call_id: "t3", content: "ok" },
+					],
+				},
+			},
+			ctx,
+		);
+		expect(postUnlockStep?.messages[1].reasoning_details).toBeUndefined();
+		expect(postUnlockStep?.messages[3].reasoning_details).toBeUndefined();
+		expect(postUnlockStep?.messages[5].reasoning_details).toEqual([{ type: "reasoning.encrypted", data: "aistudio-new" }]);
 	});
 });
