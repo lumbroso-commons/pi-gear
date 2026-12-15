@@ -184,7 +184,8 @@ export function formatTelegraphBadge(
 		const servedLabel = s === "default" || s === "standard" || s === "on_demand" ? "1×" : servedTier;
 		const cause = options?.slipCause ?? "busy";
 		const retryNote = options?.retrying ? ", retrying" : "";
-		return `⚠︎ gear:${gearDisplay}${strictTag}${aliasTag} · slipped→${servedLabel} (${cause}${retryNote})${autoTag}`;
+		const unlockHint = cause === "pinned" && !options?.retrying ? ` · /${gear} unlock` : "";
+		return `⚠︎ gear:${gearDisplay}${strictTag}${aliasTag} · slipped→${servedLabel} (${cause}${unlockHint}${retryNote})${autoTag}`;
 	}
 	// Strike №147: The armed label never wears the wire's word; the engaged label always does.
 	if (options?.autoSlow && gear === "slow") {

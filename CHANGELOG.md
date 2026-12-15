@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Human-vs.-model savings attribution & opt-in `"earned"` / `"hybrid"` upshift budgets (`ADR-0010`, `src/receipts.ts`, `src/autonomous.ts`)**:
+  - `/gear receipt` now breaks down `By initiative: human saved $X · model-initiated saved $Y` (and tags `[... · auto]` / `[... · schedule]` turns) without exposing a Goodhart savings scoreboard inside the model's `context` telemetry.
+  - Added `"autonomousUpShiftBudgetMode": "fixed" | "earned" | "hybrid"` (plus `earnedCreditRatio`, `autonomousUpShiftBudgetMaxUsd`, and `earnedCreditMinIdleSeconds`): in `"earned"` mode, autonomous `fast` upshifts stay blocked (`$0.00` credit, even if the human always sets `slow` manually) until proactive unattended model downshifts earn savings beforehand.
+- **`/gear receipt [N|all]` un-capped**: Supports inspecting up to `10,000` turns (or `all`) instead of silently clamping at `25`.
+
+### Fixed
+- **Receipt slip disambiguation & `-0` surcharge epsilon (`src/receipts.ts`, `Azimuth 4` catch)**: Turns that requested `slow`/`async`/`fast`/`ultrafast` but settled at `~1.000×` are now annotated `[slow · slipped→1×]` (with `slipped→1×` counts on bucket summaries), and floating-point `-0` differences (`< $0.00005`) format cleanly as `saved $0.0000` instead of `surcharge +$0.00000`.
+- **Actionable pinned-session footer hint (`src/telegraph.ts`)**: When OpenRouter stays pinned on `1×` due to pre-existing encrypted reasoning, the persistent footer now displays `⚠︎ gear:slow · slipped→1× (pinned · /slow unlock)` so the unlock path stays visible even after the first toast scrolls off.
+
 ## [0.7.2] - 2026-12-15
 
 ### Added

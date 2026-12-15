@@ -233,6 +233,19 @@ export interface GearConfigFile {
 	autonomousUpShiftTTLMinutes?: number;
 	/** Optional hard USD circuit breaker on model-initiated upshift spend per session. */
 	autonomousUpShiftBudgetUsd?: number;
+	/**
+	 * How model-initiated upshift budgets are funded (ADR-0010 QST-EARNED-UPSHIFT-BUDGET):
+	 * - "fixed" (default): uses explicit `autonomousUpShiftBudgetUsd` only.
+	 * - "earned": requires proactive unattended `modelDownShiftSavedUsd` first (0 if human always sets slow).
+	 * - "hybrid": `autonomousUpShiftBudgetUsd` base + earned credit from `modelDownShiftSavedUsd`.
+	 */
+	autonomousUpShiftBudgetMode?: "fixed" | "earned" | "hybrid";
+	/** Fraction of unattended model-initiated slow savings unlocked as fast budget in earned/hybrid modes (default 0.5). */
+	earnedCreditRatio?: number;
+	/** Optional hard ceiling on total upshift budget in earned/hybrid modes. */
+	autonomousUpShiftBudgetMaxUsd?: number;
+	/** Minimum human idle seconds for interactive-triggered turns to count as unattended for earned credit (default 120). */
+	earnedCreditMinIdleSeconds?: number;
 	/** Sub-agent inheritance policy via pi-agents:hooks:discover (default "baseline"). */
 	subAgentGearInheritance?: "baseline" | "inherit" | "autoTarget";
 }
@@ -252,6 +265,8 @@ export interface GearStateEntry {
 	modelReason?: string;
 	autoSlowActive?: boolean;
 	autonomousUpShiftSpendUsd?: number;
+	/** ADR-0010: cumulative unattended savings earned by proactive model downshifts below baseline. */
+	modelDownShiftSavedUsd?: number;
 }
 
 export interface OpenRouterEndpoint {
@@ -423,8 +438,11 @@ export function parseGearCommandArgs(args: string | undefined): ParsedGearComman
 	}
 	if (remaining[0]!.toLowerCase() === "receipt" || remaining[0]!.toLowerCase() === "receipts") {
 		if (remaining.length === 1) return { action: "receipt", receiptLimit: 5 };
+		if (remaining.length === 2 && remaining[1]!.toLowerCase() === "all") {
+			return { action: "receipt", receiptLimit: 10000 };
+		}
 		if (remaining.length === 2 && /^\d+$/.test(remaining[1]!)) {
-			const n = Math.max(1, Math.min(25, Number(remaining[1])));
+			const n = Math.max(1, Math.min(10000, Number(remaining[1])));
 			return { action: "receipt", receiptLimit: n };
 		}
 		return { action: "invalid", raw: trimmed };
@@ -494,6 +512,9 @@ export function extractBranchGearState(branchEntries: ReadonlyArray<unknown>): G
 					...(data.autoSlowActive !== undefined ? { autoSlowActive: data.autoSlowActive } : {}),
 					...(data.autonomousUpShiftSpendUsd !== undefined
 						? { autonomousUpShiftSpendUsd: data.autonomousUpShiftSpendUsd }
+						: {}),
+					...(data.modelDownShiftSavedUsd !== undefined
+						? { modelDownShiftSavedUsd: data.modelDownShiftSavedUsd }
 						: {}),
 				};
 			}

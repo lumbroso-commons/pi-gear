@@ -24,6 +24,10 @@ export interface ResolvedAutonomousConfig {
 	autonomousUpShiftTTLTurns: number;
 	autonomousUpShiftTTLMinutes: number;
 	autonomousUpShiftBudgetUsd?: number;
+	autonomousUpShiftBudgetMode: "fixed" | "earned" | "hybrid";
+	earnedCreditRatio: number;
+	autonomousUpShiftBudgetMaxUsd?: number;
+	earnedCreditMinIdleSeconds: number;
 	subAgentGearInheritance: "baseline" | "inherit" | "autoTarget";
 }
 
@@ -44,6 +48,13 @@ export function resolveAutonomousConfig(config: GearConfigFile): ResolvedAutonom
 	const autoGearSpeedTarget: Exclude<GearMode, "async"> =
 		targetRaw && targetRaw !== "async" ? targetRaw : "slow";
 
+	const rawMode = config.autonomousUpShiftBudgetMode;
+	const autonomousUpShiftBudgetMode: "fixed" | "earned" | "hybrid" =
+		rawMode === "earned" || rawMode === "hybrid" || rawMode === "fixed" ? rawMode : "fixed";
+	const rawRatio = typeof config.earnedCreditRatio === "number" && Number.isFinite(config.earnedCreditRatio)
+		? Math.max(0, Math.min(1, config.earnedCreditRatio))
+		: 0.5;
+
 	return {
 		enabled,
 		gearSpeedBaseline,
@@ -61,8 +72,34 @@ export function resolveAutonomousConfig(config: GearConfigFile): ResolvedAutonom
 		autonomousUpShiftTTLTurns: config.autonomousUpShiftTTLTurns ?? 10,
 		autonomousUpShiftTTLMinutes: config.autonomousUpShiftTTLMinutes ?? 5,
 		autonomousUpShiftBudgetUsd: config.autonomousUpShiftBudgetUsd,
+		autonomousUpShiftBudgetMode,
+		earnedCreditRatio: rawRatio,
+		autonomousUpShiftBudgetMaxUsd: config.autonomousUpShiftBudgetMaxUsd,
+		earnedCreditMinIdleSeconds:
+			typeof config.earnedCreditMinIdleSeconds === "number" && Number.isFinite(config.earnedCreditMinIdleSeconds)
+				? Math.max(0, config.earnedCreditMinIdleSeconds)
+				: 120,
 		subAgentGearInheritance: config.subAgentGearInheritance ?? "baseline",
 	};
+}
+
+export function computeEffectiveUpshiftBudgetUsd(
+	cfg: ResolvedAutonomousConfig,
+	modelDownShiftSavedUsd: number,
+): number | undefined {
+	const earned = Math.max(0, modelDownShiftSavedUsd) * cfg.earnedCreditRatio;
+	const capCeiling = (val: number) =>
+		typeof cfg.autonomousUpShiftBudgetMaxUsd === "number" && cfg.autonomousUpShiftBudgetMaxUsd >= 0
+			? Math.min(cfg.autonomousUpShiftBudgetMaxUsd, val)
+			: val;
+
+	if (cfg.autonomousUpShiftBudgetMode === "earned") {
+		return capCeiling(earned);
+	}
+	if (cfg.autonomousUpShiftBudgetMode === "hybrid") {
+		return capCeiling((cfg.autonomousUpShiftBudgetUsd ?? 0) + earned);
+	}
+	return cfg.autonomousUpShiftBudgetUsd;
 }
 
 export function computeEffectiveBaseline(
@@ -113,6 +150,7 @@ export interface EvaluateModelGearShiftInput {
 	targetSupported: boolean;
 	targetUnsupportedReason?: string;
 	autonomousUpShiftSpendUsd: number;
+	modelDownShiftSavedUsd?: number;
 	nowMs?: number;
 }
 
@@ -217,15 +255,16 @@ export function evaluateModelGearShift(input: EvaluateModelGearShiftInput): Eval
 				reason: `Discretionary upshifting above baseline (${baseline}) is disabled (allowDiscretionaryGearUpShift=false). Returning to ${baseline} from a downshift is allowed.`,
 			};
 		}
-		if (
-			typeof cfg.autonomousUpShiftBudgetUsd === "number" &&
-			cfg.autonomousUpShiftBudgetUsd >= 0 &&
-			input.autonomousUpShiftSpendUsd >= cfg.autonomousUpShiftBudgetUsd
-		) {
+		const effectiveBudget = computeEffectiveUpshiftBudgetUsd(cfg, input.modelDownShiftSavedUsd ?? 0);
+		if (typeof effectiveBudget === "number" && effectiveBudget >= 0 && input.autonomousUpShiftSpendUsd >= effectiveBudget) {
+			const detail =
+				cfg.autonomousUpShiftBudgetMode === "earned" && effectiveBudget <= 0
+					? "No earned upshift budget yet — proactive unattended slow savings earn upshift credit first."
+					: `Session autonomous upshift budget ($${effectiveBudget.toFixed(4)} [${cfg.autonomousUpShiftBudgetMode}]) exhausted ($${input.autonomousUpShiftSpendUsd.toFixed(4)} spent).`;
 			return {
 				allowed: false,
 				code: "upshift_budget_exhausted",
-				reason: `Session autonomous upshift budget ($${cfg.autonomousUpShiftBudgetUsd.toFixed(2)}) exhausted ($${input.autonomousUpShiftSpendUsd.toFixed(4)} spent).`,
+				reason: detail,
 			};
 		}
 	}
@@ -245,19 +284,21 @@ export function checkAutonomousUpshiftExpiry(input: {
 	baseline: Exclude<GearMode, "async">;
 	turnsSinceModelShift: number;
 	autonomousUpShiftSpendUsd: number;
+	modelDownShiftSavedUsd?: number;
 	nowMs?: number;
 }): { expired: boolean; reason?: string } {
 	if (!input.modelGear || input.modelGear === "async") return { expired: false };
 	if (GEAR_SPEED_RANK[input.modelGear] <= GEAR_SPEED_RANK[input.baseline]) return { expired: false };
 
+	const effectiveBudget = computeEffectiveUpshiftBudgetUsd(input.cfg, input.modelDownShiftSavedUsd ?? 0);
 	if (
-		typeof input.cfg.autonomousUpShiftBudgetUsd === "number" &&
-		input.cfg.autonomousUpShiftBudgetUsd >= 0 &&
-		input.autonomousUpShiftSpendUsd >= input.cfg.autonomousUpShiftBudgetUsd
+		typeof effectiveBudget === "number" &&
+		effectiveBudget >= 0 &&
+		input.autonomousUpShiftSpendUsd >= effectiveBudget
 	) {
 		return {
 			expired: true,
-			reason: `upshift budget ($${input.cfg.autonomousUpShiftBudgetUsd.toFixed(2)}) reached`,
+			reason: `upshift budget ($${effectiveBudget.toFixed(4)} [${input.cfg.autonomousUpShiftBudgetMode}]) reached`,
 		};
 	}
 	if (input.cfg.autonomousUpShiftTTLTurns > 0 && input.turnsSinceModelShift >= input.cfg.autonomousUpShiftTTLTurns) {

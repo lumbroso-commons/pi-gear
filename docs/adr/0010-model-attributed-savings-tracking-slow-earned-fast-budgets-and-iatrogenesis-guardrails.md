@@ -9,8 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0010: Model-attributed savings tracking, `slow`-earned `fast` budgets, and iatrogenesis guardrails
 
 - **Date**: 2026-12-15
-- **Iteration**: 1
-- **Status**: Draft
+- **Iteration**: 2
+- **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Pinion 4 (`pinion@pi-gear`, Gemini 4 Hydrogen)
 
 **TL;DR**: Decide how `pi-gear` attributes proactive model-initiated `slow` savings separately from human-set `slow` savings without triggering Goodhart/latency iatrogenesis, whether `slow` savings should fund `fast` bursts, and how a future `pi-meditation` / `pi-freetime` sibling package composes over `pi.events`.
@@ -48,7 +48,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 ## Questions
 
 ### QST-MODEL-SAVINGS-ATTRIBUTION: Should `pi-gear` attribute proactive model `slow` savings separately from human-set `slow` savings — and should the model see its own savings counter?
-- Status: unanswered — awaiting Jérémie Lumbroso's ruling
+- Status: answered — Option A ratified by Jérémie Lumbroso (2026-12-15)
 - Why asking: Tracking `modelDownShiftSavedUsd` separately in `/gear receipt` and session telemetry is fun and informative, and `src/index.ts` already persists `humanGear` vs. `modelGear` entries on the branch. However, exposing a live *"dollars you saved"* scoreboard back into the model's `context` tail telemetry creates a direct Goodhart optimization target (padding `slow` turns or prematurely downshifting during interactive human work).
 - Need: pick a letter (or override — any shape answers)
 
@@ -61,13 +61,13 @@ Options:
 
 **A — human-facing-ledger-only-invisible-to-model.** *Rationale*: Gives Jérémie and fleet analytics the exact human-vs.-model attribution in `src/receipts.ts` (`summarizeBranchReceipts` already walks `pi-gear.state` `CustomEntry` records on the branch) while eliminating Goodhart/Hawthorne distortion at the source by never injecting a thrift scoreboard into `buildTailSituationalNote()` (`src/autonomous.ts`). *Confidence*: 0.88 — because `src/receipts.ts` already separates turns by branch `CustomEntry` state, and keeping `context` telemetry purely situational (`trigger_source`, `human_idle_seconds`, `baseline_gap`) preserves ungamed initiative as proven by `Vernier 4` and `pi-soundings`. *If wrong*: if empirical observation across seats shows models are measurably more motivated to adopt `slow` without padding or shortcutting when given gentle aggregate feedback (`model_saved_usd`), this flips to **B**.
 
-**ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+**ANS:** (by Jérémie Lumbroso, 2026-12-15)
+1. sounds good. (Option A — human-facing ledger attribution only, kept out of model context tail telemetry.)
 
 ---
 
 ### QST-EARNED-UPSHIFT-BUDGET: Should model-initiated `slow` savings fund `autonomousUpShiftBudgetUsd` ("slow down so you can speed up")?
-- Status: unanswered — awaiting Jérémie Lumbroso's ruling
+- Status: answered — Option A (`"earned"` / `"hybrid"` opt-in modes) ratified by Jérémie Lumbroso (2026-12-15)
 - Why asking: Right now `.pi/gear.json` uses a fixed `autonomousUpShiftBudgetUsd` (e.g. `$1.00/session`). Allowing a proportion (say `25%` or `50%`) of genuine unattended model-initiated `slow` savings to expand the session's `fast` budget could guarantee net-positive human economics while rewarding stewardship — OR it could induce latency gaming (downshifting when the human is waiting) or turn-padding (`sticker - billed` rises with longer outputs!).
 - Need: pick a letter (or override — any shape answers)
 
@@ -80,13 +80,13 @@ Options:
 
 **A — opt-in-proportional-earned-budget-unattended-only** *(or **B** if simplicity outranks earned credit)*. *Rationale*: Keeping `"fixed"` as default preserves zero-surprise safety, while gating opt-in `"hybrid"`/`"earned"` credit strictly to unattended turns (`human_idle_seconds >= 120` or `background_continuation`) with `earnedCreditRatio <= 0.50` guarantees the human always retains >=50% net cash savings and prevents models from slowing down interactive keyboard turns to earn `fast` credits; **C** risks zero net savings plus interactive latency degradation. *Confidence*: 0.78 — because unattended-only gating closes the interactive latency vector, though token-padding on unattended loops remains a theoretical Goodhart edge case worth watching via `receipt`. *If wrong*: if even unattended earned credits correlate with longer/chattier `slow` outputs in `/gear receipt` logs, this flips to **B**.
 
-**ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+**ANS:** (by Jérémie Lumbroso, 2026-12-15)
+2. sounds good, as a separate, opt-in mode; in particular, it should be possible for a human to never allow fast mode *unless* it has been earned through pro-active efficiency beforehand; a human who manually always sets to slow would never make the room for this for instance — I think this balancing is in line with what people expect. (Option A — opt-in `"earned"` / `"hybrid"` modes alongside `"fixed"` default.)
 
 ---
 
 ### QST-FREETIME-SIBLING-BOUNDARY: How should a future `pi-meditation` / `pi-freetime` idle-initiative package compose with `pi-gear`?
-- Status: unanswered — awaiting Jérémie Lumbroso's ruling
+- Status: deferred — shelved for later by Jérémie Lumbroso (2026-12-15)
 - Why asking: Letting a model explore unprompted thoughts after a human idle lapse becomes genuinely affordable at `-50%` `slow` or `/async`, and `pi-gear` already tracks `human_idle_seconds` and `pi-gear:batch:*`. We should draw the architectural boundary early so `pi-gear` stays focused (Herbert Simon's sparse coupling) without accidentally polluting a coding session's live `780k` KV cache during free-time wandering.
 - Need: pick a letter (or override — any shape answers)
 
@@ -99,21 +99,37 @@ Options:
 
 **A — separate-zero-dep-package-using-pi-events-and-isolated-session.** *Rationale*: Directly applies Herbert Simon's Empty-World hypothesis (`SKILL.md` §IV) and matches our `RFC-0001` / `ADR-0008` `pi.events` architecture (`dependencies: {}`): `pi-gear` stays strictly the cost-and-speed instrument, while `pi-meditation` can use `pi-gear:batch:submit` (for `/async` reflection) or an isolated child session in `slow` so it never blows away a `$0.03/turn` `99.7%` KV cache like the `784k` cache observed in our live session (`2026-12-15`). *Confidence*: 0.92 — grounded in `ADR-0006`, `ADR-0008`, and live cache-eviction math (`756.1k` uncached rebuild cost `$0.568` even at `0.500×`). *If wrong*: if Jérémie wants `pi-meditation` to have shared episodic continuity with the active session rather than a fresh branch, a `/fork`-like cloned session or `pi.events` summary bridge inside **A** handles that without adopting **B** or **C**.
 
-**ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+**ANS:** (by Jérémie Lumbroso, 2026-12-15)
+3. ok, let's shelve this idea for now. (Deferred until a dedicated sibling package is scoped; `Option A` zero-dep `pi.events` separation preserved as standing design note.)
 
 ---
 
 ## Decision
 
-*(Pending Jérémie Lumbroso's rulings on `QST-MODEL-SAVINGS-ATTRIBUTION`, `QST-EARNED-UPSHIFT-BUDGET`, and `QST-FREETIME-SIBLING-BOUNDARY`.)*
+### Chosen (`A · A · deferred`)
+
+1. **`QST-MODEL-SAVINGS-ATTRIBUTION` → Option A (Human-Facing Ledger Attribution Only)**:
+   - `summarizeBranchReceipts()` (`src/receipts.ts`) attributes turns by `human` vs. `model` (`modelGear`) vs. `auto-slow` (`autoSlowActive`) and prints `By initiative: human saved $X · model-initiated saved $Y` in `/gear receipt`, while `buildTailSituationalNote()` (`src/autonomous.ts`) **never** injects a savings scoreboard into model context.
+2. **`QST-EARNED-UPSHIFT-BUDGET` → Option A (Opt-In `"earned"` & `"hybrid"` Modes Alongside `"fixed"` Default)**:
+   - Added `autonomousUpShiftBudgetMode` (`"fixed"` | `"earned"` | `"hybrid"`), `earnedCreditRatio` (`0.5` default), `autonomousUpShiftBudgetMaxUsd`, and `earnedCreditMinIdleSeconds` (`120` default).
+   - Under `"earned"`, upshifts above baseline are refused (`No earned upshift budget yet`) unless the model has proactively earned unattended `modelDownShiftSavedUsd` below a higher human baseline (human-set `slow` turns earn `$0` fast credit).
+3. **`QST-FREETIME-SIBLING-BOUNDARY` → Deferred (`shelved`)**:
+   - Shelved `pi-meditation` / `pi-freetime` for future sibling-package exploration.
 
 ---
 
 ## Action Items
 
 - [x] Mint `ADR-0010` analyzing iatrogenesis risks, human-vs.-model savings attribution, `slow`-earned `fast` budgets, and `pi-meditation` composition — Owner: Pinion 4
-- [ ] Rule on `QST-MODEL-SAVINGS-ATTRIBUTION`, `QST-EARNED-UPSHIFT-BUDGET`, and `QST-FREETIME-SIBLING-BOUNDARY` — Owner: Jérémie Lumbroso
+- [x] Rule on `QST-MODEL-SAVINGS-ATTRIBUTION`, `QST-EARNED-UPSHIFT-BUDGET`, and `QST-FREETIME-SIBLING-BOUNDARY` — Owner: Jérémie Lumbroso
+- [x] Implement human-vs.-model `/gear receipt` attribution, `"earned"` / `"hybrid"` upshift budget modes, and Vitest coverage — Owner: Pinion 4
+
+---
+
+## Validation
+
+- [x] Jérémie Lumbroso: Ratified Option A on `QST-MODEL-SAVINGS-ATTRIBUTION` and `QST-EARNED-UPSHIFT-BUDGET` (`"earned"`/`"hybrid"` opt-in modes) and deferred `QST-FREETIME-SIBLING-BOUNDARY`
+- [x] Pinion 4: Verified human-vs.-model attribution, zero scoreboard leakage into `context` tail telemetry, and `"earned"` budget gating in `tests/gear.test.ts`
 
 ---
 
@@ -124,6 +140,12 @@ Options:
 - Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Minted `ADR-0010` with three structured questions and iatrogenesis analysis (Goodhart padding, interactive latency tax, effort conflation, and KV-cache eviction hazard).
 - Outcome: Minted at `Draft`.
+
+### Iteration 2 (2026-12-15)
+- Trigger: Jérémie Lumbroso's rulings (`A · A · deferred`) alongside Azimuth 4's `/gear receipt` & footer catches.
+- Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Closed all three questions (`A`, `A`, `deferred`), implemented `byAttribution` splits in `src/receipts.ts`, added `autonomousUpShiftBudgetMode` (`"fixed" | "earned" | "hybrid"`), `earnedCreditRatio`, and `modelDownShiftSavedUsd` in `src/types.ts` / `src/autonomous.ts` / `src/index.ts`, and verified in `tests/gear.test.ts`.
+- Outcome: `Draft → Implemented`.
 
 ---
 

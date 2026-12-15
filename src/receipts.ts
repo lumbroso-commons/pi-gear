@@ -1,7 +1,11 @@
 import { CUSTOM_ENTRY_TYPE, VALID_GEARS, type GearMode, type GearStateEntry } from "./types.ts";
 
+export type ReceiptAttribution = "human" | "model" | "auto-slow";
+
 export interface ReceiptTurnItem {
 	gear: GearMode;
+	attribution: ReceiptAttribution;
+	slippedToStandard: boolean;
 	model: string;
 	input: number;
 	output: number;
@@ -18,6 +22,7 @@ export interface ReceiptTurnItem {
 export interface ReceiptBucket {
 	turns: number;
 	verifiedTurns: number;
+	slippedTurns: number;
 	input: number;
 	output: number;
 	cacheRead: number;
@@ -29,6 +34,7 @@ export interface ReceiptBucket {
 export interface BranchReceiptSummary {
 	total: ReceiptBucket;
 	byGear: Partial<Record<GearMode, ReceiptBucket>>;
+	byAttribution: Record<ReceiptAttribution, ReceiptBucket>;
 	recentTurns: ReceiptTurnItem[];
 }
 
@@ -36,6 +42,7 @@ function emptyReceiptBucket(): ReceiptBucket {
 	return {
 		turns: 0,
 		verifiedTurns: 0,
+		slippedTurns: 0,
 		input: 0,
 		output: 0,
 		cacheRead: 0,
@@ -48,6 +55,7 @@ function emptyReceiptBucket(): ReceiptBucket {
 function addTurnToBucket(bucket: ReceiptBucket, turn: ReceiptTurnItem): void {
 	bucket.turns += 1;
 	if (turn.totalFromProvider) bucket.verifiedTurns += 1;
+	if (turn.slippedToStandard) bucket.slippedTurns += 1;
 	bucket.input += turn.input;
 	bucket.output += turn.output;
 	bucket.cacheRead += turn.cacheRead;
@@ -56,14 +64,31 @@ function addTurnToBucket(bucket: ReceiptBucket, turn: ReceiptTurnItem): void {
 	bucket.billedCost += turn.billedCost;
 }
 
+function isSlippedTurn(gear: GearMode, totalFromProvider: boolean, ratio: number | undefined): boolean {
+	if (!totalFromProvider || ratio === undefined) return false;
+	if (gear === "slow" || gear === "async") {
+		return ratio >= 0.95 && ratio <= 1.05;
+	}
+	if (gear === "fast" || gear === "ultrafast") {
+		return ratio >= 0.95 && ratio <= 1.05;
+	}
+	return false;
+}
+
 export function summarizeBranchReceipts(
 	branchEntries: ReadonlyArray<unknown>,
 	recentLimit = 5,
 ): BranchReceiptSummary {
 	const total = emptyReceiptBucket();
 	const byGear: Partial<Record<GearMode, ReceiptBucket>> = {};
+	const byAttribution: Record<ReceiptAttribution, ReceiptBucket> = {
+		human: emptyReceiptBucket(),
+		model: emptyReceiptBucket(),
+		"auto-slow": emptyReceiptBucket(),
+	};
 	const allTurns: ReceiptTurnItem[] = [];
 	let currentGear: GearMode = "normal";
+	let currentAttribution: ReceiptAttribution = "human";
 
 	for (const raw of branchEntries) {
 		if (!raw || typeof raw !== "object") continue;
@@ -72,6 +97,7 @@ export function summarizeBranchReceipts(
 			const data = entry.data as Partial<GearStateEntry> | undefined;
 			if (data?.gear && VALID_GEARS.has(data.gear)) {
 				currentGear = data.gear;
+				currentAttribution = data.autoSlowActive ? "auto-slow" : data.modelGear ? "model" : "human";
 			}
 			continue;
 		}
@@ -102,9 +128,12 @@ export function summarizeBranchReceipts(
 		const denom = input + cacheRead;
 		const cacheHitPct = denom > 0 ? (cacheRead / denom) * 100 : 0;
 		const ratio = totalFromProvider && stickerCost > 0 ? billedCost / stickerCost : undefined;
+		const slippedToStandard = isSlippedTurn(currentGear, totalFromProvider, ratio);
 
 		const turn: ReceiptTurnItem = {
 			gear: currentGear,
+			attribution: currentAttribution,
+			slippedToStandard,
 			model: typeof msg.model === "string" ? msg.model : "?",
 			input,
 			output,
@@ -122,12 +151,14 @@ export function summarizeBranchReceipts(
 		const gearBucket = byGear[currentGear] ?? emptyReceiptBucket();
 		addTurnToBucket(gearBucket, turn);
 		byGear[currentGear] = gearBucket;
+		addTurnToBucket(byAttribution[currentAttribution], turn);
 	}
 
-	const limit = Math.max(1, Math.min(25, recentLimit));
+	const limit = Math.max(1, Math.min(10000, recentLimit));
 	return {
 		total,
 		byGear,
+		byAttribution,
 		recentTurns: allTurns.slice(-limit),
 	};
 }
@@ -139,11 +170,13 @@ function fmtTokCount(n: number): string {
 }
 
 function fmtUsd(n: number): string {
-	return `$${n.toFixed(n > 0 && n < 0.01 ? 5 : 4)}`;
+	const safe = Math.abs(n) < 0.000005 ? 0 : n;
+	return `$${safe.toFixed(safe > 0 && safe < 0.01 ? 5 : 4)}`;
 }
 
 function fmtBucketSummary(label: string, b: ReceiptBucket): string {
-	const saved = b.stickerCost - b.billedCost;
+	const rawSaved = b.stickerCost - b.billedCost;
+	const saved = Math.abs(rawSaved) < 0.00005 ? 0 : rawSaved;
 	const ratio = b.stickerCost > 0 ? b.billedCost / b.stickerCost : 1;
 	const verifiedNote =
 		b.verifiedTurns === b.turns
@@ -151,9 +184,10 @@ function fmtBucketSummary(label: string, b: ReceiptBucket): string {
 			: b.verifiedTurns === 0
 				? "estimate only"
 				: `${b.verifiedTurns}/${b.turns} provider-verified`;
+	const slipNote = b.slippedTurns > 0 ? ` · ${b.slippedTurns}/${b.turns} slipped→1×` : "";
 	const tokSummary = `${fmtTokCount(b.input)} in + ${fmtTokCount(b.cacheRead)} cached${b.cacheWrite > 0 ? ` + ${fmtTokCount(b.cacheWrite)} cw` : ""} + ${fmtTokCount(b.output)} out`;
 	const diffLabel = saved >= 0 ? `saved ${fmtUsd(saved)}` : `surcharge +${fmtUsd(-saved)}`;
-	return `  ${label} (${b.turns} turns · ${tokSummary}): sticker ${fmtUsd(b.stickerCost)} → billed ${fmtUsd(b.billedCost)} (${ratio.toFixed(3)}× · ${diffLabel} · ${verifiedNote})`;
+	return `  ${label} (${b.turns} turns · ${tokSummary}): sticker ${fmtUsd(b.stickerCost)} → billed ${fmtUsd(b.billedCost)} (${ratio.toFixed(3)}× · ${diffLabel}${slipNote} · ${verifiedNote})`;
 }
 
 export function formatGearReceipt(
@@ -173,6 +207,22 @@ export function formatGearReceipt(
 	if (activeBucket && activeBucket.turns > 0 && activeBucket.turns !== summary.total.turns) {
 		lines.push(fmtBucketSummary(`In gear:${activeGear}`, activeBucket));
 	}
+	const modelBucket = summary.byAttribution.model;
+	if (modelBucket.turns > 0) {
+		const mSavedRaw = modelBucket.stickerCost - modelBucket.billedCost;
+		const mSaved = Math.abs(mSavedRaw) < 0.00005 ? 0 : mSavedRaw;
+		const hSavedRaw = summary.byAttribution.human.stickerCost - summary.byAttribution.human.billedCost;
+		const hSaved = Math.abs(hSavedRaw) < 0.00005 ? 0 : hSavedRaw;
+		const autoSavedRaw = summary.byAttribution["auto-slow"].stickerCost - summary.byAttribution["auto-slow"].billedCost;
+		const autoSaved = Math.abs(autoSavedRaw) < 0.00005 ? 0 : autoSavedRaw;
+		const autoPart =
+			summary.byAttribution["auto-slow"].turns > 0
+				? ` · auto-slow ${autoSaved >= 0 ? "saved" : "cost"} ${fmtUsd(Math.abs(autoSaved))} (${summary.byAttribution["auto-slow"].turns} turns)`
+				: "";
+		lines.push(
+			`  By initiative: human ${hSaved >= 0 ? "saved" : "surcharge"} ${fmtUsd(Math.abs(hSaved))} (${summary.byAttribution.human.turns} turns) · model-initiated ${mSaved >= 0 ? "saved" : "surcharge"} ${fmtUsd(Math.abs(mSaved))} (${modelBucket.turns} turns)${autoPart}`,
+		);
+	}
 	lines.push(`  Last ${summary.recentTurns.length} turn(s):`);
 	for (const t of summary.recentTurns) {
 		const cwPart = t.cacheWrite > 0 ? ` + ${fmtTokCount(t.cacheWrite)} cw` : "";
@@ -183,8 +233,10 @@ export function formatGearReceipt(
 				: t.totalFromProvider
 					? "verified"
 					: "estimate";
+		const gearTag = t.slippedToStandard ? `${t.gear} · slipped→1×` : t.gear;
+		const attrTag = t.attribution === "model" ? " · auto" : t.attribution === "auto-slow" ? " · schedule" : "";
 		lines.push(
-			`    • [${t.gear}] ${tokPart} | sticker ${fmtUsd(t.stickerCost)} → billed ${fmtUsd(t.billedCost)} (${ratioPart})`,
+			`    • [${gearTag}${attrTag}] ${tokPart} | sticker ${fmtUsd(t.stickerCost)} → billed ${fmtUsd(t.billedCost)} (${ratioPart})`,
 		);
 	}
 	return lines.join("\n");

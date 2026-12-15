@@ -179,7 +179,7 @@ export function formatGearHelpText(version = readPackageVersion()): string {
 		`  /async collect [id] [--out file]  Collect results`,
 		`Diagnostics & billing:`,
 		`  /gear status               Active telegraph, control mode, baseline, & endpoint catalog`,
-		`  /gear receipt [N]          Audit token counts & sticker vs. provider-billed ratio`,
+		`  /gear receipt [N|all]      Audit token counts & sticker vs. provider-billed ratio`,
 		`  /gear probe                Re-check endpoint catalog (alias: retry)`,
 		`  /gear version | help       Show loaded pi-gear version or this help`,
 	].join("\n");
@@ -246,6 +246,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	let modelReason: string | undefined;
 	let autoSlowActive = false;
 	let autonomousUpShiftSpendUsd = 0;
+	let modelDownShiftSavedUsd = 0;
 	let turnsSinceHumanShift = 0;
 	let turnsSinceLastModelShift = 999;
 	let turnsSinceLastReminder = 999;
@@ -361,6 +362,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			...(modelReason !== undefined ? { modelReason } : {}),
 			autoSlowActive,
 			...(autonomousUpShiftSpendUsd > 0 ? { autonomousUpShiftSpendUsd } : {}),
+			...(modelDownShiftSavedUsd > 0 ? { modelDownShiftSavedUsd } : {}),
 		});
 	}
 
@@ -604,6 +606,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		modelReason = restored?.modelReason;
 		autoSlowActive = Boolean(restored?.autoSlowActive);
 		autonomousUpShiftSpendUsd = restored?.autonomousUpShiftSpendUsd ?? 0;
+		modelDownShiftSavedUsd = restored?.modelDownShiftSavedUsd ?? 0;
 		turnsSinceHumanShift = 0;
 		turnsSinceLastModelShift = 999;
 		turnsSinceLastReminder = 999;
@@ -1011,6 +1014,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			baseline,
 			turnsSinceModelShift: turnsSinceLastModelShift,
 			autonomousUpShiftSpendUsd,
+			modelDownShiftSavedUsd,
 			nowMs: nowFn(),
 		});
 		if (expiry.expired) {
@@ -1594,7 +1598,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					: undefined;
 			const expectedMultiplier = getExpectedMultiplier(activeGear, config);
 
-			// Track extra spend for model-initiated upshifts above baseline (ADR-0009 circuit breaker)
+			// Track extra spend for model-initiated upshifts above baseline (ADR-0009) and
+			// unattended savings for proactive model-initiated downshifts below baseline (ADR-0010).
 			const baseline = computeEffectiveBaseline(autoCfg, humanGear);
 			if (
 				modelGear &&
@@ -1607,6 +1612,21 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					autonomousUpShiftSpendUsd += extraUsd;
 				} else if (turnCost > 0 && (expectedMultiplier ?? 1) > 1) {
 					autonomousUpShiftSpendUsd += turnCost * (1 - 1 / (expectedMultiplier ?? 2));
+				}
+			} else if (
+				modelGear === "slow" &&
+				GEAR_SPEED_RANK[baseline] > GEAR_SPEED_RANK.slow &&
+				verification !== "slipped"
+			) {
+				const idleSec = Math.max(0, (nowFn() - lastHumanInteractionAt) / 1000);
+				const isUnattended =
+					currentTriggerSource !== "human_interactive" || idleSec >= autoCfg.earnedCreditMinIdleSeconds;
+				if (isUnattended) {
+					const turnCost = typeof c?.total === "number" ? c.total : sticker * (expectedMultiplier ?? 0.5);
+					const saved = Math.max(0, sticker - turnCost);
+					if (saved > 0) {
+						modelDownShiftSavedUsd += saved;
+					}
 				}
 			}
 
@@ -1866,6 +1886,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				targetSupported,
 				targetUnsupportedReason,
 				autonomousUpShiftSpendUsd,
+				modelDownShiftSavedUsd,
 				nowMs: nowFn(),
 			});
 

@@ -379,7 +379,9 @@ describe("pi-gear gearbox & engine-order telegraph", () => {
 		);
 		expect(formatTelegraphBadge("fast", "default")).toBe("⚠︎ gear:fast · slipped→1× (busy)");
 		expect(formatTelegraphBadge("slow", "default", { slipCause: "zdr" })).toBe("⚠︎ gear:slow · slipped→1× (zdr)");
-		expect(formatTelegraphBadge("slow", "default", { slipCause: "pinned" })).toBe("⚠︎ gear:slow · slipped→1× (pinned)");
+		expect(formatTelegraphBadge("slow", "default", { slipCause: "pinned" })).toBe(
+			"⚠︎ gear:slow · slipped→1× (pinned · /slow unlock)",
+		);
 		expect(formatTelegraphBadge("slow", "standard", { retrying: true })).toBe(
 			"⚠︎ gear:slow · slipped→1× (busy, retrying)",
 		);
@@ -704,7 +706,7 @@ describe("Regression tests", () => {
 			{ model: "anthropic/claude-opus-5.5", data: { provider: "Amazon Bedrock", usage: { service_tier: "default" } } },
 			ctx,
 		);
-		expect(statuses.at(-1)).toBe("⚠︎ gear:fast · slipped→1× (pinned)");
+		expect(statuses.at(-1)).toBe("⚠︎ gear:fast · slipped→1× (pinned · /fast unlock)");
 		expect(notifications.at(-1)?.msg).toContain("Amazon Bedrock");
 		expect(notifications.at(-1)?.msg).toContain("/fast unlock");
 
@@ -846,7 +848,7 @@ describe("Regression tests", () => {
 			ctx,
 		);
 
-		expect(statuses.at(-1)).toBe("⚠︎ gear:slow · slipped→1× (pinned)");
+		expect(statuses.at(-1)).toBe("⚠︎ gear:slow · slipped→1× (pinned · /slow unlock)");
 		expect(turnEvents[0]?.slipCause).toBe("pinned");
 		const toast = notifications.at(-1)?.msg ?? "";
 		expect(toast).toContain("encrypted reasoning is bound to Google");
@@ -3147,5 +3149,213 @@ describe("ADR-0009 v0.7.0 autonomous agent gear-shifting (set_gear) & autoSlowWi
 		expect(notifications[2]!.msg).toContain("Synchronous turn gears");
 		expect(notifications[2]!.msg).toContain("/gear version | help");
 		expect(notifications[3]!.msg).toMatch(/pi-gear v\d+\.\d+\.\d+ · Telegraph:/);
+	});
+
+	it("Regression (Azimuth 4 pi-bearings catch): un-caps /gear receipt [N|all], suppresses -0 surcharge noise, marks slipped->1x turns, and surfaces /slow unlock in pinned footer", () => {
+		// 1. Pinned footer badge exposes actionable unlock command even after toast scrolls off
+		expect(
+			formatTelegraphBadge("slow", "default", { slipCause: "pinned" }),
+		).toBe("⚠︎ gear:slow · slipped→1× (pinned · /slow unlock)");
+
+		// 2. 40 turns + floating-point -2e-16 zero-epsilon + slipped slow turn at 1.000x
+		const branch: Array<any> = [];
+		for (let i = 0; i < 33; i++) {
+			branch.push({
+				type: "message",
+				message: {
+					role: "assistant",
+					model: "google/gemini-4-hydrogen",
+					usage: {
+						input: 2000,
+						output: 200,
+						cacheRead: 200_000,
+						cacheWrite: 0,
+						totalTokens: 202_200,
+						cost: { input: 0.003, output: 0.0015, cacheRead: 0.015, cacheWrite: 0, total: 0.019500000000000003, totalFromProvider: true },
+					},
+				},
+			});
+		}
+		branch.push({
+			type: "custom",
+			customType: "pi-gear.state",
+			data: { gear: "slow", humanGear: "slow" },
+		});
+		for (let i = 0; i < 7; i++) {
+			branch.push({
+				type: "message",
+				message: {
+					role: "assistant",
+					model: "google/gemini-4-hydrogen",
+					usage: {
+						input: 2500,
+						output: 160,
+						cacheRead: 263_000,
+						cacheWrite: 0,
+						totalTokens: 265_660,
+						cost: { input: 0.00375, output: 0.0012, cacheRead: 0.019725, cacheWrite: 0, total: 0.024675, totalFromProvider: true },
+					},
+				},
+			});
+		}
+
+		// Explicit N > 25 works and "all" returns all 40 turns
+		const parsed50 = parseGearCommandArgs("receipt 50");
+		expect(parsed50).toEqual({ action: "receipt", receiptLimit: 50 });
+		const parsedAll = parseGearCommandArgs("receipt all");
+		expect(parsedAll.receiptLimit).toBeGreaterThanOrEqual(40);
+
+		const summary = summarizeBranchReceipts(branch, 50);
+		expect(summary.recentTurns).toHaveLength(40);
+		const formatted = formatGearReceipt(summary, "slow", false);
+		expect(formatted).not.toContain("surcharge +$0.00000");
+		expect(formatted).toContain("saved $0.0000");
+		expect(formatted).toContain("7/7 slipped→1×");
+		expect(formatted).toContain("[slow · slipped→1×]");
+		expect(formatted).toContain("Last 40 turn(s):");
+	});
+
+	it("ADR-0010: attributes human vs. model savings in /gear receipt (invisible to model context) and enforces earned upshift budgets", async () => {
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		const configPath = join(dir, "gear.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				allowAutonomousGearShifting: true,
+				allowDiscretionaryGearUpShift: true,
+				autonomousUpShiftBudgetMode: "earned",
+				earnedCreditRatio: 0.5,
+				gearShiftCooldownTurns: 0,
+				humanOverrideLockMode: "none",
+			}),
+		);
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-hydrogen": {
+						fetchedAt: Date.now(),
+						endpoints: [
+							{ tag: "google-ai-studio", quantization: "unknown" },
+							{ tag: "google-ai-studio/flex", service_tier: "flex", quantization: "unknown" },
+							{ tag: "google-ai-studio/priority", service_tier: "priority", quantization: "unknown" },
+						],
+					},
+				},
+			},
+			cachePath,
+		);
+
+		let nowMs = 1_797_300_000_000;
+		const branch: Array<any> = [];
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const tools = new Map<string, any>();
+		const notifications: Array<{ msg: string; level: string }> = [];
+
+		piGearExtension(
+			{
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				registerTool(def: any) {
+					tools.set(def.name, def);
+				},
+				appendEntry(customType: string, data: any) {
+					branch.push({ type: "custom", customType, data });
+				},
+			} as any,
+			{
+				cachePath,
+				errorsPath: join(dir, "gear-errors.jsonl"),
+				configPath,
+				jobsDir: join(dir, "gear-jobs"),
+				nowFn: () => nowMs,
+			},
+		);
+
+		const ctx = {
+			hasUI: true,
+			cwd: dir,
+			model: {
+				provider: "openrouter",
+				id: "google/gemini-4-hydrogen",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+			},
+			sessionManager: { getBranch: () => branch },
+			getContextUsage: () => ({ tokens: 2000, contextWindow: 1_048_576, percent: 0.2 }),
+			ui: {
+				setStatus() {},
+				notify(msg: string, level: string) {
+					notifications.push({ msg, level });
+				},
+			},
+		};
+
+		await handlers.get("session_start")![0]({}, ctx);
+		const setGear = tools.get("set_gear");
+
+		// 1. Before any proactive slow savings, "earned" mode blocks fast upshift
+		const noCreditYet = await setGear.execute("eg-1", { gear: "fast", reason: "want speed" }, undefined, undefined, ctx);
+		expect(noCreditYet.isError).toBe(true);
+		expect(noCreditYet.details.code).toBe("upshift_budget_exhausted");
+
+		// 2. Human manually sets slow and saves $0.10 -> human-set slow earns ZERO model fast credit!
+		await commands.get("gear")!("slow", ctx);
+		await handlers.get("turn_start")![0]({}, ctx);
+		await handlers.get("before_agent_start")![0]({ messageType: "custom" }, ctx);
+		const humanSlowMsg = {
+			role: "assistant",
+			model: "google/gemini-4-hydrogen",
+			stopReason: "stop",
+			usage: { input: 1000, output: 100, cacheRead: 100_000, cacheWrite: 0, totalTokens: 101_100, cost: { input: 0.1, output: 0.1, cacheRead: 0, cacheWrite: 0, total: 0.1, totalFromProvider: true } },
+		};
+		branch.push({ type: "message", message: humanSlowMsg });
+		await handlers.get("message_end")![0]({ type: "message_end", message: humanSlowMsg }, ctx);
+
+		// Reset human baseline back to normal -> fast is STILL blocked because human-slow didn't earn model credit
+		await commands.get("gear")!("normal", ctx);
+		const stillBlocked = await setGear.execute("eg-2", { gear: "fast", reason: "still zero earned" }, undefined, undefined, ctx);
+		expect(stillBlocked.isError).toBe(true);
+		expect(stillBlocked.details.code).toBe("upshift_budget_exhausted");
+
+		// 3. Model proactively downshifts to slow during unattended loop -> saves $0.20 (earns $0.10 credit at 0.5x)
+		await setGear.execute("eg-3", { gear: "slow", reason: "unattended audit" }, undefined, undefined, ctx);
+		await handlers.get("before_agent_start")![0]({ messageType: "custom" }, ctx);
+		await handlers.get("turn_start")![0]({}, ctx);
+		handlers.get("provider_stream_event")![0]({ model: "google/gemini-4-hydrogen", data: { service_tier: "flex" } }, ctx);
+		const modelSlowMsg = {
+			role: "assistant",
+			model: "google/gemini-4-hydrogen",
+			stopReason: "stop",
+			usage: { input: 1000, output: 100, cacheRead: 100_000, cacheWrite: 0, totalTokens: 101_100, cost: { input: 0.2, output: 0.2, cacheRead: 0, cacheWrite: 0, total: 0.2, totalFromProvider: true } },
+		};
+		branch.push({ type: "message", message: modelSlowMsg });
+		await handlers.get("message_end")![0]({ type: "message_end", message: modelSlowMsg }, ctx);
+
+		// Model context tail telemetry NEVER exposes a thrift scoreboard (Goodhart prevention)
+		const ctxOut = await handlers.get("context")![0]({ type: "context", messages: [{ role: "user", content: "continue" }] }, ctx);
+		expect(ctxOut.messages[0].content).not.toContain("saved");
+
+		// Now fast upshift IS permitted from earned $0.10 credit!
+		const earnedFast = await setGear.execute("eg-4", { gear: "fast", reason: "critical final check" }, undefined, undefined, ctx);
+		expect(earnedFast.isError).toBeUndefined();
+		expect(earnedFast.details).toMatchObject({ ok: true, gear: "fast" });
+
+		// Human-facing /gear receipt clearly separates human vs model-initiated savings
+		notifications.length = 0;
+		await commands.get("gear")!("receipt", ctx);
+		const receiptText = notifications.at(-1)?.msg ?? "";
+		expect(receiptText).toContain("By initiative: human saved $0.1000 (1 turns) · model-initiated saved $0.2000 (1 turns)");
+		expect(receiptText).toContain("[slow · auto]");
 	});
 });
