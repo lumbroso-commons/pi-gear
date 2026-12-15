@@ -172,6 +172,8 @@ const FANCY_FOOTER_READY_EVENT = "pi-fancy-footer:ready";
 const SERVICE_TIER_STATE_EVENT = "pi:service-tier:state";
 const SERVICE_TIER_TURN_EVENT = "pi:service-tier:turn";
 const SERVICE_TIER_QUERY_EVENT = "pi:service-tier:query";
+const BEARINGS_TURN_EVENT = "pi:bearings:turn";
+const BEARINGS_QUERY_EVENT = "pi:bearings:query";
 
 export function readPackageVersion(): string {
 	try {
@@ -182,7 +184,7 @@ export function readPackageVersion(): string {
 	} catch {
 		// Fall back if bundled without package.json adjacent
 	}
-	return "0.7.1";
+	return "0.8.0";
 }
 
 export function formatGearHelpText(version = readPackageVersion()): string {
@@ -277,6 +279,9 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	let turnsSinceLastReminder = 999;
 	let lastHumanInteractionAt = nowFn();
 	let currentTriggerSource: "human_interactive" | "background_continuation" | "custom_trigger" = "human_interactive";
+	let bearingsActive = false;
+	let bearingsTriggerSource: string | undefined;
+	let bearingsHumanIdleMs: number | null | undefined;
 	let retryArmed = false;
 	let lastServedTier: string | undefined;
 	let activeAliasedDeployment: string | undefined;
@@ -395,6 +400,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 	function emitServiceTierState(overrideVerification?: PiServiceTierVerification): void {
 		const config = readEffectiveConfig();
+		const autoCfg = resolveAutonomousConfig(config);
+		const baseline = computeEffectiveBaseline(autoCfg, humanGear);
 		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
 		const observed = overrideVerification
 			? (currentTurnServedTier ?? lastServedTier)
@@ -405,6 +412,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			source: "pi-gear",
 			requestedTier: gearToServiceTier(activeGear),
 			displayLabel: activeGear,
+			baselineTier: gearToServiceTier(baseline),
+			setter: modelGear ? "model" : "human",
 			strict: strictMode,
 			paused: false,
 			provider: currentModel.provider,
@@ -484,6 +493,26 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		const evt = msg as Partial<PiServiceTierStateEvent>;
 		if (evt.protocol !== 1 || !evt.source || evt.source === "pi-gear" || !evt.requestedTier) return;
 		peerActiveTiers.set(evt.source, evt as PiServiceTierStateEvent);
+	});
+
+	const stopBearingsTurn = pi.events?.on(BEARINGS_TURN_EVENT, (msg) => {
+		if (!msg || typeof msg !== "object") return;
+		const evt = msg as {
+			protocol?: number;
+			source?: string;
+			triggerSource?: string;
+			humanIdleMs?: number | null;
+		};
+		if (evt.protocol !== 1 || evt.source !== "pi-bearings") return;
+		bearingsActive = true;
+		if (typeof evt.triggerSource === "string") {
+			bearingsTriggerSource = evt.triggerSource;
+			currentTriggerSource =
+				evt.triggerSource === "human_interactive" ? "human_interactive" : "background_continuation";
+		}
+		if (evt.humanIdleMs === null || typeof evt.humanIdleMs === "number") {
+			bearingsHumanIdleMs = evt.humanIdleMs;
+		}
 	});
 
 	pi.events?.on("pi-agents:hooks:discover", (request) => {
@@ -1013,6 +1042,11 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		await warmOpenRouterCatalogIfNeeded();
 		evaluateAndApplyAutoSlowWindow(ctx);
 		await batchService.onSessionStart(ctx);
+		pi.events?.emit(BEARINGS_QUERY_EVENT, {
+			protocol: 1,
+			requester: "pi-gear",
+			...(currentSessionId ? { sessionId: currentSessionId } : {}),
+		});
 		// Re-emit after catalog warm / schedule eval in case startup readiness changed
 		emitServiceTierState();
 	});
@@ -1098,19 +1132,44 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		if (includeHint) {
 			turnsSinceLastReminder = 0;
 		}
+		const effectiveIdleSec =
+			bearingsActive && typeof bearingsHumanIdleMs === "number"
+				? Math.max(0, bearingsHumanIdleMs / 1000)
+				: Math.max(0, (nowFn() - lastHumanInteractionAt) / 1000);
+		const verificationState = computeVerificationState(activeGear, lastServedTier, surface);
+		const pinnedSlip =
+			activeGear !== "normal" && verificationState === "slipped" && slipCause === "pinned"
+				? { provider: currentTurnObservedProvider, allowAutonomousUnlock: autoCfg.allowAutonomousUnlock }
+				: undefined;
+		const branchEncryptedPin =
+			!pinnedSlip &&
+			activeGear === "normal" &&
+			surface === "openrouter" &&
+			unlockWatermark === undefined &&
+			!unlockPending &&
+			hasBranchEncryptedReasoning(ctx.sessionManager.getBranch())
+				? { allowAutonomousUnlock: autoCfg.allowAutonomousUnlock }
+				: undefined;
+
 		const note = buildTailSituationalNote({
 			activeGear,
 			baseline,
 			attribution: autoSlowActive ? "auto-slow" : modelGear ? "model" : "human",
 			modelReason,
 			triggerSource: currentTriggerSource,
-			humanIdleSeconds: Math.max(0, (nowFn() - lastHumanInteractionAt) / 1000),
+			humanIdleSeconds: effectiveIdleSec,
 			includeAutoDownShiftHint: includeHint,
 			autoTarget: autoCfg.autoGearSpeedTarget,
+			bearingsActive,
+			pinnedSlip,
+			branchEncryptedPin,
 		});
 		const filtered = event.messages.filter(
 			(m) => !(m && typeof m === "object" && (m as { customType?: string }).customType === "pi-gear-situational-telemetry"),
 		);
+		if (!note) {
+			return filtered.length === event.messages.length ? undefined : { messages: filtered as typeof event.messages };
+		}
 		const updated = appendTailTelemetryToMessages(filtered, note);
 		if (!updated) return undefined;
 		return { messages: updated as typeof event.messages };
@@ -1131,6 +1190,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		stopFancyFooterReady?.();
 		stopTierQuery?.();
 		stopPeerTierState?.();
+		stopBearingsTurn?.();
 		pi.events?.emit(FANCY_FOOTER_WIDGET_EVENT, {
 			protocol: FANCY_FOOTER_PROTOCOL,
 			type: "remove",
@@ -1727,9 +1787,13 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				GEAR_SPEED_RANK[baseline] > GEAR_SPEED_RANK.slow &&
 				verification !== "slipped"
 			) {
-				const idleSec = Math.max(0, (nowFn() - lastHumanInteractionAt) / 1000);
+				const idleSec =
+					bearingsActive && typeof bearingsHumanIdleMs === "number"
+						? Math.max(0, bearingsHumanIdleMs / 1000)
+						: Math.max(0, (nowFn() - lastHumanInteractionAt) / 1000);
+				const effectiveTrigger = bearingsActive && bearingsTriggerSource ? bearingsTriggerSource : currentTriggerSource;
 				const isUnattended =
-					currentTriggerSource !== "human_interactive" || idleSec >= autoCfg.earnedCreditMinIdleSeconds;
+					effectiveTrigger !== "human_interactive" || idleSec >= autoCfg.earnedCreditMinIdleSeconds;
 				if (isUnattended) {
 					const turnCost = typeof c?.total === "number" ? c.total : sticker * (expectedMultiplier ?? 0.5);
 					const saved = Math.max(0, sticker - turnCost);
@@ -2031,24 +2095,30 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		name: "set_gear",
 		label: "Set Inference Gear",
 		description:
-			"Shift inference serving tier (slow=-50% economy, normal=1x standard, fast=priority, ultrafast). Strictly controls serving speed/cost ONLY — never thinking depth, reasoning effort, or model identity.",
+			"Shift inference serving tier (slow=-50% economy, normal=1x standard, fast=priority, ultrafast). Strictly controls serving speed/cost ONLY — never thinking depth, reasoning effort, or model identity. Pass unlock=true when migrating an encrypted-pinned OpenRouter session across endpoints.",
 		promptSnippet:
-			"Adjust serving speed/cost gear (slow, normal, fast, ultrafast) with a short reason when discretionary downshifting/upshifting is permitted.",
+			"Adjust serving speed/cost gear (slow, normal, fast, ultrafast, optional unlock=true) with a short reason when discretionary downshifting/upshifting is permitted.",
 		promptGuidelines: [
 			"Gear controls serving latency and price ONLY — never reasoning depth or rigor.",
 			"Downshift to slow during unattended background loops when human latency does not bind; return to your baseline when interactive latency matters.",
+			"If an OpenRouter session is pinned to 1x by prior encrypted reasoning on another endpoint, pass unlock=true (only when migrating intentionally; causes a 1-turn cache rebuild while leaving saved history intact).",
 		],
 		parameters: {
 			type: "object",
 			properties: {
 				gear: { type: "string", enum: ["slow", "normal", "fast", "ultrafast"] },
 				reason: { type: "string", description: "Short reason explaining why this serving-tier shift fits the work." },
+				unlock: {
+					type: "boolean",
+					description:
+						"Optional: omit pre-unlock encrypted reasoning outbound to migrate a pinned OpenRouter session across endpoints (1-turn cache rebuild; history preserved).",
+				},
 			},
 			required: ["gear", "reason"],
 		} as any,
 		async execute(_toolCallId, rawParams, _signal, _onUpdate, ctx) {
 			syncModelContext(ctx);
-			const params = (rawParams ?? {}) as { gear?: string; reason?: string };
+			const params = (rawParams ?? {}) as { gear?: string; reason?: string; unlock?: boolean };
 			const parsedTarget = parseGearMode(params.gear);
 			if (!parsedTarget || parsedTarget === "async") {
 				return {
@@ -2065,6 +2135,20 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 			const config = readEffectiveConfig();
 			const autoCfg = resolveAutonomousConfig(config);
+			const wantUnlock = params.unlock === true;
+			if (wantUnlock && !autoCfg.allowAutonomousUnlock) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `set_gear refused (unlock_disabled): Autonomous encrypted-reasoning unlock is disabled (allowAutonomousUnlock=false); ask the human to run /${parsedTarget} unlock.`,
+						},
+					],
+					details: { ok: false, code: "unlock_disabled" },
+					isError: true,
+				};
+			}
+
 			let targetSupported = true;
 			let targetUnsupportedReason: string | undefined;
 			let nextAlias: string | undefined;
@@ -2107,7 +2191,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				};
 			}
 
-			if (parsedTarget === currentSyncGear) {
+			if (parsedTarget === currentSyncGear && !wantUnlock) {
 				return {
 					content: [
 						{
@@ -2125,22 +2209,36 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			}
 
 			const prevGear = activeGear;
+			const sameGearUnlock = parsedTarget === currentSyncGear && wantUnlock;
 			activeGear = parsedTarget;
-			strictMode = false;
+			if (!sameGearUnlock) {
+				strictMode = false;
+			}
 			activeAliasedDeployment = nextAlias;
 			autoSlowActive = false;
-			if (verdict.isReturnToBaseline && parsedTarget === verdict.baseline) {
-				modelGear = undefined;
-				modelSetAt = undefined;
-				modelReason = undefined;
-			} else {
-				modelGear = parsedTarget;
-				modelSetAt = nowFn();
-				modelReason = (params.reason ?? "").trim();
+			if (!sameGearUnlock) {
+				if (verdict.isReturnToBaseline && parsedTarget === verdict.baseline) {
+					modelGear = undefined;
+					modelSetAt = undefined;
+					modelReason = undefined;
+				} else {
+					modelGear = parsedTarget;
+					modelSetAt = nowFn();
+					modelReason = (params.reason ?? "").trim();
+				}
+			}
+			if (wantUnlock) {
+				unlockPending = true;
+				pi.events?.emit("pi-gear:unlock", {
+					protocol: 1,
+					phase: "armed",
+					timestamp: nowFn(),
+				} satisfies PiGearUnlockEvent);
 			}
 			turnsSinceLastModelShift = 0;
 			lastServedTier = undefined;
 			slipCause = "busy";
+			shownSpilloverToast = false;
 			persistGearState();
 			updateUi(ctx);
 			emitServiceTierState();
@@ -2153,6 +2251,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				provider: currentModel.provider,
 				modelId: currentModel.id,
 				attribution: "model",
+				...(wantUnlock ? { unlockArmed: true } : {}),
 				reason: (params.reason ?? "").trim(),
 				timestamp: nowFn(),
 			});
@@ -2161,12 +2260,21 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				previousGear: prevGear,
 				gear: parsedTarget,
 				attribution: "model",
+				...(wantUnlock ? { unlockArmed: true } : {}),
 				reason: (params.reason ?? "").trim(),
 				timestamp: nowFn(),
 			});
 
-			const note = `Shifted ${prevGear} → ${parsedTarget} (baseline: ${verdict.baseline}; reason: ${(params.reason ?? "").trim()}). Remember: gear affects serving latency/cost only, never thinking depth.`;
-			if (ctx.hasUI) ctx.ui.notify(`⚙︎ Model shifted gear: ${prevGear} → ${parsedTarget} (${(params.reason ?? "").trim()})`, "info");
+			const unlockMsg = wantUnlock
+				? " Unlock armed: pre-unlock outbound encrypted reasoning will be omitted on the next turn (saved session history intact; expect a 1-turn cache rebuild)."
+				: "";
+			const note = `${sameGearUnlock ? `Armed unlock for gear:${parsedTarget}` : `Shifted ${prevGear} → ${parsedTarget}`} (baseline: ${verdict.baseline}; reason: ${(params.reason ?? "").trim()}).${unlockMsg} Remember: gear affects serving latency/cost only, never thinking depth.`;
+			if (ctx.hasUI) {
+				ctx.ui.notify(
+					`⚙︎ Model ${sameGearUnlock ? `armed unlock for ${parsedTarget}` : `shifted gear: ${prevGear} → ${parsedTarget}`}${wantUnlock ? " [unlock]" : ""} (${(params.reason ?? "").trim()})`,
+					"info",
+				);
+			}
 			return {
 				content: [{ type: "text", text: note }],
 				details: {
@@ -2174,6 +2282,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					previousGear: prevGear,
 					gear: parsedTarget,
 					baseline: verdict.baseline,
+					...(wantUnlock ? { unlockArmed: true } : {}),
 					reason: (params.reason ?? "").trim(),
 				},
 			};

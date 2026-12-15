@@ -16,6 +16,9 @@ export interface PiServiceTierStateEvent {
 	source: string;
 	requestedTier: PiServiceTier;
 	displayLabel?: string;
+	/** ADR-0009 / pi-bearings synergy: effective baseline service tier & who set current gear. */
+	baselineTier?: PiServiceTier;
+	setter?: "human" | "model";
 	strict?: boolean;
 	paused?: boolean;
 	provider?: string;
@@ -246,6 +249,8 @@ export interface GearConfigFile {
 	autonomousUpShiftBudgetMaxUsd?: number;
 	/** Minimum human idle seconds for interactive-triggered turns to count as unattended for earned credit (default 120). */
 	earnedCreditMinIdleSeconds?: number;
+	/** Default true: allow models to pass `unlock: true` to `set_gear` when migrating an encrypted-pinned OpenRouter session across endpoints. */
+	allowAutonomousUnlock?: boolean;
 	/** Sub-agent inheritance policy via pi-agents:hooks:discover (default "baseline"). */
 	subAgentGearInheritance?: "baseline" | "inherit" | "autoTarget";
 

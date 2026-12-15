@@ -28,6 +28,7 @@ export interface ResolvedAutonomousConfig {
 	earnedCreditRatio: number;
 	autonomousUpShiftBudgetMaxUsd?: number;
 	earnedCreditMinIdleSeconds: number;
+	allowAutonomousUnlock: boolean;
 	subAgentGearInheritance: "baseline" | "inherit" | "autoTarget";
 }
 
@@ -79,6 +80,7 @@ export function resolveAutonomousConfig(config: GearConfigFile): ResolvedAutonom
 			typeof config.earnedCreditMinIdleSeconds === "number" && Number.isFinite(config.earnedCreditMinIdleSeconds)
 				? Math.max(0, config.earnedCreditMinIdleSeconds)
 				: 120,
+		allowAutonomousUnlock: config.allowAutonomousUnlock !== false,
 		subAgentGearInheritance: config.subAgentGearInheritance ?? "baseline",
 	};
 }
@@ -360,6 +362,9 @@ export function buildTailSituationalNote(input: {
 	humanIdleSeconds: number;
 	includeAutoDownShiftHint: boolean;
 	autoTarget: Exclude<GearMode, "async">;
+	bearingsActive?: boolean;
+	pinnedSlip?: { provider?: string; allowAutonomousUnlock: boolean };
+	branchEncryptedPin?: { allowAutonomousUnlock: boolean };
 }): string {
 	const baselineGap =
 		input.activeGear === input.baseline
@@ -369,6 +374,35 @@ export function buildTailSituationalNote(input: {
 				: GEAR_SPEED_RANK[input.activeGear] < GEAR_SPEED_RANK[input.baseline]
 					? `below_baseline (${input.activeGear} < ${input.baseline})`
 					: `above_baseline (${input.activeGear} > ${input.baseline})`;
+
+	const extras: string[] = [];
+	if (input.pinnedSlip) {
+		const prov = input.pinnedSlip.provider ?? "the initial endpoint";
+		extras.push(
+			input.pinnedSlip.allowAutonomousUnlock
+				? `encrypted_pin: session slipped to 1× because earlier encrypted reasoning is bound to ${prov}; call set_gear(gear="${input.activeGear}", unlock=true, reason="...") to strip pre-unlock blobs outbound (history stays intact; 1-turn cache rebuild)`
+				: `encrypted_pin: session slipped to 1× (bound to ${prov}); autonomous unlock is disabled (human can run /${input.activeGear} unlock)`,
+		);
+	} else if (input.branchEncryptedPin) {
+		extras.push(
+			input.branchEncryptedPin.allowAutonomousUnlock
+				? `encrypted_pin: branch has provider-bound encrypted reasoning; shifting across OpenRouter endpoints requires unlock=true on set_gear`
+				: `encrypted_pin: branch has provider-bound encrypted reasoning (autonomous unlock disabled)`,
+		);
+	}
+	if (input.includeAutoDownShiftHint) {
+		extras.push(
+			`hint: running unattended or above cost target; if latency does not bind, you may call set_gear(gear="${input.autoTarget}",${input.branchEncryptedPin?.allowAutonomousUnlock ? " unlock=true," : ""} reason="...") to save ~50% (you can return to "${input.baseline}" anytime).`,
+		);
+	}
+
+	// When pi-bearings is active, yield pi-gear's duplicate baseline/trigger/idle telemetry
+	// and emit only actionable hints or encrypted-pin diagnostics when present.
+	if (input.bearingsActive) {
+		if (extras.length === 0) return "";
+		return `[pi-gear advisory — serving latency/cost only] · ${extras.join(" · ")}`;
+	}
+
 	const parts = [
 		`[pi-gear situational telemetry — serving latency/cost only, never thinking depth]`,
 		`active_gear=${input.activeGear} (${input.attribution}${input.modelReason ? `: ${input.modelReason}` : ""})`,
@@ -376,12 +410,8 @@ export function buildTailSituationalNote(input: {
 		`baseline_gap=${baselineGap}`,
 		`trigger_source=${input.triggerSource}`,
 		`human_idle_seconds=${Math.max(0, Math.round(input.humanIdleSeconds))}`,
+		...extras,
 	];
-	if (input.includeAutoDownShiftHint) {
-		parts.push(
-			`hint: running unattended or above cost target; if latency does not bind, you may call set_gear(gear="${input.autoTarget}", reason="...") to save ~50% (you can return to "${input.baseline}" anytime).`,
-		);
-	}
 	return parts.join(" · ");
 }
 

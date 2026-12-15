@@ -3358,4 +3358,146 @@ describe("ADR-0009 v0.7.0 autonomous agent gear-shifting (set_gear) & autoSlowWi
 		expect(receiptText).toContain("By initiative: human saved $0.1000 (1 turns) · model-initiated saved $0.2000 (1 turns)");
 		expect(receiptText).toContain("[slow · auto]");
 	});
+
+	it("v0.8.0: empowers models with encrypted-pin tail notice + set_gear(unlock=true) (disableable via allowAutonomousUnlock) and integrates pi:bearings:turn", async () => {
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		const configPath = join(dir, "gear.json");
+		const bus = makeEventBus();
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const tools = new Map<string, any>();
+		const emittedState: Array<any> = [];
+
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-hydrogen": {
+						fetchedAt: Date.now(),
+						endpoints: [
+							{ tag: "google-ai-studio", provider_name: "Google AI Studio", quantization: "unknown" },
+							{ tag: "google-ai-studio/flex", provider_name: "Google AI Studio", service_tier: "flex", quantization: "unknown" },
+							{ tag: "google-vertex/global", provider_name: "Google", quantization: "unknown" },
+						],
+					},
+				},
+			},
+			cachePath,
+		);
+
+		piGearExtension(
+			{
+				events: {
+					on: bus.on,
+					emit(ch: string, data: any) {
+						if (ch === "pi:service-tier:state") emittedState.push(data);
+						bus.emit(ch, data);
+					},
+				},
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				registerTool(def: any) {
+					tools.set(def.name, def);
+				},
+				appendEntry() {},
+			} as any,
+			{
+				cachePath,
+				errorsPath: join(dir, "gear-errors.jsonl"),
+				configPath,
+				jobsDir: join(dir, "gear-jobs"),
+			},
+		);
+
+		const branch: Array<any> = [
+			{
+				type: "message",
+				message: {
+					role: "assistant",
+					content: [{ type: "thinking", thinking: "...", thinkingSignature: '[{"type":"reasoning.encrypted","data":"vtx-blob"}]' }],
+				},
+			},
+		];
+
+		const ctx = {
+			hasUI: false,
+			cwd: dir,
+			model: {
+				provider: "openrouter",
+				id: "google/gemini-4-hydrogen",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+			},
+			sessionManager: { getBranch: () => branch, getSessionId: () => "sess-unlock-1" },
+		};
+
+		await handlers.get("session_start")![0]({}, ctx);
+		expect(bus.emitted.some((e) => e.channel === "pi:bearings:query")).toBe(true);
+
+		// 1. Activate pi-bearings via pi:bearings:turn -> yields duplicate situational telemetry on normal unless pinned
+		bus.emit("pi:bearings:turn", {
+			protocol: 1,
+			source: "pi-bearings",
+			triggerSource: "peer_wake",
+			humanIdleMs: 600_000,
+			paneAttached: true,
+			terminalFocused: false,
+			timestamp: Date.now(),
+		});
+
+		// Human shifts to slow -> slips to 1x (pinned)
+		await commands.get("slow")!("", ctx);
+		expect(emittedState.at(-1)).toMatchObject({ baselineTier: "flex", setter: "human" });
+		handlers.get("provider_stream_event")![0](
+			{ model: "google/gemini-4-hydrogen", data: { provider: "Google", service_tier: "default" } },
+			ctx,
+		);
+
+		// While bearings is active & pinned, context injects concise [pi-gear advisory ...] with unlock=true hint (not duplicate bearings telemetry)
+		const pinnedCtxRes = await handlers.get("context")![0](
+			{ type: "context", messages: [{ role: "user", content: "check" }] },
+			ctx,
+		);
+		const injected = pinnedCtxRes.messages[0].content;
+		expect(injected).toContain("[pi-gear advisory");
+		expect(injected).toContain("unlock=true");
+		expect(injected).not.toContain("human_idle_seconds=");
+
+		// 2. When allowAutonomousUnlock=false, set_gear(unlock=true) refuses cleanly
+		const setGear = tools.get("set_gear");
+		writeFileSync(configPath, JSON.stringify({ allowAutonomousUnlock: false }));
+		const lockedOut = await setGear.execute("un-1", { gear: "slow", unlock: true, reason: "migrate" }, undefined, undefined, ctx);
+		expect(lockedOut.isError).toBe(true);
+		expect(lockedOut.details.code).toBe("unlock_disabled");
+
+		// 3. Default allowAutonomousUnlock=true allows same-gear slow unlock & strips pre-unlock encrypted blob
+		writeFileSync(configPath, JSON.stringify({}));
+		const unlocked = await setGear.execute("un-2", { gear: "slow", unlock: true, reason: "migrate onto flex" }, undefined, undefined, ctx);
+		expect(unlocked.isError).toBeUndefined();
+		expect(unlocked.details).toMatchObject({ ok: true, gear: "slow", unlockArmed: true });
+
+		const nextReq = await handlers.get("before_provider_request")![0](
+			{
+				payload: {
+					model: "google/gemini-4-hydrogen",
+					messages: [
+						{ role: "user", content: "old" },
+						{ role: "assistant", content: "prior", reasoning_details: [{ type: "reasoning.encrypted", data: "vtx-blob" }] },
+						{ role: "user", content: "next" },
+					],
+				},
+			},
+			ctx,
+		);
+		expect(nextReq?.messages[1].reasoning_details).toBeUndefined();
+	});
 });

@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Human-vs.-model savings attribution & opt-in `"earned"` / `"hybrid"` upshift budgets (`ADR-0010`, `src/receipts.ts`, `src/autonomous.ts`)**:
   - `/gear receipt` now breaks down `By initiative: human saved $X · model-initiated saved $Y` (and tags `[... · auto]` / `[... · schedule]` turns) without exposing a Goodhart savings scoreboard inside the model's `context` telemetry.
   - Added `"autonomousUpShiftBudgetMode": "fixed" | "earned" | "hybrid"` (plus `earnedCreditRatio`, `autonomousUpShiftBudgetMaxUsd`, and `earnedCreditMinIdleSeconds`): in `"earned"` mode, autonomous `fast` upshifts stay blocked (`$0.00` credit, even if the human always sets `slow` manually) until proactive unattended model downshifts earn savings beforehand.
+- **Autonomous encrypted-pin awareness & `set_gear(..., unlock=true)` (`allowAutonomousUnlock`, default `true`)**:
+  - Informs the model via `context` tail advisory when a session is `slipped→1× (pinned)` or carries an OpenRouter endpoint-bound reasoning pin, and allows `set_gear` to pass `unlock: true` (including on the already-active gear, e.g. `slow → slow`) to migrate safely across endpoints (opt-out via `"allowAutonomousUnlock": false`).
+- **Sanitized transport-drift reporting pipeline (`ADR-0011`, `src/report.ts`)**:
+  - Added `/gear report [code|list] [--open|--gh|--file path]` and the strictly opt-in `report_transport_issue` tool (`allowAutonomousTransportReports: false` by default) to capture and submit zero-secret provider transport diagnostics.
+- **Native `pi-bearings` (`protocol: 1`) event synergy (`src/index.ts`, `src/autonomous.ts`)**:
+  - Emits `baselineTier` & `setter` (`"human" | "model"`) on `pi:service-tier:state`, queries `pi:bearings:query`, subscribes to `pi:bearings:turn` for wake-proof `triggerSource` and `humanIdleMs`, and yields duplicate situational telemetry when `pi-bearings` is loaded.
 - **`/gear receipt [N|all]` un-capped**: Supports inspecting up to `10,000` turns (or `all`) instead of silently clamping at `25`.
 
 ### Fixed
