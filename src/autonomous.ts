@@ -159,7 +159,7 @@ export function evaluateModelGearShift(input: EvaluateModelGearShiftInput): Eval
 	const targetRank = GEAR_SPEED_RANK[targetGear];
 	const currentRank = GEAR_SPEED_RANK[input.currentGear];
 
-	const isReturnToBaseline = targetGear === baseline && currentRank < baselineRank;
+	const isReturnToBaseline = targetGear === baseline && currentRank !== baselineRank;
 	const isDownShift = targetRank < baselineRank;
 	const isUpShiftAboveBaseline = targetRank > baselineRank;
 

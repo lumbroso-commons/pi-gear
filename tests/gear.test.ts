@@ -2906,6 +2906,14 @@ describe("ADR-0009 v0.7.0 autonomous agent gear-shifting (set_gear) & autoSlowWi
 		await handlers.get("turn_start")![0]({}, ctx);
 		await handlers.get("before_agent_start")![0]({ messageType: "custom" }, ctx);
 		expect(notifications.some((n) => n.msg.includes("Autonomous upshift reverted to baseline (normal)"))).toBe(true);
+
+		// 7. Manual set_gear return from an upshift (fast -> baseline) also clears model attribution back to human
+		const upRes2 = await setGear.execute("tc-7a", { gear: "fast", reason: "burst again" }, undefined, undefined, ctx);
+		expect(upRes2.isError).toBeUndefined();
+		expect(statuses.at(-1)).toContain("· auto: burst again");
+		const backDown = await setGear.execute("tc-7b", { gear: "normal", reason: "burst finished" }, undefined, undefined, ctx);
+		expect(backDown.isError).toBeUndefined();
+		expect(statuses.at(-1)).toBeUndefined();
 	});
 
 	it("suppresses autoDownShift reminders on OAuth/unsupported/hard-locked surfaces and tail-injects telemetry cleanly on supported models", async () => {
