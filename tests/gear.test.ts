@@ -2441,6 +2441,98 @@ describe("ADR-0008 v0.6.0 detached /async spool, teaching bridge, 4 adapters, & 
 		expect(existsSync(join(jobsDir, "out.md"))).toBe(false);
 	});
 
+	it("Regression (workprint 2026-12-15 429 catch): disambiguates upstream model rate limits from gear:slow and avoids futile /gear normal & /gear probe advice", async () => {
+		const rawUpstream429 =
+			'429: {"message":"Provider returned error","code":429,"metadata":{"raw":"google/gemini-4-carbon is temporarily rate-limited upstream. Please retry shortly, or add your own provider key to use your own limits: https://openrouter.ai/workspaces/default/byok","provider_name":"Google AI Studio","is_byok":false,"provider_error_code":"429","limit_source":"upstream_provider_shared_pool","remedy_hint":"Retry shortly..."}}';
+
+		// Non-strict gear:slow: 429 is an upstream model/shared-pool rate limit, NEVER blamed on gear:slow
+		const friendlyNonStrict = formatFriendlyOpenRouterError(
+			rawUpstream429,
+			"slow",
+			false,
+			"google/gemini-4-carbon",
+			"DEAAIBLN",
+		);
+		expect(friendlyNonStrict).toContain("Upstream rate limit (429) on google/gemini-4-carbon (Google AI Studio · shared pool)");
+		expect(friendlyNonStrict).toContain("NOT caused by gear:slow");
+		expect(friendlyNonStrict).toContain("temporarily rate-limited upstream");
+		expect(friendlyNonStrict).toContain("Shifting to /gear normal hits the same upstream limit and forfeits your 50% discount");
+		expect(friendlyNonStrict).not.toContain("/gear probe");
+		expect(friendlyNonStrict).not.toContain("gear:slow blocked");
+
+		// Strict capacity 429 without shared-pool model outage suggests /slow nostrict instead of /gear probe
+		const strictTier429 = '429: {"message":"Flex capacity exhausted","code":429}';
+		const friendlyStrict = formatFriendlyOpenRouterError(
+			strictTier429,
+			"slow",
+			true,
+			"google/gemini-4-carbon",
+			"CAPA1234",
+		);
+		expect(friendlyStrict).toContain("gear:slow [strict] capacity unavailable (429)");
+		expect(friendlyStrict).toContain("/slow nostrict");
+		expect(friendlyStrict).not.toContain("/gear probe");
+
+		// End-to-end message_end logs kind: "upstream_rate_limited" (not "strict_capacity_blocked")
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		const errorsPath = join(dir, "gear-errors.jsonl");
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-carbon": {
+						fetchedAt: Date.now(),
+						endpoints: [{ tag: "google-ai-studio/flex", service_tier: "flex", quantization: "unknown" }],
+					},
+				},
+			},
+			cachePath,
+		);
+		piGearExtension(
+			{
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				appendEntry() {},
+			} as any,
+			{ cachePath, errorsPath, configPath: join(dir, "gear.json"), jobsDir: join(dir, "gear-jobs") },
+		);
+		const ctx = {
+			hasUI: true,
+			model: { provider: "openrouter", id: "google/gemini-4-carbon", api: "openai-completions" },
+			sessionManager: { getBranch: () => [] },
+			getContextUsage: () => ({ tokens: 1000, contextWindow: 1_048_576, percent: 0.1 }),
+			ui: { setStatus() {}, notify() {} },
+		};
+		await handlers.get("session_start")![0]({}, ctx);
+		await commands.get("slow")!("", ctx);
+		const res = await handlers.get("message_end")![0](
+			{ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: rawUpstream429 } },
+			ctx,
+		);
+		expect(res?.message?.errorMessage).toContain("NOT caused by gear:slow");
+		expect(readFileSync(errorsPath, "utf8")).toContain("upstream_rate_limited");
+		expect(readFileSync(errorsPath, "utf8")).not.toContain("strict_capacity_blocked");
+
+		// Google Dev OAuth (e.g. Google AI Ultra / Code Assist OAuth) is also guarded upfront
+		expect(
+			assessStaticGearCapability("slow", "google", "gemini-4-carbon", {
+				api: "google-generative-ai",
+				isUsingOAuth: true,
+			}).support,
+		).toBe("unsupported");
+	});
+
 	it("Regression (Graphite 4 0550 v0.6.1 catches): blocks OAuth ChatGPT flex upfront, auto-disengages universal 400 Unsupported service_tier, and respects PI_GEAR precedence", async () => {
 		// 1. Static OAuth vs API key check on openai/gpt-6-astra & gpt-6.1-sol
 		const oauthBlocked = assessStaticGearCapability("slow", "openai", "gpt-6-astra", {

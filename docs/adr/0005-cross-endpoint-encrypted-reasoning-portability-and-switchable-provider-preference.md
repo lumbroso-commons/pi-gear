@@ -9,7 +9,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0005: Cross-endpoint encrypted reasoning portability and switchable provider preference
 
 - **Date**: 2026-12-08
-- **Iteration**: 7
+- **Iteration**: 8
 - **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Pinion 4 (Gemini 4 Hydrogen, `pinion@pi-gear`); Graphite 4 (Gemini 4 Carbon, `graphite@consulate`); Prism 4 (Gemini 4 Neon, `prism@pi-gear`)
 
@@ -265,6 +265,12 @@ Gemini 4 Neon suggested the following scoping for what belongs in `pi-gear` now 
 - Contributors: Jérémie Lumbroso, Graphite 4 (Gemini 4 Carbon), Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Unified cryptographic pin detection under `isProviderBoundReasoningDetail` / `isProviderBoundThinkingSignature` — catching Anthropic's `type: "reasoning.text"` with `.signature` (`Amazon Bedrock` ↔ `anthropic/fast` on `claude-opus-5.5`) alongside Google/OpenAI `reasoning.encrypted` and `reasoning_opaque`, while excluding unsigned `reasoning.summary` from false positives and needless `/gear unlock` stripping. Documented why gateway providers (`openrouter`) trigger this while direct Pi switches drop `thinking` blocks automatically (`transform-messages.js:87-95`).
 - Outcome: Remains `Implemented` (`22/22` Vitest green across Google, Anthropic, and OpenAI formats).
+
+### Iteration 8 (2026-12-15)
+- Trigger: Jérémie Lumbroso answered deferred `QST-AGENT-SELF-SHIFTING` (`97b7b9e`) with a complete Phase 1 / Phase 2 autonomous gear-shifting specification and Gemini 4 Neon's architectural feedback (human vs. model state + timestamps, asymmetric defaults, `humanOverrideLockMode`, `autonomousUpShiftTTL`, `gearShiftCooldown`, tail-injected situational signals for prompt-cache safety, and speed-vs.-intelligence orthogonality).
+- Contributors: Jérémie Lumbroso, Gemini 4 Neon.
+- Changes: Closed `QST-AGENT-SELF-SHIFTING` (`Status: answered`, scoped as future `v0.7.0+` Phase 1/Phase 2 work); Iteration 8 logged to record the settled specification ahead of implementation.
+- Outcome: Remains `Implemented` (`ADR-0005` core live; `QST-AGENT-SELF-SHIFTING` Phase 1/2 queued for `v0.7.0+` ADR/implementation).
 
 ---
 

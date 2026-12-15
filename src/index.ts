@@ -324,6 +324,7 @@ export interface GearIncidentRecord {
 	kind:
 		| "unsupported_gear"
 		| "unsupported_service_tier_rejected"
+		| "upstream_rate_limited"
 		| "strict_slip"
 		| "strict_zdr_blocked"
 		| "strict_encrypted_payload_pinned"
@@ -619,6 +620,14 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 		strictSupported: false,
 		probe: { method: "canary", maxCostUsd: 0.01 },
 		rules: [
+			{
+				id: "gdev-flex-deny-oauth",
+				match: { type: "all" },
+				accountPredicate: "subscription_oauth",
+				status: "unsupported",
+				reason: "Google subscription sign-in (OAuth / AI Ultra) uses included plan quota; flex requires a paid Gemini Developer API key",
+				lastVerified: VERIFIED_DATE,
+			},
 			{ id: "gdev-flex-core", match: { type: "regex", pattern: "^gemini-(4|3\\.|2\\.5)" }, status: "supported", priceMultiplier: 0.5, reason: "Gemini Dev API flex (50% off, params.config.serviceTier)", lastVerified: VERIFIED_DATE },
 		],
 		sourceDocUrl: "https://ai.google.dev/gemini-api/docs/flex-inference",
@@ -633,6 +642,14 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 		zdrCompatible: true,
 		strictSupported: false,
 		rules: [
+			{
+				id: "gdev-priority-deny-oauth",
+				match: { type: "all" },
+				accountPredicate: "subscription_oauth",
+				status: "unsupported",
+				reason: "Google subscription sign-in (OAuth / AI Ultra) uses included plan quota; priority requires a paid Gemini Developer API key",
+				lastVerified: VERIFIED_DATE,
+			},
 			{ id: "gdev-priority-core", match: { type: "regex", pattern: "^gemini-(4|3\\.|2\\.5)" }, status: "supported", priceMultiplier: 1.8, reason: "Gemini Dev API priority (1.8x, params.config.serviceTier)", lastVerified: VERIFIED_DATE },
 		],
 		sourceDocUrl: "https://ai.google.dev/gemini-api/docs/priority-inference",
@@ -2306,10 +2323,13 @@ function fmtPerMillion(perToken: string | undefined): string {
 
 export interface ParsedOpenRouterError {
 	status?: number;
-	kind: "zdr" | "encrypted_payload_pinned" | "stream_preempted" | "guardrail" | "capacity";
+	kind: "zdr" | "encrypted_payload_pinned" | "stream_preempted" | "guardrail" | "upstream_rate_limit" | "capacity";
 	message: string;
 	configureUrl?: string;
 	pinnedProviderSlug?: string;
+	providerName?: string;
+	limitSource?: string;
+	byokUrl?: string;
 	reasons: string[];
 }
 
@@ -2325,6 +2345,7 @@ export function isUnsupportedServiceTierError(raw: string | undefined): boolean 
 export function parseOpenRouterErrorMessage(
 	raw: string | undefined,
 	gear?: GearMode,
+	strict?: boolean,
 ): ParsedOpenRouterError | undefined {
 	if (!raw) return undefined;
 	const isEconomyGear = gear === "slow" || gear === "async";
@@ -2419,10 +2440,30 @@ export function parseOpenRouterErrorMessage(
 	}
 
 	if (code === 429 || code === 503) {
+		const providerName = typeof meta?.provider_name === "string" ? meta.provider_name : undefined;
+		const limitSource = typeof meta?.limit_source === "string" ? meta.limit_source : undefined;
+		const rawUpstream = typeof meta?.raw === "string" ? meta.raw.trim() : undefined;
+		const remedyHint = typeof meta?.remedy_hint === "string" ? meta.remedy_hint : "";
+		const byokMatch = `${rawUpstream ?? ""} ${remedyHint}`.match(/https:\/\/openrouter\.ai\/[^\s)"']*byok/);
+		const byokUrl = byokMatch?.[0];
+		const detailMessage = rawUpstream || msg || "Requested capacity is temporarily unavailable.";
+
+		// Diaeresis between model/upstream pool outage vs. strict tier-mode lock:
+		// In non-strict mode, pi-gear never sets allow_fallbacks: false, so a 429/503 means the
+		// upstream model/shared pool itself is rate-limited (not gear:slow). Even under strict mode,
+		// upstream_provider_shared_pool indicates the upstream provider pool is saturated across tiers.
+		const isUpstreamPoolRateLimit =
+			strict === false ||
+			limitSource === "upstream_provider_shared_pool" ||
+			/rate[- ]?limited upstream|upstream_provider_shared_pool/i.test(detailMessage);
+
 		return {
 			status: code,
-			kind: "capacity",
-			message: msg || "Requested tier capacity is temporarily unavailable.",
+			kind: isUpstreamPoolRateLimit ? "upstream_rate_limit" : "capacity",
+			message: detailMessage,
+			...(providerName ? { providerName } : {}),
+			...(limitSource ? { limitSource } : {}),
+			...(byokUrl ? { byokUrl } : {}),
 			reasons,
 		};
 	}
@@ -2438,7 +2479,7 @@ export function formatFriendlyOpenRouterError(
 	incidentCode: string,
 	tierEndpointTags?: string[],
 ): string | undefined {
-	const parsed = parseOpenRouterErrorMessage(rawErrorMessage, gear);
+	const parsed = parseOpenRouterErrorMessage(rawErrorMessage, gear, strict);
 	if (!parsed) return undefined;
 
 	const gearLabel = `gear:${gear}${strict ? " [strict]" : ""}`;
@@ -2483,9 +2524,36 @@ export function formatFriendlyOpenRouterError(
 		].join("\n");
 	}
 
+	if (parsed.kind === "upstream_rate_limit") {
+		const providerTag = parsed.providerName
+			? ` (${parsed.providerName}${parsed.limitSource === "upstream_provider_shared_pool" ? " · shared pool" : ""})`
+			: "";
+		const discountNote = gear === "slow" || gear === "async" ? " and forfeits your 50% discount" : "";
+		const byokNote = parsed.byokUrl ? `, or add your own provider key (${parsed.byokUrl})` : "";
+		const lines = [
+			`⚠︎ Upstream rate limit (${parsed.status ?? 429}) on ${target}${providerTag} — this is NOT caused by gear:${gear}.`,
+			`Detail: ${parsed.message}`,
+			`Next steps:`,
+			`  • Shifting to /gear normal hits the same upstream limit${discountNote} — keep gear:${gear} armed and retry shortly${byokNote}`,
+		];
+		if (strict && gear !== "normal") {
+			lines.push(`  • Or allow fallback to other standard endpoints of ${target}: /${gear} nostrict`);
+		}
+		lines.push(`Incident ${incidentCode} logged.`);
+		return lines.join("\n");
+	}
+
+	if (parsed.kind === "capacity") {
+		return [
+			`⚠︎ ${gearLabel} capacity unavailable (${parsed.status ?? 429}): ${parsed.message}`,
+			`Next steps: allow fallback to 1× standard via /${gear} nostrict, or keep ${gearLabel} armed and retry shortly.`,
+			`Incident ${incidentCode} logged.`,
+		].join("\n");
+	}
+
 	return [
 		`⚠︎ ${gearLabel} blocked (${parsed.status ?? "routing"}): ${parsed.message}`,
-		`Next steps: probe with /gear probe, or shift via ${relaxCmd}.`,
+		`Next steps: inspect endpoints with /gear status, or shift via ${relaxCmd}.`,
 		`Incident ${incidentCode} logged.`,
 	].join("\n");
 }
@@ -3928,7 +3996,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			}
 			if (surface !== "openrouter") return undefined;
 
-			const parsed = parseOpenRouterErrorMessage(assistantMsg.errorMessage, activeGear);
+			const parsed = parseOpenRouterErrorMessage(assistantMsg.errorMessage, activeGear, strictMode);
 			if (!parsed) return undefined;
 
 			const cachedEps = currentModel.id ? readGearCache(cachePath).models[currentModel.id]?.endpoints : undefined;
@@ -3942,7 +4010,9 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 								? "strict_encrypted_payload_pinned"
 								: parsed.kind === "stream_preempted"
 									? "economy_stream_preempted"
-									: "strict_capacity_blocked",
+									: parsed.kind === "upstream_rate_limit"
+										? "upstream_rate_limited"
+										: "strict_capacity_blocked",
 					provider: currentModel.provider ?? "openrouter",
 					surface,
 					modelId: currentModel.id ?? "?",
@@ -4130,7 +4200,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				updateUi(ctx);
 				if (ctx.hasUI) {
 					ctx.ui.notify(
-						`↻ Re-checked ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} (${assessment.source}: ${assessment.support}). gear:${activeGear} armed for next turn.`,
+						`↻ Re-checked ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} (catalog ${assessment.source}: ${assessment.support}). gear:${activeGear} armed for next turn.`,
 						assessment.support === "unsupported" ? "warning" : "info",
 					);
 				}
