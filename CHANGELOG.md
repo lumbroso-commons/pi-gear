@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-15
+
+### Added
+- **Moonshot/Kimi, Z.ai/GLM surfaces, & direct xAI `/v1/batches` (`0.8×`) adapter (`ADR-0012`, `src/surfaces/*`, `src/batch/adapters.ts`)**:
+  - Expanded surface coverage to **18 declared surfaces** (`46` policy rows), adding `moonshotai` (`slow`/`fast`/direct batch + `QST-NATIVE-MXFP4-ALLOWLIST` allowing native Kimi `mxfp4` checkpoints while keeping `BAN FP4` strict on OpenRouter) and `zai` (GLM).
+  - Added direct xAI `/v1/batches` adapter (`0.8×` = `-20%` async pricing reflected in cold-cache estimates).
+- **`ADR-0011` It-4 unlock & routing surveillance (`src/report.ts`, `src/index.ts`)**:
+  - Added `unlock_pin_persisted` (with passive `/gear report <CODE>` nudge if a post-watermark turn still pins), `switchable_pref_missed` backstop, and non-secret `routingContext` (`unlockWatermark`, `unlockPending`, `lastStrippedMessages`, `selectedSwitchableStandardTag`) inside `pi-gear-report/v1`.
+
+### Changed
+- **Near-decomposable surface registry (`src/surfaces/*`)**: Decomposed `src/surfaces.ts` into per-surface descriptor modules and engine alongside descriptor-driven `npm run inspect:tiers` (`66 passed | 1 skipped`).
+
 ## [0.8.0] - 2026-12-15
 
 ### Added
@@ -155,7 +167,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.0...v0.7.1
