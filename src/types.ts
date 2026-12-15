@@ -115,6 +115,7 @@ export type SurfaceId =
 	| "deepseek-direct"
 	| "xai"
 	| "groq"
+	| "cerebras"
 	| "fireworks"
 	| "mistral"
 	| "together"
@@ -140,6 +141,7 @@ export type WireBinding =
 export interface ServedTierSpec {
 	sources: Array<
 		| "json.service_tier"
+		| "json.serviceTier.type"
 		| "json.usage.service_tier"
 		| "json.usage.speed"
 		| "header.x-gemini-service-tier"

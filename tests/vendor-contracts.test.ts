@@ -268,12 +268,12 @@ describe("Vendor API & parameter contract matrix (all 15 surfaces)", () => {
 				expectedPayload: { service_tier: "priority" },
 			},
 			{
-				name: "Mistral fast maps to priority",
+				name: "Mistral fast maps to service_tier=auto (Mistral Priority Tier request syntax)",
 				gear: "fast",
 				provider: "mistral",
 				modelId: "mistral-large-latest",
 				expectedSupport: "supported",
-				expectedPayload: { service_tier: "priority" },
+				expectedPayload: { service_tier: "auto" },
 			},
 		];
 
@@ -325,6 +325,73 @@ describe("Vendor API & parameter contract matrix (all 15 surfaces)", () => {
 		// Custom proxy / sibling Codex fast providers stay untouched
 		expect(resolveSurfaceId("openai-codex-fast")).toBeUndefined();
 		expect(resolveSurfaceId("wallaby")).toBeUndefined();
+	});
+});
+
+describe("Regression tests (2026-12-15 live provider audit)", () => {
+	it("sends service_tier=auto for Mistral Priority Tier and verifies usage.service_tier=priority vs standard", () => {
+		// Bug: pre-2026-12-15 sent service_tier: "priority", whereas Mistral docs only accept "auto" | "standard_only"
+		// in requests and return usage.service_tier: "priority" | "standard" with spillover fallback.
+		const policy = findSurfaceGearPolicy("mistral", "fast");
+		expect(policy?.fallbackBehavior).toBe("spillover");
+		expect(policy?.strictSupported).toBe(false);
+		expect(applyGearPayloadPatch({}, "fast", "mistral", "mistral-medium-latest")).toEqual({
+			service_tier: "auto",
+		});
+		expect(classifyServedTier("fast", extractServedTier({ usage: { service_tier: "priority" } }), policy)).toBe(
+			"engaged",
+		);
+		expect(classifyServedTier("fast", extractServedTier({ usage: { service_tier: "standard" } }), policy)).toBe(
+			"slipped",
+		);
+	});
+
+	it("excludes OpenAI gpt-6.3-astra from Direct flex while allowing gpt-6-sol", () => {
+		// Bug: oai-flex-deny-62 regex ^gpt-6[.-]2 missed gpt-6.3-astra, and oai-flex-eligible missed gpt-6-sol.
+		expect(assessStaticGearCapability("slow", "openai", "gpt-6.3-astra").support).toBe("unsupported");
+		expect(applyGearPayloadPatch({}, "slow", "openai", "gpt-6.3-astra")).toBeUndefined();
+		expect(assessStaticGearCapability("slow", "openai", "gpt-6-sol").support).toBe("supported");
+		expect(applyGearPayloadPatch({}, "slow", "openai", "gpt-6-sol")).toEqual({ service_tier: "flex" });
+	});
+
+	it("matches Gemini Dev API gemini-3-flash-preview & gemini-2.5-flash-lite while refusing gemini-2.5-pro/flash", () => {
+		// Bug: ^gemini-(4|3\.|2\.5) missed hyphenated gemini-3-flash-preview and over-matched gemini-2.5-pro/flash.
+		expect(assessStaticGearCapability("slow", "google", "gemini-3-flash-preview").support).toBe("supported");
+		expect(assessStaticGearCapability("slow", "google", "gemini-2.5-flash-lite").support).toBe("supported");
+		expect(assessStaticGearCapability("slow", "google", "gemini-2.5-pro").support).toBe("unsupported");
+		expect(assessStaticGearCapability("fast", "google", "gemini-2.5-flash").support).toBe("unsupported");
+	});
+
+	it("handles Claude on Google Vertex without leaking Gemini headers or fast-mode beta header", () => {
+		// Bug: google-vertex only matched gemini- models, so Claude fell through to "unknown" and could receive
+		// X-Vertex-AI-LLM-Shared-Request-Type headers; Google-managed Claude also returns 400 on fast-mode-2026-02-01.
+		expect(assessStaticGearCapability("slow", "google-vertex", "claude-fable-5-2").support).toBe("unsupported");
+		expect(buildHeaderPatch("slow", "google-vertex", "claude-fable-5-2")).toBeUndefined();
+
+		expect(assessStaticGearCapability("fast", "google-vertex", "claude-fable-5-2").support).toBe("supported");
+		expect(applyGearPayloadPatch({}, "fast", "google-vertex", "claude-fable-5-2")).toEqual({ speed: "fast" });
+		expect(buildHeaderPatch("fast", "google-vertex", "claude-fable-5-2")).toBeUndefined();
+
+		expect(assessStaticGearCapability("fast", "google-vertex", "claude-sonnet-5-5").support).toBe("unsupported");
+		expect(buildHeaderPatch("fast", "google-vertex", "claude-sonnet-5-5")).toBeUndefined();
+	});
+
+	it("guards Cerebras 1.0x flex billing trap, wires Cerebras priority, and documents DeepSeek clock-only pricing", () => {
+		// Bug: cerebras was unmapped (undefined surface) and deepseek-direct had zero SURFACE_GEAR_POLICIES rows.
+		expect(resolveSurfaceId("cerebras")).toBe("cerebras");
+		expect(assessStaticGearCapability("slow", "cerebras", "llama-3.3-70b").support).toBe("unsupported");
+		expect(assessStaticGearCapability("fast", "cerebras", "llama-3.3-70b").support).toBe("supported");
+		expect(applyGearPayloadPatch({}, "fast", "cerebras", "llama-3.3-70b")).toEqual({
+			service_tier: "priority",
+		});
+
+		expect(assessStaticGearCapability("slow", "deepseek", "deepseek-v4-pro").support).toBe("unsupported");
+		expect(assessStaticGearCapability("fast", "deepseek", "deepseek-flash").support).toBe("unsupported");
+	});
+
+	it("extracts AWS Bedrock ConverseStream serviceTier.type objects cleanly", () => {
+		expect(extractServedTier({ serviceTier: { type: "flex" } })).toBe("flex");
+		expect(extractServedTier({ metadata: { serviceTier: { type: "priority" } } })).toBe("priority");
 	});
 });
 

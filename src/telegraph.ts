@@ -20,6 +20,17 @@ export function extractServedTier(data: unknown): string | undefined {
 		return undefined;
 	}
 	if (typeof rec.service_tier === "string" && rec.service_tier) return rec.service_tier;
+	if (rec.serviceTier && typeof rec.serviceTier === "object") {
+		const st = rec.serviceTier as Record<string, unknown>;
+		if (typeof st.type === "string" && st.type) return st.type;
+	}
+	if (rec.metadata && typeof rec.metadata === "object") {
+		const md = rec.metadata as Record<string, unknown>;
+		if (md.serviceTier && typeof md.serviceTier === "object") {
+			const st = md.serviceTier as Record<string, unknown>;
+			if (typeof st.type === "string" && st.type) return st.type;
+		}
+	}
 	if (typeof rec.speed === "string" && rec.speed) return rec.speed;
 	if (rec.usage && typeof rec.usage === "object") {
 		const u = rec.usage as Record<string, unknown>;

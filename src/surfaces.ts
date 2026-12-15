@@ -87,6 +87,7 @@ export function resolveSurfaceId(
 	if (p === "deepseek") return "deepseek-direct";
 	if (p === "xai") return "xai";
 	if (p === "groq") return "groq";
+	if (p === "cerebras" || u.includes("api.cerebras.ai")) return "cerebras";
 	if (p === "fireworks") return "fireworks";
 	if (p === "mistral") return "mistral";
 	if (p === "together") return "together";
@@ -94,7 +95,7 @@ export function resolveSurfaceId(
 	return undefined;
 }
 
-const VERIFIED_DATE = "2026-12-08";
+const VERIFIED_DATE = "2026-12-15";
 
 export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 	// ─── OpenRouter ──────────────────────────────────────────────────────────
@@ -197,7 +198,14 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 				reason: "Google subscription sign-in (OAuth / AI Ultra) uses included plan quota; flex requires a paid Gemini Developer API key",
 				lastVerified: VERIFIED_DATE,
 			},
-			{ id: "gdev-flex-core", match: { type: "regex", pattern: "^gemini-(4|3\\.|2\\.5)" }, status: "supported", priceMultiplier: 0.5, reason: "Gemini Dev API flex (50% off, params.config.serviceTier)", lastVerified: VERIFIED_DATE },
+			{
+				id: "gdev-flex-deny-25-non-lite",
+				match: { type: "regex", pattern: "^gemini-2\\.5-(pro|flash(?!-lite))" },
+				status: "unsupported",
+				reason: "Gemini Dev API flex only supports gemini-2.5-flash-lite from the 2.5 family (excludes 2.5 Pro and 2.5 Flash)",
+				lastVerified: VERIFIED_DATE,
+			},
+			{ id: "gdev-flex-core", match: { type: "regex", pattern: "^gemini-(4|3(\\.|-|$)|2\\.5-flash-lite)" }, status: "supported", priceMultiplier: 0.5, reason: "Gemini Dev API flex (50% off, params.config.serviceTier)", lastVerified: VERIFIED_DATE },
 		],
 		sourceDocUrl: "https://ai.google.dev/gemini-api/docs/flex-inference",
 	},
@@ -219,7 +227,14 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 				reason: "Google subscription sign-in (OAuth / AI Ultra) uses included plan quota; priority requires a paid Gemini Developer API key",
 				lastVerified: VERIFIED_DATE,
 			},
-			{ id: "gdev-priority-core", match: { type: "regex", pattern: "^gemini-(4|3\\.|2\\.5)" }, status: "supported", priceMultiplier: 1.8, reason: "Gemini Dev API priority (1.8x, params.config.serviceTier)", lastVerified: VERIFIED_DATE },
+			{
+				id: "gdev-priority-deny-25-non-lite",
+				match: { type: "regex", pattern: "^gemini-2\\.5-(pro|flash(?!-lite))" },
+				status: "unsupported",
+				reason: "Gemini Dev API priority only supports gemini-2.5-flash-lite from the 2.5 family (excludes 2.5 Pro and 2.5 Flash)",
+				lastVerified: VERIFIED_DATE,
+			},
+			{ id: "gdev-priority-core", match: { type: "regex", pattern: "^gemini-(4|3(\\.|-|$)|2\\.5-flash-lite)" }, status: "supported", priceMultiplier: 1.8, reason: "Gemini Dev API priority (1.75x–2.0x, params.config.serviceTier)", lastVerified: VERIFIED_DATE },
 		],
 		sourceDocUrl: "https://ai.google.dev/gemini-api/docs/priority-inference",
 	},
@@ -254,6 +269,7 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 		zdrCompatible: true,
 		strictSupported: false,
 		rules: [
+			{ id: "vtx-flex-deny-claude", match: { type: "regex", pattern: "claude" }, status: "unsupported", reason: "Claude on Google Cloud has no synchronous flex tier (Vertex PayGo flex is Gemini 3.x only)", lastVerified: VERIFIED_DATE },
 			{ id: "vtx-flex-deny-gemini4", match: { type: "regex", pattern: "^gemini-4" }, status: "unsupported", reason: "Vertex PayGo flex excludes Gemini 4 (capped at Gemini 3.8); use google-dev/openrouter for sync flex or Vertex deferred", lastVerified: VERIFIED_DATE },
 			{ id: "vtx-flex-gemini3", match: { type: "regex", pattern: "^gemini-3" }, status: "supported", priceMultiplier: 0.5, reason: "Vertex PayGo flex (0.5x, global endpoint, Gemini 3.8 and older)", lastVerified: VERIFIED_DATE },
 		],
@@ -269,12 +285,14 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 				"X-Vertex-AI-LLM-Shared-Request-Type": "priority",
 			},
 		},
-		verify: { sources: ["chunk.usageMetadata.trafficType"], engagedValues: ["ON_DEMAND_PRIORITY", "priority"], slippedValues: ["ON_DEMAND", "standard", "default"], modelCheckField: "chunk.modelVersion" },
+		verify: { sources: ["chunk.usageMetadata.trafficType", "json.usage.speed"], engagedValues: ["ON_DEMAND_PRIORITY", "priority", "fast"], slippedValues: ["ON_DEMAND", "standard", "default"], modelCheckField: "chunk.modelVersion" },
 		fallbackBehavior: "documented-downgrade",
 		cachePool: "google-vertex-shared",
 		zdrCompatible: true,
 		strictSupported: false,
 		rules: [
+			{ id: "vtx-fast-claude52", match: { type: "regex", pattern: "claude-(fable|mythos)-5[.-]2" }, status: "supported", priceMultiplier: 2.0, wireOverride: { kind: "body", field: "speed", value: "fast" }, reason: "Claude on Google Cloud fast mode (speed: fast, no beta header — fast-mode-2026-02-01 returns 400 on Google-managed Vertex)", lastVerified: VERIFIED_DATE },
+			{ id: "vtx-fast-deny-claude-other", match: { type: "regex", pattern: "claude" }, status: "unsupported", reason: "Google-managed Claude on Vertex fast mode only supports Claude Fable/Mythos 5.2", lastVerified: VERIFIED_DATE },
 			{ id: "vtx-priority-gemini", match: { type: "prefix", pattern: "gemini-" }, status: "supported", priceMultiplier: 1.8, reason: "Vertex PayGo priority (1.8x)", lastVerified: VERIFIED_DATE },
 		],
 		sourceDocUrl: "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/priority-paygo",
@@ -352,7 +370,7 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 		surface: "aws-bedrock",
 		gear: "slow",
 		defaultWire: { kind: "bedrock-converse", serviceTierType: "flex" },
-		verify: { sources: ["json.service_tier"], engagedValues: ["flex"], slippedValues: ["default"], modelCheckField: "provider-echoes-nothing" },
+		verify: { sources: ["json.serviceTier.type", "json.service_tier"], engagedValues: ["flex"], slippedValues: ["default"], modelCheckField: "provider-echoes-nothing" },
 		fallbackBehavior: "spillover",
 		cachePool: "bedrock-flex",
 		zdrCompatible: true,
@@ -367,7 +385,7 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 		surface: "aws-bedrock",
 		gear: "fast",
 		defaultWire: { kind: "bedrock-converse", serviceTierType: "priority" },
-		verify: { sources: ["json.service_tier"], engagedValues: ["priority"], slippedValues: ["default"], modelCheckField: "provider-echoes-nothing" },
+		verify: { sources: ["json.serviceTier.type", "json.service_tier"], engagedValues: ["priority"], slippedValues: ["default"], modelCheckField: "provider-echoes-nothing" },
 		fallbackBehavior: "spillover",
 		cachePool: "bedrock-priority",
 		zdrCompatible: true,
@@ -429,8 +447,8 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 				reason: "ChatGPT subscription sign-in (OAuth) uses included plan quota and rejects API pay-per-token service_tier 'flex'",
 				lastVerified: VERIFIED_DATE,
 			},
-			{ id: "oai-flex-deny-62", match: { type: "regex", pattern: "^gpt-6[.-]2" }, status: "unsupported", reason: "OpenAI Direct excluded gpt-6.2-* from flex (use async Background Windows or Azure OpenAI flex)", lastVerified: VERIFIED_DATE },
-			{ id: "oai-flex-eligible", match: { type: "regex", pattern: "^(gpt-6[.-]1|gpt-6-(astra|luna)|gpt-5[.-]6|o3|o4-mini)" }, status: "supported", priceMultiplier: 0.5, reason: "OpenAI Direct flex processing (0.5x)", lastVerified: VERIFIED_DATE },
+			{ id: "oai-flex-deny-62", match: { type: "regex", pattern: "^(gpt-6[.-][2-9]|gpt-[7-9])" }, status: "unsupported", reason: "OpenAI Direct excluded gpt-6.2+ (incl. gpt-6.3-astra) from flex (use async /v1/batches, Responses 2h/8h Background Windows, or Azure OpenAI flex)", lastVerified: VERIFIED_DATE },
+			{ id: "oai-flex-eligible", match: { type: "regex", pattern: "^(gpt-6[.-]1|gpt-6-(astra|sol|luna)|gpt-5[.-]6|o3|o4-mini)" }, status: "supported", priceMultiplier: 0.5, reason: "OpenAI Direct flex processing (0.5x)", lastVerified: VERIFIED_DATE },
 		],
 		sourceDocUrl: "https://developers.openai.com/api/docs/guides/flex-processing",
 	},
@@ -521,7 +539,7 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 		sourceDocUrl: "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/priority-processing",
 	},
 
-	// ─── Secondary Providers (Groq, Fireworks, xAI, Mistral, Together, Cohere) ──
+	// ─── Secondary Providers (Groq, Cerebras, DeepSeek, Fireworks, xAI, Mistral, Together, Cohere) ──
 	{
 		surface: "groq",
 		gear: "slow",
@@ -531,6 +549,47 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 		strictSupported: false,
 		rules: [{ id: "groq-flex-1x-trap", match: { type: "all" }, status: "unsupported", reason: "Groq service_tier: flex bills at 1.0x full price (rate-limit burst only, zero discount)", lastVerified: VERIFIED_DATE }],
 		sourceDocUrl: "https://console.groq.com/docs/flex-processing",
+	},
+	{
+		surface: "cerebras",
+		gear: "slow",
+		verify: { sources: ["json.service_tier"], engagedValues: ["flex"], slippedValues: ["default", "auto"], modelCheckField: "json.model" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "cerebras-flex-1x-trap", match: { type: "all" }, status: "unsupported", reason: "Cerebras service_tier: flex bills at 1.0x full price during preview (dedicated-endpoint overflow quota only, zero discount)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://inference-docs.cerebras.ai/capabilities/service-tiers",
+	},
+	{
+		surface: "cerebras",
+		gear: "fast",
+		defaultWire: { kind: "body", field: "service_tier", value: "priority" },
+		verify: { sources: ["json.service_tier"], engagedValues: ["priority"], slippedValues: ["auto", "default", "flex"], modelCheckField: "json.model" },
+		fallbackBehavior: "spillover",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "cerebras-priority", match: { type: "all" }, status: "supported", priceMultiplier: 1.0, reason: "Cerebras priority tier (dedicated endpoints only; 1.0x during preview; echoes auto on standard retry)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://inference-docs.cerebras.ai/capabilities/service-tiers",
+	},
+	{
+		surface: "deepseek-direct",
+		gear: "slow",
+		verify: { sources: ["none"], engagedValues: [], modelCheckField: "json.model" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "deepseek-clock-offpeak-only", match: { type: "all" }, status: "unsupported", reason: "DeepSeek Direct has no per-request service_tier; automatic 50% off-peak pricing applies outside 01:00–04:00 and 06:00–10:00 UTC Mon–Fri (excl. Chinese public holidays)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://api-docs.deepseek.com/quick_start/pricing",
+	},
+	{
+		surface: "deepseek-direct",
+		gear: "fast",
+		verify: { sources: ["none"], engagedValues: [], modelCheckField: "json.model" },
+		fallbackBehavior: "none",
+		zdrCompatible: true,
+		strictSupported: false,
+		rules: [{ id: "deepseek-no-priority", match: { type: "all" }, status: "unsupported", reason: "DeepSeek Direct has no per-request priority tier (use OpenRouter for DeepInfra/Parasail/Crusoe priority routes)", lastVerified: VERIFIED_DATE }],
+		sourceDocUrl: "https://api-docs.deepseek.com/quick_start/pricing",
 	},
 	{
 		surface: "fireworks",
@@ -598,12 +657,12 @@ export const SURFACE_GEAR_POLICIES: SurfaceGearPolicy[] = [
 	{
 		surface: "mistral",
 		gear: "fast",
-		defaultWire: { kind: "body", field: "service_tier", value: "priority" },
-		verify: { sources: ["json.usage.service_tier"], engagedValues: ["priority", "fast"], slippedValues: ["standard", "standard_only"], modelCheckField: "json.model" },
-		fallbackBehavior: "hard-error",
+		defaultWire: { kind: "body", field: "service_tier", value: "auto" },
+		verify: { sources: ["json.usage.service_tier"], engagedValues: ["priority"], slippedValues: ["standard"], modelCheckField: "json.model" },
+		fallbackBehavior: "spillover",
 		zdrCompatible: true,
-		strictSupported: true,
-		rules: [{ id: "mistral-priority", match: { type: "all" }, status: "supported", priceMultiplier: 1.75, reason: "Mistral strict priority tier (1.75x)", lastVerified: VERIFIED_DATE }],
+		strictSupported: false,
+		rules: [{ id: "mistral-priority", match: { type: "all" }, status: "supported", priceMultiplier: 1.75, reason: "Mistral Priority Tier via service_tier: auto (1.75x; requires enterprise entitlement; spills over to standard)", lastVerified: VERIFIED_DATE }],
 		sourceDocUrl: "https://docs.mistral.ai/inference/priority-tier",
 	},
 	{
