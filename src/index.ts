@@ -137,6 +137,7 @@ export {
 	BATCH_SUPPORTED_SURFACES,
 	MAX_ITEMS_PER_JOB,
 	cancelProviderBatch,
+	getBatchSurfaceDiscountMultiplier,
 	pollProviderBatch,
 	submitProviderBatch,
 	supportsBatchSurface,

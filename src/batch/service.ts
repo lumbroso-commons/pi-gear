@@ -4,6 +4,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import {
 	BATCH_SUPPORTED_SURFACES,
 	cancelProviderBatch,
+	getBatchSurfaceDiscountMultiplier,
 	MAX_ITEMS_PER_JOB,
 	pollProviderBatch,
 	submitProviderBatch,
@@ -350,7 +351,13 @@ export function createBatchService(deps: BatchServiceDependencies) {
 			};
 		}
 
-		const estimatedColdCostUsd = estimateColdBatchCostUsd(req.items, req.systemPrompt, authRes.modelCost);
+		const batchMultiplier = getBatchSurfaceDiscountMultiplier(surface, modelId);
+		const estimatedColdCostUsd = estimateColdBatchCostUsd(
+			req.items,
+			req.systemPrompt,
+			authRes.modelCost,
+			batchMultiplier,
+		);
 		const adapterRes = await submitProviderBatch({
 			surface: surface!,
 			modelId,
@@ -632,13 +639,16 @@ export function createBatchService(deps: BatchServiceDependencies) {
 				notifyOrPrint(ctx, `⚠︎ /async dispatch blocked: ${res.reason}${inc}`, "warning");
 				return;
 			}
+			const mult = getBatchSurfaceDiscountMultiplier(res.surface, modelRef.split("/").slice(1).join("/"));
+			const pctOff = Math.round((1 - mult) * 100);
+			const discountBadge = pctOff > 0 ? `-${pctOff}%` : "1×";
 			const est =
 				res.estimatedColdCostUsd !== undefined
-					? ` · est. cold-cache ~$${res.estimatedColdCostUsd.toFixed(4)} (0.5×)`
+					? ` · est. cold-cache ~$${res.estimatedColdCostUsd.toFixed(4)} (${mult.toFixed(1)}×)`
 					: "";
 			notifyOrPrint(
 				ctx,
-				`☾ Dispatched ${res.jobId} via ${res.surface} (${res.wireMechanism} -50%${est}). Check: /async status ${res.jobId} · Collect: /async collect ${res.jobId}`,
+				`☾ Dispatched ${res.jobId} via ${res.surface} (${res.wireMechanism} ${discountBadge}${est}). Check: /async status ${res.jobId} · Collect: /async collect ${res.jobId}`,
 				"info",
 			);
 			return;
@@ -719,7 +729,10 @@ export function createBatchService(deps: BatchServiceDependencies) {
 						? ` · gitHead ${job.gitHeadAtSubmit}`
 						: "";
 			const originNote = `originSession=${job.originSessionId ?? "unknown"} · submitted=${new Date(job.submittedAt).toISOString()}${driftNote}`;
-			const receiptLine = `☾ async · engaged (${job.wireMechanism} -50%)`;
+			const mult = getBatchSurfaceDiscountMultiplier(job.surface, job.modelRef.split("/").slice(1).join("/"));
+			const pctOff = Math.round((1 - mult) * 100);
+			const discountBadge = pctOff > 0 ? `-${pctOff}%` : "1×";
+			const receiptLine = `☾ async · engaged (${job.wireMechanism} ${discountBadge})`;
 			const items = job.items ?? [];
 			const rendered = items
 				.map((item) =>

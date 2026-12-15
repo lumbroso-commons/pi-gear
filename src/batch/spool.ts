@@ -109,6 +109,7 @@ export function estimateColdBatchCostUsd(
 	items: PiBatchItemInput[],
 	systemPrompt: string | undefined,
 	modelCost?: { input?: number; output?: number },
+	batchMultiplier = 0.5,
 ): number | undefined {
 	if (!modelCost || typeof modelCost.input !== "number" || typeof modelCost.output !== "number") {
 		return undefined;
@@ -120,8 +121,8 @@ export function estimateColdBatchCostUsd(
 		inputTokens += sysTokens + Math.max(1, Math.ceil(item.userMessage.length / 4));
 		estOutputTokens += Math.min(item.maxOutputTokens ?? 1024, 1024);
 	}
-	// modelCost fields in Pi are USD per 1M tokens; batch discount is ~0.5x on cold tokens
-	const usd = ((inputTokens * modelCost.input + estOutputTokens * modelCost.output) / 1_000_000) * 0.5;
+	// modelCost fields in Pi are USD per 1M tokens; batch discount varies by surface (0.5x default, 0.8x on xAI Grok)
+	const usd = ((inputTokens * modelCost.input + estOutputTokens * modelCost.output) / 1_000_000) * batchMultiplier;
 	return Math.round(usd * 1_000_000) / 1_000_000;
 }
 

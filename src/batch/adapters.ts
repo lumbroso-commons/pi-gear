@@ -6,6 +6,7 @@ export const BATCH_SUPPORTED_SURFACES = [
 	"claude-platform-aws",
 	"openai-direct",
 	"google-dev",
+	"xai",
 ] as const;
 
 export const MAX_ITEMS_PER_JOB = 50_000;
@@ -13,6 +14,19 @@ export const MAX_ITEMS_PER_JOB = 50_000;
 export function supportsBatchSurface(surface: string | undefined): boolean {
 	if (!surface) return false;
 	return (BATCH_SUPPORTED_SURFACES as readonly string[]).includes(surface);
+}
+
+/**
+ * Per-surface batch pricing multiplier (ADR-0012):
+ * xAI Batch is -20% (0.8×) on grok-4.20..4.7 (and 1.0× on other models), whereas
+ * Anthropic, OpenAI, Google Gemini, and OpenRouter batch routes are typically -50% (0.5×).
+ */
+export function getBatchSurfaceDiscountMultiplier(surface: string | undefined, modelId?: string): number {
+	if (surface === "xai") {
+		if (!modelId || /^grok-(4\.[3567]|4\.20)/i.test(modelId.trim())) return 0.8;
+		return 1.0;
+	}
+	return 0.5;
 }
 
 export interface BatchAuthHeaders {
@@ -443,6 +457,64 @@ export async function submitProviderBatch(
 		};
 	}
 
+	if (input.surface === "xai") {
+		const rawBase = stripTrailingSlash(input.auth.baseUrl || "https://api.x.ai/v1");
+		const base = rawBase.endsWith("/v1") ? rawBase : `${rawBase}/v1`;
+		const headers = {
+			...buildAuthHeaders(input.auth, "bearer"),
+			"Content-Type": "application/json",
+		};
+		const createRes = await fetchFn(`${base}/batches`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ name: `pi-gear-${input.consumer}` }),
+		});
+		if (!createRes.ok) {
+			const msg = await readErrorBody(createRes);
+			return { ok: false, code: "provider_error", reason: `xAI batch create failed (${createRes.status}): ${msg}` };
+		}
+		const batchData = (await createRes.json()) as { batch_id?: string; id?: string; expire_time?: string };
+		const batchId = batchData.batch_id ?? batchData.id;
+		if (!batchId) {
+			return { ok: false, code: "provider_error", reason: "xAI batch create response missing batch_id" };
+		}
+
+		const batchRequests = input.items.map((item) => {
+			const messages: Array<{ role: string; content: string }> = [];
+			if (input.systemPrompt) messages.push({ role: "system", content: input.systemPrompt });
+			messages.push({ role: "user", content: item.userMessage });
+			return {
+				batch_request_id: item.customId,
+				batch_request: {
+					chat_get_completion: {
+						model: input.modelId,
+						messages,
+						...(item.maxOutputTokens !== undefined ? { max_tokens: item.maxOutputTokens } : {}),
+					},
+				},
+			};
+		});
+
+		const addRes = await fetchFn(`${base}/batches/${encodeURIComponent(batchId)}/requests`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ batch_requests: batchRequests }),
+		});
+		if (!addRes.ok) {
+			const msg = await readErrorBody(addRes);
+			return { ok: false, code: "provider_error", reason: `xAI batch add-requests failed (${addRes.status}): ${msg}` };
+		}
+
+		const expiresAt = batchData.expire_time ? Date.parse(batchData.expire_time) || undefined : undefined;
+		return {
+			ok: true,
+			providerJobId: batchId,
+			wireMechanism: "batch",
+			status: "running",
+			...(expiresAt ? { expiresAt } : {}),
+		};
+	}
+
 	return {
 		ok: false,
 		code: "unsupported_surface",
@@ -804,6 +876,129 @@ export async function pollProviderBatch(params: {
 		};
 	}
 
+	if (params.surface === "xai") {
+		const rawBase = stripTrailingSlash(params.auth.baseUrl || "https://api.x.ai/v1");
+		const base = rawBase.endsWith("/v1") ? rawBase : `${rawBase}/v1`;
+		const headers = buildAuthHeaders(params.auth, "bearer");
+		const res = await fetchFn(`${base}/batches/${encodeURIComponent(params.providerJobId)}`, { headers });
+		if (res.status === 404 || res.status === 410) {
+			return { ok: false, code: "expired", reason: `xAI batch not found or expired (${res.status})` };
+		}
+		if (!res.ok) {
+			const msg = await readErrorBody(res);
+			return { ok: false, code: "provider_error", reason: `xAI batch poll failed (${res.status}): ${msg}` };
+		}
+		const batch = (await res.json()) as {
+			cancel_time?: string | null;
+			cancel_by_xai_message?: string | null;
+			state?: {
+				num_requests?: number;
+				num_pending?: number;
+				num_success?: number;
+				num_error?: number;
+				num_cancelled?: number;
+			};
+		};
+		const st = batch.state;
+		const totalCount = st?.num_requests ?? 0;
+		const pending = st?.num_pending ?? 0;
+		const completedCount = (st?.num_success ?? 0) + (st?.num_error ?? 0);
+
+		if (batch.cancel_time && pending === 0 && (st?.num_success ?? 0) === 0) {
+			return {
+				ok: true,
+				status: "cancelled",
+				completedCount,
+				totalCount: totalCount || undefined,
+				...(batch.cancel_by_xai_message ? { error: batch.cancel_by_xai_message } : {}),
+			};
+		}
+		if (pending > 0 || totalCount === 0) {
+			return {
+				ok: true,
+				status: completedCount > 0 ? "running" : "pending",
+				completedCount,
+				totalCount: totalCount || undefined,
+			};
+		}
+
+		// Fetch paginated results
+		const items: PiBatchCollectedItem[] = [];
+		let pageToken: string | undefined;
+		for (;;) {
+			const qs = new URLSearchParams({ limit: "100" });
+			if (pageToken) qs.set("pagination_token", pageToken);
+			const rRes = await fetchFn(
+				`${base}/batches/${encodeURIComponent(params.providerJobId)}/results?${qs.toString()}`,
+				{ headers },
+			);
+			if (rRes.status === 410) {
+				return { ok: false, code: "expired", reason: "xAI batch results expired (410 Gone)" };
+			}
+			if (!rRes.ok) {
+				const msg = await readErrorBody(rRes);
+				return { ok: false, code: "provider_error", reason: `xAI results fetch failed (${rRes.status}): ${msg}` };
+			}
+			const page = (await rRes.json()) as {
+				results?: Array<Record<string, unknown>>;
+				succeeded?: Array<Record<string, unknown>>;
+				failed?: Array<Record<string, unknown>>;
+				pagination_token?: string | null;
+			};
+			const rows = [...(page.results ?? []), ...(page.succeeded ?? []), ...(page.failed ?? [])];
+			for (const row of rows) {
+				const customId = String(row.batch_request_id ?? row.custom_id ?? "");
+				const br = (row.batch_result ?? row) as Record<string, unknown>;
+				const errObj = (br.error ?? row.error) as { message?: string; code?: string | number } | null | undefined;
+				if (errObj && (errObj.message || errObj.code)) {
+					items.push({
+						customId,
+						ok: false,
+						code: String(errObj.code ?? "xai_error"),
+						reason: String(errObj.message ?? "xAI batch request failed"),
+					});
+					continue;
+				}
+				const respWrap = (br.response ?? row.response) as Record<string, unknown> | undefined;
+				const chatBody = (respWrap?.chat_get_completion ?? respWrap?.body ?? respWrap) as
+					| Record<string, unknown>
+					| undefined;
+				let text = "";
+				if (Array.isArray(chatBody?.choices) && chatBody.choices.length > 0) {
+					const ch = chatBody.choices[0] as { message?: { content?: string | Array<{ text?: string }> } };
+					if (typeof ch?.message?.content === "string") text = ch.message.content;
+					else if (Array.isArray(ch?.message?.content)) text = ch.message.content.map((p) => p.text ?? "").join("");
+				}
+				const u = chatBody?.usage as
+					| { prompt_tokens?: number; completion_tokens?: number; input_tokens?: number; output_tokens?: number }
+					| undefined;
+				items.push({
+					customId,
+					ok: true,
+					text,
+					...(u
+						? {
+								usage: {
+									input: Number(u.prompt_tokens ?? u.input_tokens ?? 0),
+									output: Number(u.completion_tokens ?? u.output_tokens ?? 0),
+								},
+							}
+						: {}),
+				});
+			}
+			if (!page.pagination_token) break;
+			pageToken = page.pagination_token;
+		}
+
+		return {
+			ok: true,
+			status: "completed",
+			completedCount: items.filter((i) => i.ok).length,
+			totalCount: items.length || totalCount,
+			items,
+		};
+	}
+
 	return { ok: false, code: "provider_error", reason: `Unsupported batch surface "${params.surface}"` };
 }
 
@@ -852,6 +1047,16 @@ export async function cancelProviderBatch(params: {
 			headers: buildAuthHeaders(params.auth, "google"),
 		});
 		if (!res.ok) return { ok: false, reason: `Gemini cancel failed (${res.status}): ${await readErrorBody(res)}` };
+		return { ok: true };
+	}
+	if (params.surface === "xai") {
+		const rawBase = stripTrailingSlash(params.auth.baseUrl || "https://api.x.ai/v1");
+		const base = rawBase.endsWith("/v1") ? rawBase : `${rawBase}/v1`;
+		const res = await fetchFn(`${base}/batches/${encodeURIComponent(params.providerJobId)}:cancel`, {
+			method: "POST",
+			headers: buildAuthHeaders(params.auth, "bearer"),
+		});
+		if (!res.ok) return { ok: false, reason: `xAI cancel failed (${res.status}): ${await readErrorBody(res)}` };
 		return { ok: true };
 	}
 	return { ok: false, reason: `Unsupported batch surface "${params.surface}"` };

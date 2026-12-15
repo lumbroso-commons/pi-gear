@@ -7,11 +7,17 @@ import {
 	applyGearPayloadPatch,
 	assessStaticGearCapability,
 	buildHeaderPatch,
+	cancelProviderBatch,
 	classifyServedTier,
+	estimateColdBatchCostUsd,
 	extractServedTier,
 	findSurfaceGearPolicy,
+	getBatchSurfaceDiscountMultiplier,
 	isGearEngaged,
+	pollProviderBatch,
 	resolveSurfaceId,
+	submitProviderBatch,
+	supportsBatchSurface,
 } from "../src/index.ts";
 
 describe("Vendor API & parameter contract matrix (all 15 surfaces)", () => {
@@ -428,6 +434,121 @@ describe("Regression tests (2026-12-15 live provider audit)", () => {
 		expect(xaiBatch.support).toBe("supported");
 		expect(xaiBatch.matchedRule?.priceMultiplier).toBe(0.8);
 		expect(assessStaticGearCapability("async", "xai", "grok-2-image").support).toBe("unsupported");
+	});
+
+	it("wires direct xAI /v1/batches adapter (create + add-requests + poll + paginated results + :cancel) with truthful 0.8x cost estimate", async () => {
+		expect(supportsBatchSurface("xai")).toBe(true);
+		expect(getBatchSurfaceDiscountMultiplier("xai", "grok-4.7")).toBe(0.8);
+		expect(getBatchSurfaceDiscountMultiplier("xai", "grok-2-image")).toBe(1.0);
+		expect(getBatchSurfaceDiscountMultiplier("anthropic-direct", "claude-opus-5-5")).toBe(0.5);
+
+		const costXai = estimateColdBatchCostUsd(
+			[{ customId: "p1", userMessage: "a".repeat(400), maxOutputTokens: 1000 }],
+			undefined,
+			{ input: 2.0, output: 6.0 },
+			getBatchSurfaceDiscountMultiplier("xai", "grok-4.7"),
+		);
+		const costHalf = estimateColdBatchCostUsd(
+			[{ customId: "p1", userMessage: "a".repeat(400), maxOutputTokens: 1000 }],
+			undefined,
+			{ input: 2.0, output: 6.0 },
+			0.5,
+		);
+		expect(costXai).toBeCloseTo((costHalf ?? 0) * 1.6, 6);
+
+		const calls: Array<{ url: string; method: string; body?: string }> = [];
+		const mockFetch: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			const method = init?.method ?? "GET";
+			calls.push({ url, method, body: typeof init?.body === "string" ? init.body : undefined });
+
+			if (url.endsWith("/v1/batches") && method === "POST") {
+				return new Response(
+					JSON.stringify({ batch_id: "batch_xai_001", expire_time: "2026-12-16T00:00:00Z" }),
+					{ status: 200 },
+				);
+			}
+			if (url.endsWith("/v1/batches/batch_xai_001/requests") && method === "POST") {
+				return new Response(JSON.stringify({ ok: true }), { status: 200 });
+			}
+			if (url.endsWith("/v1/batches/batch_xai_001") && method === "GET") {
+				return new Response(
+					JSON.stringify({
+						batch_id: "batch_xai_001",
+						state: { num_requests: 1, num_pending: 0, num_success: 1, num_error: 0, num_cancelled: 0 },
+					}),
+					{ status: 200 },
+				);
+			}
+			if (url.includes("/v1/batches/batch_xai_001/results") && method === "GET") {
+				return new Response(
+					JSON.stringify({
+						results: [
+							{
+								batch_request_id: "req-1",
+								batch_result: {
+									response: {
+										chat_get_completion: {
+											choices: [{ message: { content: "Grok batch answer" } }],
+											usage: { prompt_tokens: 12, completion_tokens: 8 },
+										},
+									},
+								},
+							},
+						],
+						pagination_token: null,
+					}),
+					{ status: 200 },
+				);
+			}
+			if (url.endsWith("/v1/batches/batch_xai_001:cancel") && method === "POST") {
+				return new Response(JSON.stringify({ batch_id: "batch_xai_001" }), { status: 200 });
+			}
+			return new Response("Not Found", { status: 404 });
+		}) as typeof fetch;
+
+		const sub = await submitProviderBatch({
+			surface: "xai",
+			modelId: "grok-4.7",
+			systemPrompt: "Be concise.",
+			items: [{ customId: "req-1", userMessage: "Explain xAI batch" }],
+			auth: { apiKey: "xai-test-key" },
+			blockHumanReview: true,
+			quantizations: [],
+			consumer: "test",
+			fetchFn: mockFetch,
+		});
+		expect(sub.ok).toBe(true);
+		if (sub.ok) {
+			expect(sub.providerJobId).toBe("batch_xai_001");
+		}
+		expect(calls[1]?.body).toContain('"batch_request_id":"req-1"');
+		expect(calls[1]?.body).toContain('"chat_get_completion"');
+
+		const polled = await pollProviderBatch({
+			surface: "xai",
+			providerJobId: "batch_xai_001",
+			auth: { apiKey: "xai-test-key" },
+			fetchFn: mockFetch,
+		});
+		expect(polled.ok).toBe(true);
+		if (polled.ok) {
+			expect(polled.status).toBe("completed");
+			expect(polled.items?.[0]).toEqual({
+				customId: "req-1",
+				ok: true,
+				text: "Grok batch answer",
+				usage: { input: 12, output: 8 },
+			});
+		}
+
+		const cancelled = await cancelProviderBatch({
+			surface: "xai",
+			providerJobId: "batch_xai_001",
+			auth: { apiKey: "xai-test-key" },
+			fetchFn: mockFetch,
+		});
+		expect(cancelled).toEqual({ ok: true });
 	});
 });
 
