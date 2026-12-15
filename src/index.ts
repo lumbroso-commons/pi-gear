@@ -17,6 +17,15 @@
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+	GEAR_SPEED_RANK,
+	buildTailSituationalNote,
+	checkAutonomousUpshiftExpiry,
+	computeEffectiveBaseline,
+	evaluateModelGearShift,
+	resolveAutonomousConfig,
+	shouldEmitAutoDownShiftReminder,
+} from "./autonomous.ts";
 import { createBatchService } from "./batch/service.ts";
 import { resolveDefaultJobsDir } from "./batch/spool.ts";
 import { ASYNC_TEACHING_BRIDGE } from "./batch/types.ts";
@@ -48,6 +57,7 @@ import {
 	hasOutboundEncryptedReasoning,
 } from "./payload.ts";
 import { formatGearReceipt, summarizeBranchReceipts } from "./receipts.ts";
+import { evaluateAutoSlowSchedule } from "./schedule.ts";
 import {
 	assessStaticGearCapability,
 	findSurfaceGearPolicy,
@@ -98,6 +108,8 @@ export * from "./openrouter.ts";
 export * from "./payload.ts";
 export * from "./telegraph.ts";
 export * from "./receipts.ts";
+export * from "./autonomous.ts";
+export * from "./schedule.ts";
 export * from "./batch/types.ts";
 export {
 	BATCH_SUPPORTED_SURFACES,
@@ -125,6 +137,7 @@ export interface PiGearExtensionOptions {
 	configPath?: string;
 	jobsDir?: string;
 	fetchImpl?: typeof fetch;
+	nowFn?: () => number;
 }
 
 const FANCY_FOOTER_PROTOCOL = 1;
@@ -140,11 +153,14 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	const errorsPath = extOptions?.errorsPath ?? DEFAULT_GEAR_ERRORS_PATH;
 	const configPath = extOptions?.configPath ?? DEFAULT_GEAR_CONFIG_PATH;
 	const jobsDir = extOptions?.jobsDir ?? resolveDefaultJobsDir();
+	const nowFn = extOptions?.nowFn ?? (() => Date.now());
+	let currentCwd: string | undefined;
+	const readEffectiveConfig = () => readGearConfig(configPath, currentCwd);
 	const batchService = createBatchService({
 		pi,
 		jobsDir,
 		allowedNonFp4Quantizations: ALLOWED_NON_FP4_QUANTIZATIONS,
-		readConfig: () => readGearConfig(configPath),
+		readConfig: readEffectiveConfig,
 		resolveSurface: resolveSurfaceId,
 		resolveOpenRouterBatchGuard: (modelId) => {
 			const eps = readGearCache(cachePath).models[modelId]?.endpoints;
@@ -182,9 +198,23 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	let activeGear: GearMode = "normal";
 	let strictMode = false;
 	let autoRetryMode = false;
-	let retryArmed = false;
 	let unlockPending = false;
 	let unlockWatermark: number | undefined;
+	// ADR-0009: separate human vs model state + timestamps + autoSlowWindow
+	let humanGear: GearMode = "normal";
+	let humanSetAt: number | undefined;
+	let humanManualOverride = false;
+	let modelGear: GearMode | undefined;
+	let modelSetAt: number | undefined;
+	let modelReason: string | undefined;
+	let autoSlowActive = false;
+	let autonomousUpShiftSpendUsd = 0;
+	let turnsSinceHumanShift = 0;
+	let turnsSinceLastModelShift = 999;
+	let turnsSinceLastReminder = 999;
+	let lastHumanInteractionAt = nowFn();
+	let currentTriggerSource: "human_interactive" | "background_continuation" | "custom_trigger" = "human_interactive";
+	let retryArmed = false;
 	let lastServedTier: string | undefined;
 	let activeAliasedDeployment: string | undefined;
 	let lastOrderedSwitchable: SwitchableProviderPreference | undefined;
@@ -279,8 +309,26 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		});
 	}
 
+	function persistGearState(): void {
+		pi.appendEntry<GearStateEntry>(CUSTOM_ENTRY_TYPE, {
+			gear: activeGear,
+			strict: strictMode,
+			autoRetry: autoRetryMode,
+			unlockPending,
+			...(unlockWatermark !== undefined ? { unlockWatermark } : {}),
+			humanGear,
+			...(humanSetAt !== undefined ? { humanSetAt } : {}),
+			humanManualOverride,
+			...(modelGear !== undefined ? { modelGear } : {}),
+			...(modelSetAt !== undefined ? { modelSetAt } : {}),
+			...(modelReason !== undefined ? { modelReason } : {}),
+			autoSlowActive,
+			...(autonomousUpShiftSpendUsd > 0 ? { autonomousUpShiftSpendUsd } : {}),
+		});
+	}
+
 	function emitServiceTierState(overrideVerification?: PiServiceTierVerification): void {
-		const config = readGearConfig(configPath);
+		const config = readEffectiveConfig();
 		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
 		const observed = overrideVerification
 			? (currentTurnServedTier ?? lastServedTier)
@@ -302,7 +350,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			...(getExpectedMultiplier(activeGear, config) !== undefined
 				? { expectedMultiplier: getExpectedMultiplier(activeGear, config) }
 				: {}),
-			timestamp: Date.now(),
+			timestamp: nowFn(),
 		};
 		pi.events?.emit(SERVICE_TIER_STATE_EVENT, payload);
 	}
@@ -313,6 +361,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			retrying: isRetryingVisible(),
 			aliasedDeployment: activeAliasedDeployment,
 			slipCause,
+			...(modelGear ? { autoReason: modelReason ?? "auto" } : {}),
+			...(autoSlowActive ? { autoSlow: true } : {}),
 		});
 		publishFancyFooterWidget(badge);
 		if (!ctx.hasUI) return;
@@ -320,6 +370,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	}
 
 	function syncModelContext(ctx: ExtensionContext): void {
+		const maybeCwd = (ctx as { cwd?: string }).cwd;
+		if (maybeCwd) currentCwd = maybeCwd;
 		batchService.setContext(ctx);
 		const m = ctx.model;
 		const reg = (ctx as { modelRegistry?: { isUsingOAuth?: (model: unknown) => boolean } }).modelRegistry;
@@ -350,6 +402,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			retrying: isRetryingVisible(),
 			aliasedDeployment: activeAliasedDeployment,
 			slipCause,
+			...(modelGear ? { autoReason: modelReason ?? "auto" } : {}),
+			...(autoSlowActive ? { autoSlow: true } : {}),
 		});
 		publishFancyFooterWidget(badge);
 	});
@@ -373,10 +427,23 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		req.register({
 			namespace: "pi-gear",
 			onAgentCreate(agentCtx: { parent: { branch: readonly unknown[] } }) {
+				const config = readEffectiveConfig();
+				const autoCfg = resolveAutonomousConfig(config);
 				const parentState = extractBranchGearState(agentCtx.parent.branch);
+				const parentHuman = parentState?.humanGear ?? parentState?.gear ?? humanGear;
+				const parentActive = parentState?.gear ?? activeGear;
+				let childGear: GearMode;
+				if (autoCfg.subAgentGearInheritance === "inherit") {
+					childGear = parentActive;
+				} else if (autoCfg.subAgentGearInheritance === "autoTarget") {
+					childGear = autoCfg.autoGearSpeedTarget;
+				} else {
+					// "baseline": prevents parent emergency upshifts from cascading to spawned workers
+					childGear = computeEffectiveBaseline(autoCfg, parentHuman);
+				}
 				return {
 					version: 1,
-					gear: parentState?.gear ?? activeGear,
+					gear: childGear,
 					strict: parentState?.strict ?? strictMode,
 					autoRetry: parentState?.autoRetry ?? autoRetryMode,
 				};
@@ -389,7 +456,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				const st = agentCtx.state as { version?: number; gear?: GearMode; strict?: boolean };
 				if (st.version !== 1 || !st.gear || !VALID_GEARS.has(st.gear)) return undefined;
 				if (!payload || typeof payload !== "object" || Array.isArray(payload)) return undefined;
-				const config = readGearConfig(configPath);
+				const config = readEffectiveConfig();
 				return applyGearPayloadPatch(
 					payload as Record<string, unknown>,
 					st.gear,
@@ -408,9 +475,74 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 	publishFancyFooterWidget(undefined);
 
+	function isSlowSupportedForCurrentModel(config: GearConfigFile): boolean {
+		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+		if (surface === "openrouter" && currentModel.id) {
+			const cached = readGearCache(cachePath).models[currentModel.id]?.endpoints;
+			if (cached && cached.length > 0) {
+				return getTierEndpointTags("slow", cached).length > 0;
+			}
+			return false;
+		}
+		const check = assessStaticGearCapability("slow", currentModel.provider, currentModel.id, {
+			api: currentModel.api,
+			baseUrl: currentModel.baseUrl,
+			config,
+			isUsingOAuth: currentModel.isUsingOAuth,
+			cachePath,
+		});
+		return check.support === "supported";
+	}
+
+	function evaluateAndApplyAutoSlowWindow(ctx: ExtensionContext): void {
+		const config = readEffectiveConfig();
+		if (!config.autoSlowWindow) return;
+		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+		const branchEncrypted =
+			surface === "openrouter" &&
+			unlockWatermark === undefined &&
+			!unlockPending &&
+			hasBranchEncryptedReasoning(ctx.sessionManager.getBranch());
+		const decision = evaluateAutoSlowSchedule({
+			windowStr: config.autoSlowWindow,
+			now: new Date(nowFn()),
+			activeGear,
+			humanManualOverride,
+			autoSlowActive,
+			modelGear,
+			slowSupported: isSlowSupportedForCurrentModel(config),
+			hasEncryptedBranchPin: branchEncrypted,
+		});
+		if (decision.action === "engage_auto_slow") {
+			activeGear = "slow";
+			autoSlowActive = true;
+			lastServedTier = undefined;
+			slipCause = "busy";
+			persistGearState();
+			updateUi(ctx);
+			emitServiceTierState();
+			if (ctx.hasUI) {
+				ctx.ui.notify(`☾ autoSlowWindow (${decision.window}) active — shifted to ☾ gear:auto-slow (-50%).`, "info");
+			}
+		} else if (decision.action === "restore_normal") {
+			activeGear = "normal";
+			strictMode = false;
+			autoSlowActive = false;
+			lastServedTier = undefined;
+			slipCause = "busy";
+			persistGearState();
+			updateUi(ctx);
+			emitServiceTierState("idle");
+			if (ctx.hasUI) {
+				ctx.ui.notify(`● autoSlowWindow (${decision.window}) ended — restored gear:normal (1×).`, "info");
+			}
+		}
+	}
+
 	function restoreBranchGear(ctx: ExtensionContext): void {
 		syncModelContext(ctx);
-		const config = readGearConfig(configPath);
+		const config = readEffectiveConfig();
+		const autoCfg = resolveAutonomousConfig(config);
 		const flagRaw = pi.getFlag("gear");
 		const fromFlag = typeof flagRaw === "string" ? parseGearMode(flagRaw) : undefined;
 		const envRaw = process.env.PI_GEAR;
@@ -419,7 +551,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		const autoRetryFlag = pi.getFlag("auto-retry") === true;
 
 		const restored = extractBranchGearState(ctx.sessionManager.getBranch());
-		const candidateGear = restored?.gear ?? fromFlag ?? fromEnv ?? "normal";
+		const candidateGear = restored?.gear ?? fromFlag ?? fromEnv ?? autoCfg.gearSpeedBaseline;
 		const sawAsyncAttempt = candidateGear === "async";
 
 		activeGear = sawAsyncAttempt ? "normal" : candidateGear;
@@ -427,6 +559,17 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		autoRetryMode = restored?.autoRetry ?? autoRetryFlag;
 		unlockPending = restored?.unlockPending ?? false;
 		unlockWatermark = restored?.unlockWatermark;
+		humanGear = restored?.humanGear ?? (restored?.modelGear ? autoCfg.gearSpeedBaseline : activeGear);
+		humanSetAt = restored?.humanSetAt;
+		humanManualOverride = restored?.humanManualOverride ?? Boolean(restored?.gear && !restored?.autoSlowActive && !restored?.modelGear);
+		modelGear = restored?.modelGear;
+		modelSetAt = restored?.modelSetAt;
+		modelReason = restored?.modelReason;
+		autoSlowActive = Boolean(restored?.autoSlowActive);
+		autonomousUpShiftSpendUsd = restored?.autonomousUpShiftSpendUsd ?? 0;
+		turnsSinceHumanShift = 0;
+		turnsSinceLastModelShift = 999;
+		turnsSinceLastReminder = 999;
 		retryArmed = false;
 		lastServedTier = undefined;
 		activeAliasedDeployment = undefined;
@@ -473,20 +616,18 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 						kind: "fp4_filtered",
 						modelId: currentModel.id ?? "?",
 						incidentCode: code,
-						timestamp: Date.now(),
+						timestamp: nowFn(),
 					} satisfies PiGearPrivacyObservationEvent);
 				}
 				const refusedGear = activeGear;
 				activeGear = "normal";
 				strictMode = false;
+				humanGear = "normal";
+				modelGear = undefined;
+				modelReason = undefined;
+				autoSlowActive = false;
 				if (restored?.gear && restored.gear !== "normal") {
-					pi.appendEntry<GearStateEntry>(CUSTOM_ENTRY_TYPE, {
-						gear: "normal",
-						strict: false,
-						autoRetry: autoRetryMode,
-						unlockPending,
-						...(unlockWatermark !== undefined ? { unlockWatermark } : {}),
-					});
+					persistGearState();
 				}
 				const refusedMsg = formatUnsupportedGearMessage(
 					currentModel.provider,
@@ -502,6 +643,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				activeAliasedDeployment = staticCheck.aliasedDeployment;
 			}
 		}
+		evaluateAndApplyAutoSlowWindow(ctx);
 		updateUi(ctx);
 		emitServiceTierState();
 	}
@@ -518,7 +660,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			return;
 		}
 		syncModelContext(ctx);
-		const config = readGearConfig(configPath);
+		const config = readEffectiveConfig();
 		const prevSurface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
 		const prevPolicy = findSurfaceGearPolicy(prevSurface, activeGear);
 
@@ -599,25 +741,29 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		activeGear = next;
 		strictMode = next === "normal" ? false : nextStrict;
 		activeAliasedDeployment = nextAlias;
+		// Human shift updates human baseline state and clears transitory model override
+		humanGear = next;
+		humanSetAt = nowFn();
+		humanManualOverride = true;
+		lastHumanInteractionAt = humanSetAt;
+		modelGear = undefined;
+		modelSetAt = undefined;
+		modelReason = undefined;
+		autoSlowActive = false;
+		turnsSinceHumanShift = 0;
 		if (unlockRequested) {
 			unlockPending = true;
 			pi.events?.emit("pi-gear:unlock", {
 				protocol: 1,
 				phase: "armed",
-				timestamp: Date.now(),
+				timestamp: nowFn(),
 			} satisfies PiGearUnlockEvent);
 		}
 		retryArmed = false;
 		lastServedTier = undefined;
 		slipCause = "busy";
 		shownSpilloverToast = false;
-		pi.appendEntry<GearStateEntry>(CUSTOM_ENTRY_TYPE, {
-			gear: next,
-			strict: strictMode,
-			autoRetry: autoRetryMode,
-			unlockPending,
-			...(unlockWatermark !== undefined ? { unlockWatermark } : {}),
-		});
+		persistGearState();
 		updateUi(ctx);
 		emitServiceTierState();
 		if (ctx.hasUI) {
@@ -778,7 +924,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	}
 
 	async function warmOpenRouterCatalogIfNeeded(): Promise<void> {
-		const config = readGearConfig(configPath);
+		const config = readEffectiveConfig();
 		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
 		if (
 			surface === "openrouter" &&
@@ -798,9 +944,117 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	pi.on("session_start", async (_event, ctx) => {
 		restoreBranchGear(ctx);
 		await warmOpenRouterCatalogIfNeeded();
+		evaluateAndApplyAutoSlowWindow(ctx);
 		await batchService.onSessionStart(ctx);
-		// Re-emit after catalog warm in case startup readiness changed
+		// Re-emit after catalog warm / schedule eval in case startup readiness changed
 		emitServiceTierState();
+	});
+
+	pi.on("before_agent_start", async (event, ctx) => {
+		syncModelContext(ctx);
+		const msgType = (event as { messageType?: string }).messageType;
+		if (msgType === "user") {
+			currentTriggerSource = "human_interactive";
+			lastHumanInteractionAt = nowFn();
+		} else if (msgType === "custom") {
+			currentTriggerSource = "custom_trigger";
+		} else {
+			currentTriggerSource = "background_continuation";
+		}
+		// Check autoSlowWindow pre-turn (especially before Turn 1!)
+		evaluateAndApplyAutoSlowWindow(ctx);
+		// Check autonomous upshift TTL / budget expiry
+		const config = readEffectiveConfig();
+		const autoCfg = resolveAutonomousConfig(config);
+		const baseline = computeEffectiveBaseline(autoCfg, humanGear);
+		const expiry = checkAutonomousUpshiftExpiry({
+			cfg: autoCfg,
+			modelGear,
+			modelSetAt,
+			baseline,
+			turnsSinceModelShift: turnsSinceLastModelShift,
+			autonomousUpShiftSpendUsd,
+			nowMs: nowFn(),
+		});
+		if (expiry.expired) {
+			activeGear = baseline;
+			strictMode = false;
+			modelGear = undefined;
+			modelSetAt = undefined;
+			modelReason = undefined;
+			lastServedTier = undefined;
+			persistGearState();
+			updateUi(ctx);
+			emitServiceTierState();
+			if (ctx.hasUI) {
+				ctx.ui.notify(`⚙︎ Autonomous upshift reverted to baseline (${baseline}): ${expiry.reason}.`, "info");
+			}
+		}
+	});
+
+	pi.on("context", async (event, ctx) => {
+		syncModelContext(ctx);
+		const config = readEffectiveConfig();
+		const autoCfg = resolveAutonomousConfig(config);
+		if (!autoCfg.enabled || !Array.isArray(event.messages)) return undefined;
+
+		const baseline = computeEffectiveBaseline(autoCfg, humanGear);
+		const targetCheck = assessStaticGearCapability(
+			autoCfg.autoGearSpeedTarget,
+			currentModel.provider,
+			currentModel.id,
+			{
+				api: currentModel.api,
+				baseUrl: currentModel.baseUrl,
+				config,
+				isUsingOAuth: currentModel.isUsingOAuth,
+				cachePath,
+			},
+		);
+		let targetSupported = targetCheck.support === "supported";
+		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+		if (surface === "openrouter" && currentModel.id) {
+			const cached = readGearCache(cachePath).models[currentModel.id]?.endpoints;
+			targetSupported = Boolean(cached && getTierEndpointTags(autoCfg.autoGearSpeedTarget, cached).length > 0);
+		}
+		const includeHint = shouldEmitAutoDownShiftReminder({
+			cfg: autoCfg,
+			activeGear,
+			humanGear,
+			humanSetAt,
+			turnsSinceHumanShift,
+			targetSupported,
+			turnsSinceLastReminder,
+			nowMs: nowFn(),
+		});
+		if (includeHint) {
+			turnsSinceLastReminder = 0;
+		}
+		const note = buildTailSituationalNote({
+			activeGear,
+			baseline,
+			attribution: autoSlowActive ? "auto-slow" : modelGear ? "model" : "human",
+			modelReason,
+			triggerSource: currentTriggerSource,
+			humanIdleSeconds: Math.max(0, (nowFn() - lastHumanInteractionAt) / 1000),
+			includeAutoDownShiftHint: includeHint,
+			autoTarget: autoCfg.autoGearSpeedTarget,
+		});
+		const filtered = event.messages.filter(
+			(m) => !(m && typeof m === "object" && (m as { customType?: string }).customType === "pi-gear-situational-telemetry"),
+		);
+		return {
+			messages: [
+				...filtered,
+				{
+					role: "custom",
+					customType: "pi-gear-situational-telemetry",
+					content: [{ type: "text", text: note }],
+					display: false,
+					timestamp: nowFn(),
+				} as any,
+			],
+		};
 	});
 
 	pi.on("session_tree", async (_event, ctx) => {
@@ -827,6 +1081,9 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 	pi.on("turn_start", async () => {
 		inAgentTurn = true;
+		turnsSinceHumanShift += 1;
+		turnsSinceLastModelShift += 1;
+		turnsSinceLastReminder += 1;
 		currentTurnServedTier = undefined;
 		currentTurnSlipCause = undefined;
 		currentTurnObservedProvider = undefined;
@@ -940,7 +1197,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			return undefined;
 		}
 		const payloadObj = event.payload as Record<string, unknown>;
-		const config = readGearConfig(configPath);
+		const config = readEffectiveConfig();
 		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
 		const yieldNormalPin = activeGear === "normal" && hasActivePeerController();
 
@@ -1063,7 +1320,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 	pi.on("before_provider_headers", (event, ctx) => {
 		syncModelContext(ctx);
-		const config = readGearConfig(configPath);
+		const config = readEffectiveConfig();
 		const hdrs = buildHeaderPatch(activeGear, currentModel.provider, currentModel.id, {
 			api: currentModel.api,
 			baseUrl: currentModel.baseUrl,
@@ -1121,7 +1378,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				timestamp: Date.now(),
 			} satisfies PiGearPrivacyObservationEvent);
 			if (ctx.hasUI) {
-				const config = readGearConfig(configPath);
+				const config = readEffectiveConfig();
 				if (!config.quietNotices && !config.quietZdrNotice) {
 					const vendorZdrToggle = inferVendorZdrToggleLabel(currentModel.id);
 					ctx.ui.notify(
@@ -1190,17 +1447,16 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				);
 				activeGear = "normal";
 				strictMode = false;
+				humanGear = "normal";
+				modelGear = undefined;
+				modelSetAt = undefined;
+				modelReason = undefined;
+				autoSlowActive = false;
 				retryArmed = false;
 				lastServedTier = undefined;
 				activeAliasedDeployment = undefined;
 				slipCause = "busy";
-				pi.appendEntry<GearStateEntry>(CUSTOM_ENTRY_TYPE, {
-					gear: "normal",
-					strict: false,
-					autoRetry: autoRetryMode,
-					unlockPending,
-					...(unlockWatermark !== undefined ? { unlockWatermark } : {}),
-				});
+				persistGearState();
 				updateUi(ctx);
 				emitServiceTierState("idle");
 				pi.events?.emit("pi:service-tier:changed", {
@@ -1292,7 +1548,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		// Emit RFC-0001 Rev 3 per-turn verification telemetry for completed assistant turns
 		if (assistantMsg.stopReason !== "aborted") {
 			turnSeq += 1;
-			const config = readGearConfig(configPath);
+			const config = readEffectiveConfig();
+			const autoCfg = resolveAutonomousConfig(config);
 			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
 			const rawVerification = computeVerificationState(activeGear, turnTier, surface);
 			const verification: Exclude<PiServiceTierVerification, "idle" | "armed"> =
@@ -1308,6 +1565,22 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					? c.total / sticker
 					: undefined;
 			const expectedMultiplier = getExpectedMultiplier(activeGear, config);
+
+			// Track extra spend for model-initiated upshifts above baseline (ADR-0009 circuit breaker)
+			const baseline = computeEffectiveBaseline(autoCfg, humanGear);
+			if (
+				modelGear &&
+				modelGear !== "async" &&
+				GEAR_SPEED_RANK[modelGear] > GEAR_SPEED_RANK[baseline]
+			) {
+				const turnCost = typeof c?.total === "number" ? c.total : sticker;
+				const extraUsd = Math.max(0, turnCost - sticker);
+				if (extraUsd > 0) {
+					autonomousUpShiftSpendUsd += extraUsd;
+				} else if (turnCost > 0 && (expectedMultiplier ?? 1) > 1) {
+					autonomousUpShiftSpendUsd += turnCost * (1 - 1 / (expectedMultiplier ?? 2));
+				}
+			}
 
 			const turnEvent: PiServiceTierTurnEvent = {
 				protocol: 1,
@@ -1374,7 +1647,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			syncModelContext(ctx);
 			const parsed = parseGearCommandArgs(args);
 			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
-			const config = readGearConfig(configPath);
+			const config = readEffectiveConfig();
 
 			if (parsed.action === "shift" && parsed.gear === "async") {
 				if (ctx.hasUI) ctx.ui.notify(ASYNC_TEACHING_BRIDGE, "info");
@@ -1400,8 +1673,18 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 								retrying: isRetryingVisible(),
 								aliasedDeployment: activeAliasedDeployment,
 								slipCause,
+								...(modelGear ? { autoReason: modelReason ?? "auto" } : {}),
+								...(autoSlowActive ? { autoSlow: true } : {}),
 							}) ?? activeGear);
+				const autoCfg = resolveAutonomousConfig(config);
+				const baseline = computeEffectiveBaseline(autoCfg, humanGear);
+				const attribution = autoSlowActive
+					? `auto-slow (${config.autoSlowWindow ?? "schedule"})`
+					: modelGear
+						? `model (${modelReason ?? "transitory"})`
+						: "human";
 				let msg = `Telegraph: ${telegraph}\nActive model: ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} [surface: ${surface ?? "generic"}]`;
+				msg += `\nControl: ${attribution} · baseline: ${baseline} · autonomous: ${autoCfg.enabled ? "enabled" : "disabled"}${config.autoSlowWindow ? ` · autoSlowWindow: ${config.autoSlowWindow}` : ""}`;
 				if (surface === "openrouter" && currentModel.id) {
 					const tiers = await describeOpenRouterTiers(currentModel.id, false, cachePath);
 					msg += `\nOpenRouter endpoints for ${currentModel.id} ${tiers}`;
@@ -1468,6 +1751,142 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			}
 			const nextStrict = parsed.strict ?? strictMode;
 			await shiftGear(nextGear, nextStrict, ctx, Boolean(parsed.unlock));
+		},
+	});
+
+	// ─── ADR-0005 QST-AGENT-SELF-SHIFTING / ADR-0009: set_gear Tool ──────────
+	pi.registerTool?.({
+		name: "set_gear",
+		label: "Set Inference Gear",
+		description:
+			"Shift inference serving tier (slow=-50% economy, normal=1x standard, fast=priority, ultrafast). Strictly controls serving speed/cost ONLY — never thinking depth, reasoning effort, or model identity.",
+		promptSnippet:
+			"Adjust serving speed/cost gear (slow, normal, fast, ultrafast) with a short reason when discretionary downshifting/upshifting is permitted.",
+		promptGuidelines: [
+			"Gear controls serving latency and price ONLY — never reasoning depth or rigor.",
+			"Downshift to slow during unattended background loops when human latency does not bind; return to your baseline when interactive latency matters.",
+		],
+		parameters: {
+			type: "object",
+			properties: {
+				gear: { type: "string", enum: ["slow", "normal", "fast", "ultrafast"] },
+				reason: { type: "string", description: "Short reason explaining why this serving-tier shift fits the work." },
+			},
+			required: ["gear", "reason"],
+		} as any,
+		async execute(_toolCallId, rawParams, _signal, _onUpdate, ctx) {
+			syncModelContext(ctx);
+			const params = (rawParams ?? {}) as { gear?: string; reason?: string };
+			const parsedTarget = parseGearMode(params.gear);
+			if (!parsedTarget || parsedTarget === "async") {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `Invalid target gear "${String(params.gear)}". Choose slow, normal, fast, or ultrafast (use /async for detached batch jobs).`,
+						},
+					],
+					details: { ok: false, code: "invalid_gear" },
+					isError: true,
+				};
+			}
+
+			const config = readEffectiveConfig();
+			const autoCfg = resolveAutonomousConfig(config);
+			let targetSupported = true;
+			let targetUnsupportedReason: string | undefined;
+			let nextAlias: string | undefined;
+
+			if (parsedTarget !== "normal") {
+				const assessment = await resolveGearCapability(parsedTarget, currentModel.provider, currentModel.id, {
+					api: currentModel.api,
+					baseUrl: currentModel.baseUrl,
+					config,
+					cachePath,
+					isUsingOAuth: currentModel.isUsingOAuth,
+				});
+				targetSupported = assessment.support !== "unsupported";
+				targetUnsupportedReason = assessment.reason;
+				nextAlias = assessment.aliasedDeployment;
+			}
+
+			const currentSyncGear: Exclude<GearMode, "async"> = activeGear === "async" ? "normal" : activeGear;
+			const verdict = evaluateModelGearShift({
+				cfg: autoCfg,
+				targetGear: parsedTarget,
+				reason: params.reason,
+				currentGear: currentSyncGear,
+				humanGear,
+				humanSetAt,
+				turnsSinceHumanShift,
+				turnsSinceLastModelShift,
+				targetSupported,
+				targetUnsupportedReason,
+				autonomousUpShiftSpendUsd,
+				nowMs: nowFn(),
+			});
+
+			if (!verdict.allowed) {
+				return {
+					content: [{ type: "text", text: `set_gear refused (${verdict.code}): ${verdict.reason}` }],
+					details: { ok: false, code: verdict.code, reason: verdict.reason },
+					isError: true,
+				};
+			}
+
+			const prevGear = activeGear;
+			activeGear = parsedTarget;
+			strictMode = false;
+			activeAliasedDeployment = nextAlias;
+			autoSlowActive = false;
+			if (verdict.isReturnToBaseline && parsedTarget === verdict.baseline) {
+				modelGear = undefined;
+				modelSetAt = undefined;
+				modelReason = undefined;
+			} else {
+				modelGear = parsedTarget;
+				modelSetAt = nowFn();
+				modelReason = (params.reason ?? "").trim();
+			}
+			turnsSinceLastModelShift = 0;
+			lastServedTier = undefined;
+			slipCause = "busy";
+			persistGearState();
+			updateUi(ctx);
+			emitServiceTierState();
+			pi.events?.emit("pi:service-tier:changed", {
+				protocol: 1,
+				source: "pi-gear",
+				previousGear: prevGear,
+				gear: parsedTarget,
+				requestedTier: gearToServiceTier(parsedTarget),
+				provider: currentModel.provider,
+				modelId: currentModel.id,
+				attribution: "model",
+				reason: (params.reason ?? "").trim(),
+				timestamp: nowFn(),
+			});
+			pi.events?.emit("pi-gear:changed", {
+				protocol: 1,
+				previousGear: prevGear,
+				gear: parsedTarget,
+				attribution: "model",
+				reason: (params.reason ?? "").trim(),
+				timestamp: nowFn(),
+			});
+
+			const note = `Shifted ${prevGear} → ${parsedTarget} (baseline: ${verdict.baseline}; reason: ${(params.reason ?? "").trim()}). Remember: gear affects serving latency/cost only, never thinking depth.`;
+			if (ctx.hasUI) ctx.ui.notify(`⚙︎ Model shifted gear: ${prevGear} → ${parsedTarget} (${(params.reason ?? "").trim()})`, "info");
+			return {
+				content: [{ type: "text", text: note }],
+				details: {
+					ok: true,
+					previousGear: prevGear,
+					gear: parsedTarget,
+					baseline: verdict.baseline,
+					reason: (params.reason ?? "").trim(),
+				},
+			};
 		},
 	});
 }

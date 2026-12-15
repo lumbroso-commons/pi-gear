@@ -1,0 +1,337 @@
+import type { GearConfigFile, GearMode } from "./types.ts";
+
+export const GEAR_SPEED_RANK: Record<Exclude<GearMode, "async">, number> = {
+	slow: 0,
+	normal: 1,
+	fast: 2,
+	ultrafast: 3,
+};
+
+export interface ResolvedAutonomousConfig {
+	enabled: boolean;
+	gearSpeedBaseline: Exclude<GearMode, "async">;
+	gearSpeedBaselineDynamic: boolean;
+	allowDiscretionaryGearDownShift: boolean;
+	allowDiscretionaryGearUpShift: boolean;
+	gearMaxAutonomousSpeed: Exclude<GearMode, "async">;
+	autoDownShift: boolean;
+	autoGearSpeedTarget: Exclude<GearMode, "async">;
+	humanOverrideLockMode: "none" | "graceWindow" | "hard";
+	humanOverrideGraceMinutes: number;
+	humanOverrideGraceTurns: number;
+	gearShiftCooldownTurns: number;
+	shiftRequiresReason: boolean;
+	autonomousUpShiftTTLTurns: number;
+	autonomousUpShiftTTLMinutes: number;
+	autonomousUpShiftBudgetUsd?: number;
+	subAgentGearInheritance: "baseline" | "inherit" | "autoTarget";
+}
+
+export function resolveAutonomousConfig(config: GearConfigFile): ResolvedAutonomousConfig {
+	const enabled =
+		config.allowAutonomousGearShifting !== undefined
+			? Boolean(config.allowAutonomousGearShifting)
+			: config.enableGearShiftTool !== undefined
+				? Boolean(config.enableGearShiftTool)
+				: true;
+	const baselineRaw = config.gearSpeedBaseline as GearMode | undefined;
+	const gearSpeedBaseline: Exclude<GearMode, "async"> =
+		baselineRaw && baselineRaw !== "async" ? baselineRaw : "normal";
+	const maxRaw = config.gearMaxAutonomousSpeed as GearMode | undefined;
+	const gearMaxAutonomousSpeed: Exclude<GearMode, "async"> =
+		maxRaw && maxRaw !== "async" ? maxRaw : "ultrafast";
+	const targetRaw = config.autoGearSpeedTarget as GearMode | undefined;
+	const autoGearSpeedTarget: Exclude<GearMode, "async"> =
+		targetRaw && targetRaw !== "async" ? targetRaw : "slow";
+
+	return {
+		enabled,
+		gearSpeedBaseline,
+		gearSpeedBaselineDynamic: config.gearSpeedBaselineDynamic !== false,
+		allowDiscretionaryGearDownShift: config.allowDiscretionaryGearDownShift !== false,
+		allowDiscretionaryGearUpShift: Boolean(config.allowDiscretionaryGearUpShift),
+		gearMaxAutonomousSpeed,
+		autoDownShift: config.autoDownShift !== false,
+		autoGearSpeedTarget,
+		humanOverrideLockMode: config.humanOverrideLockMode ?? "graceWindow",
+		humanOverrideGraceMinutes: config.humanOverrideGraceMinutes ?? 10,
+		humanOverrideGraceTurns: config.humanOverrideGraceTurns ?? 2,
+		gearShiftCooldownTurns: config.gearShiftCooldownTurns ?? 3,
+		shiftRequiresReason: config.shiftRequiresReason !== false,
+		autonomousUpShiftTTLTurns: config.autonomousUpShiftTTLTurns ?? 10,
+		autonomousUpShiftTTLMinutes: config.autonomousUpShiftTTLMinutes ?? 5,
+		autonomousUpShiftBudgetUsd: config.autonomousUpShiftBudgetUsd,
+		subAgentGearInheritance: config.subAgentGearInheritance ?? "baseline",
+	};
+}
+
+export function computeEffectiveBaseline(
+	cfg: ResolvedAutonomousConfig,
+	humanGear: GearMode | undefined,
+): Exclude<GearMode, "async"> {
+	if (cfg.gearSpeedBaselineDynamic && humanGear && humanGear !== "async") {
+		return humanGear;
+	}
+	return cfg.gearSpeedBaseline;
+}
+
+export function isWithinHumanOverrideLock(input: {
+	cfg: ResolvedAutonomousConfig;
+	humanSetAt?: number;
+	turnsSinceHumanShift: number;
+	nowMs?: number;
+}): { locked: boolean; reason?: string } {
+	if (input.humanSetAt === undefined) return { locked: false };
+	if (input.cfg.humanOverrideLockMode === "none") return { locked: false };
+	if (input.cfg.humanOverrideLockMode === "hard") {
+		return { locked: true, reason: "humanOverrideLockMode=hard (human-pinned until human unlocks or changes gear)" };
+	}
+	// graceWindow
+	const now = input.nowMs ?? Date.now();
+	const elapsedMs = now - input.humanSetAt;
+	const graceMs = Math.max(0, input.cfg.humanOverrideGraceMinutes) * 60 * 1000;
+	const withinTime = graceMs > 0 && elapsedMs < graceMs;
+	const withinTurns = input.cfg.humanOverrideGraceTurns > 0 && input.turnsSinceHumanShift < input.cfg.humanOverrideGraceTurns;
+	if (withinTime || withinTurns) {
+		return {
+			locked: true,
+			reason: `humanOverrideLockMode=graceWindow (${Math.max(0, Math.ceil((graceMs - elapsedMs) / 60000))}m / ${Math.max(0, input.cfg.humanOverrideGraceTurns - input.turnsSinceHumanShift)} turns remaining)`,
+		};
+	}
+	return { locked: false };
+}
+
+export interface EvaluateModelGearShiftInput {
+	cfg: ResolvedAutonomousConfig;
+	targetGear: Exclude<GearMode, "async">;
+	reason?: string;
+	currentGear: Exclude<GearMode, "async">;
+	humanGear?: GearMode;
+	humanSetAt?: number;
+	turnsSinceHumanShift: number;
+	turnsSinceLastModelShift: number;
+	targetSupported: boolean;
+	targetUnsupportedReason?: string;
+	autonomousUpShiftSpendUsd: number;
+	nowMs?: number;
+}
+
+export type EvaluateModelGearShiftResult =
+	| { allowed: true; baseline: Exclude<GearMode, "async">; isReturnToBaseline: boolean; isUpShiftAboveBaseline: boolean }
+	| { allowed: false; code: string; reason: string };
+
+export function evaluateModelGearShift(input: EvaluateModelGearShiftInput): EvaluateModelGearShiftResult {
+	const { cfg, targetGear } = input;
+	if (!cfg.enabled) {
+		return {
+			allowed: false,
+			code: "autonomous_disabled",
+			reason: "Autonomous gear shifting is disabled (allowAutonomousGearShifting=false).",
+		};
+	}
+
+	if (cfg.shiftRequiresReason && (!input.reason || input.reason.trim().length < 3)) {
+		return {
+			allowed: false,
+			code: "reason_required",
+			reason: "A short non-empty `reason` explaining why the shift helps is required (shiftRequiresReason=true).",
+		};
+	}
+
+	if (!input.targetSupported) {
+		return {
+			allowed: false,
+			code: "unsupported_target",
+			reason: input.targetUnsupportedReason ?? `Target gear "${targetGear}" is unsupported on this model/auth.`,
+		};
+	}
+
+	const baseline = computeEffectiveBaseline(cfg, input.humanGear);
+	const baselineRank = GEAR_SPEED_RANK[baseline];
+	const targetRank = GEAR_SPEED_RANK[targetGear];
+	const currentRank = GEAR_SPEED_RANK[input.currentGear];
+
+	const isReturnToBaseline = targetGear === baseline && currentRank < baselineRank;
+	const isDownShift = targetRank < baselineRank;
+	const isUpShiftAboveBaseline = targetRank > baselineRank;
+
+	// Lock check (returning to baseline from a model downshift is permitted unless hard-locked by human?
+	// No: if human set hard lock, human set baseline already; if model had downshifted earlier, returning to baseline restores human's own baseline!)
+	const lock = isWithinHumanOverrideLock({
+		cfg,
+		humanSetAt: input.humanSetAt,
+		turnsSinceHumanShift: input.turnsSinceHumanShift,
+		nowMs: input.nowMs,
+	});
+	if (lock.locked && !isReturnToBaseline) {
+		return {
+			allowed: false,
+			code: "human_override_locked",
+			reason: `Cannot shift right now: ${lock.reason}.`,
+		};
+	}
+
+	// Cooldown between consecutive model shifts (returning to baseline is exempted so TTL/baseline recovery works cleanly)
+	if (
+		!isReturnToBaseline &&
+		cfg.gearShiftCooldownTurns > 0 &&
+		input.turnsSinceLastModelShift < cfg.gearShiftCooldownTurns
+	) {
+		const waitTurns = cfg.gearShiftCooldownTurns - input.turnsSinceLastModelShift;
+		return {
+			allowed: false,
+			code: "cooldown_active",
+			reason: `Gear shift cooldown active (${waitTurns} turn(s) remaining before next autonomous shift).`,
+		};
+	}
+
+	if (GEAR_SPEED_RANK[targetGear] > GEAR_SPEED_RANK[cfg.gearMaxAutonomousSpeed]) {
+		return {
+			allowed: false,
+			code: "exceeds_max_speed",
+			reason: `Requested gear "${targetGear}" exceeds gearMaxAutonomousSpeed ("${cfg.gearMaxAutonomousSpeed}").`,
+		};
+	}
+
+	if (isDownShift && !cfg.allowDiscretionaryGearDownShift) {
+		return {
+			allowed: false,
+			code: "downshift_disabled",
+			reason: "Discretionary downshifting is disabled (allowDiscretionaryGearDownShift=false).",
+		};
+	}
+
+	if (isUpShiftAboveBaseline) {
+		if (!cfg.allowDiscretionaryGearUpShift) {
+			return {
+				allowed: false,
+				code: "upshift_disabled",
+				reason: `Discretionary upshifting above baseline (${baseline}) is disabled (allowDiscretionaryGearUpShift=false). Returning to ${baseline} from a downshift is allowed.`,
+			};
+		}
+		if (
+			typeof cfg.autonomousUpShiftBudgetUsd === "number" &&
+			cfg.autonomousUpShiftBudgetUsd >= 0 &&
+			input.autonomousUpShiftSpendUsd >= cfg.autonomousUpShiftBudgetUsd
+		) {
+			return {
+				allowed: false,
+				code: "upshift_budget_exhausted",
+				reason: `Session autonomous upshift budget ($${cfg.autonomousUpShiftBudgetUsd.toFixed(2)}) exhausted ($${input.autonomousUpShiftSpendUsd.toFixed(4)} spent).`,
+			};
+		}
+	}
+
+	return {
+		allowed: true,
+		baseline,
+		isReturnToBaseline,
+		isUpShiftAboveBaseline,
+	};
+}
+
+export function checkAutonomousUpshiftExpiry(input: {
+	cfg: ResolvedAutonomousConfig;
+	modelGear?: GearMode;
+	modelSetAt?: number;
+	baseline: Exclude<GearMode, "async">;
+	turnsSinceModelShift: number;
+	autonomousUpShiftSpendUsd: number;
+	nowMs?: number;
+}): { expired: boolean; reason?: string } {
+	if (!input.modelGear || input.modelGear === "async") return { expired: false };
+	if (GEAR_SPEED_RANK[input.modelGear] <= GEAR_SPEED_RANK[input.baseline]) return { expired: false };
+
+	if (
+		typeof input.cfg.autonomousUpShiftBudgetUsd === "number" &&
+		input.cfg.autonomousUpShiftBudgetUsd >= 0 &&
+		input.autonomousUpShiftSpendUsd >= input.cfg.autonomousUpShiftBudgetUsd
+	) {
+		return {
+			expired: true,
+			reason: `upshift budget ($${input.cfg.autonomousUpShiftBudgetUsd.toFixed(2)}) reached`,
+		};
+	}
+	if (input.cfg.autonomousUpShiftTTLTurns > 0 && input.turnsSinceModelShift >= input.cfg.autonomousUpShiftTTLTurns) {
+		return {
+			expired: true,
+			reason: `upshift TTL (${input.cfg.autonomousUpShiftTTLTurns} turns) elapsed`,
+		};
+	}
+	const now = input.nowMs ?? Date.now();
+	if (
+		input.cfg.autonomousUpShiftTTLMinutes > 0 &&
+		input.modelSetAt !== undefined &&
+		now - input.modelSetAt >= input.cfg.autonomousUpShiftTTLMinutes * 60 * 1000
+	) {
+		return {
+			expired: true,
+			reason: `upshift TTL (${input.cfg.autonomousUpShiftTTLMinutes}m) elapsed`,
+		};
+	}
+	return { expired: false };
+}
+
+export function shouldEmitAutoDownShiftReminder(input: {
+	cfg: ResolvedAutonomousConfig;
+	activeGear: GearMode;
+	humanGear?: GearMode;
+	humanSetAt?: number;
+	turnsSinceHumanShift: number;
+	targetSupported: boolean;
+	turnsSinceLastReminder: number;
+	nowMs?: number;
+}): boolean {
+	if (!input.cfg.enabled || !input.cfg.autoDownShift || !input.cfg.allowDiscretionaryGearDownShift) {
+		return false;
+	}
+	if (!input.targetSupported) return false;
+	if (input.activeGear === "async") return false;
+	if (GEAR_SPEED_RANK[input.activeGear] <= GEAR_SPEED_RANK[input.cfg.autoGearSpeedTarget]) {
+		return false;
+	}
+	const lock = isWithinHumanOverrideLock({
+		cfg: input.cfg,
+		humanSetAt: input.humanSetAt,
+		turnsSinceHumanShift: input.turnsSinceHumanShift,
+		nowMs: input.nowMs,
+	});
+	if (lock.locked) return false;
+	// Throttle reminders so we don't spam every sub-step
+	if (input.turnsSinceLastReminder < 4) return false;
+	return true;
+}
+
+export function buildTailSituationalNote(input: {
+	activeGear: GearMode;
+	baseline: Exclude<GearMode, "async">;
+	attribution: "human" | "model" | "auto-slow";
+	modelReason?: string;
+	triggerSource: "human_interactive" | "background_continuation" | "custom_trigger";
+	humanIdleSeconds: number;
+	includeAutoDownShiftHint: boolean;
+	autoTarget: Exclude<GearMode, "async">;
+}): string {
+	const baselineGap =
+		input.activeGear === input.baseline
+			? "at_baseline"
+			: input.activeGear === "async"
+				? "async"
+				: GEAR_SPEED_RANK[input.activeGear] < GEAR_SPEED_RANK[input.baseline]
+					? `below_baseline (${input.activeGear} < ${input.baseline})`
+					: `above_baseline (${input.activeGear} > ${input.baseline})`;
+	const parts = [
+		`[pi-gear situational telemetry — serving latency/cost only, never thinking depth]`,
+		`active_gear=${input.activeGear} (${input.attribution}${input.modelReason ? `: ${input.modelReason}` : ""})`,
+		`baseline=${input.baseline}`,
+		`baseline_gap=${baselineGap}`,
+		`trigger_source=${input.triggerSource}`,
+		`human_idle_seconds=${Math.max(0, Math.round(input.humanIdleSeconds))}`,
+	];
+	if (input.includeAutoDownShiftHint) {
+		parts.push(
+			`hint: running unattended or above cost target; if latency does not bind, you may call set_gear(gear="${input.autoTarget}", reason="...") to save ~50% (you can return to "${input.baseline}" anytime).`,
+		);
+	}
+	return parts.join(" · ");
+}

@@ -3,8 +3,8 @@
 # ADR-0001: `pi-gear` — universal four-gear inference control and engine-order telegraph verification
 
 - **Date**: 2026-12-07
-- **Iteration**: 2
-- **Status**: Partially Implemented
+- **Iteration**: 3
+- **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Mint 5 (Claude Fable 5, Lumbroso HQ ledger №145 — package name, `/gear` command, and engine-order telegraph framing); Graphite 4 (Gemini 4 Carbon, Pi v1.8.0 seat)
 
 **TL;DR**: Build `pi-gear` as a zero-dependency MIT Pi extension exposing four universal cost-vs-time gears — `async` ("the overnight freight", -50%), `slow` (`flex`, -50%), `normal`, and `fast` (`priority`/`fast`) — via `/gear`, `/flex`, `/fast`, and `--gear` across OpenRouter, Anthropic, OpenAI, Google Gemini, and Vertex AI, paired with an "engine-order telegraph" footer that verifies whether the requested gear *engaged* or *slipped* on the response wire.
@@ -109,8 +109,8 @@ Adopt Mint 5's strike (**`pi-gear`**, command **`/gear`** + `/flex` & `/fast` sh
 - [x] Brief Mint 5 and adopt Strike №145 (`pi-gear`, `/gear`, engine-order telegraph) — Owner: Mint 5 / Graphite 4
 - [x] Ship v0.1.0 (`src/index.ts`, `tests/gear.test.ts`, OpenRouter `402` `max_tokens` guard) and install `~/.pi/agent/extensions/pi-gear.ts` — Owner: Graphite 4
 - [x] Draft cross-provider tier equivalence research prompt (`docs/research/2026-12-07-cross-provider-service-tier-equivalence-prompt.md`) — Owner: Pinion 4
-- [ ] Implement rulings on `QST-ASYNC-BEHAVIOR` (`/batch` → `docs/inbox/`) and `QST-OVERNIGHT-WINDOW` (`autoSlowWindow`) — Owner: Graphite 4 / Pinion 4
-- [ ] Resolve `ADR-0002` (session-identity no-model-switching invariant & per-model gear capability verification) — Owner: Jérémie Lumbroso / Pinion 4 / Graphite 4
+- [x] Implement rulings on `QST-ASYNC-BEHAVIOR` (`/async` / `/batch` → `ADR-0008`) and `QST-OVERNIGHT-WINDOW` (`autoSlowWindow` → `ADR-0009`) — Owner: Pinion 4
+- [x] Resolve `ADR-0002` (session-identity no-model-switching invariant & per-model gear capability verification) — Owner: Jérémie Lumbroso / Pinion 4 / Graphite 4
 
 ---
 
@@ -134,3 +134,9 @@ Adopt Mint 5's strike (**`pi-gear`**, command **`/gear`** + `/flex` & `/fast` sh
 - Contributors: Jérémie Lumbroso, Pinion 4 (Gemini 4 Hydrogen).
 - Changes: Recorded Option A rulings for both questions in `Decision`, updated `Validation`, and expanded `Action Items` with the cross-provider tier research prompt and `ADR-0002` cross-reference.
 - Outcome: Remains `Partially Implemented` (v0.1.0 live; Iteration 2 rulings queued for v0.2.0).
+
+### Iteration 3 (2026-12-15)
+- Trigger: Shipped `autoSlowWindow` (`src/schedule.ts` via `ADR-0009` in `v0.7.0`), complementing `v0.6.0`'s detached `/async` spool (`ADR-0008`) and `v0.2.0`'s `ADR-0002`.
+- Contributors: Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Checked off both remaining action items and closed `ADR-0001`.
+- Outcome: `Partially Implemented → Implemented` (all four-gear, telegraph, detached `/async`, and `autoSlowWindow` capabilities live).

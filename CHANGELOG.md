@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-15
+
+### Added
+- **Autonomous agent gear-shifting (`ADR-0005` `QST-AGENT-SELF-SHIFTING`, `ADR-0009`, `src/autonomous.ts`)**:
+  - Added the `set_gear` extension tool (`slow`, `normal`, `fast`, `ultrafast` + required `reason`) with strict separation between **human-set baseline** (`humanGear`, `humanSetAt`) and **transitory model gear** (`modelGear`, `modelSetAt`, `modelReason`).
+  - Asymmetric defaults: `allowDiscretionaryGearDownShift: true`, `allowDiscretionaryGearUpShift: false` (returning from a model downshift back up to baseline is always allowed), `humanOverrideLockMode: "graceWindow"` (`10m` / `2 turns`, or `"hard"` / `"none"`), `gearShiftCooldownTurns: 3`, `autonomousUpShiftTTLTurns: 10` / `Minutes: 5`, `autonomousUpShiftBudgetUsd`, and `subAgentGearInheritance: "baseline"`.
+  - **Capability-gated `autoDownShift` & tail-injected situational telemetry (`pi.on("context")`)**: Tail-injects `trigger_source`, `human_idle_seconds`, and `baseline_gap` without mutating system prompts or breaking KV caches, and suppresses downshift reminders whenever the active surface/OAuth login cannot downshift.
+  - **UI attribution & layered config**: Shows `· auto: <reason>` in the footer telegraph when model-shifted, and layers `<cwd>/.pi/gear.json` over `~/.pi/agent/gear.json`.
+- **Opt-in `autoSlowWindow` overnight scheduling (`ADR-0001`, `ADR-0009`, `src/schedule.ts`)**:
+  - Set `"autoSlowWindow": "23:00-07:00"` (local time) in `~/.pi/agent/gear.json` or `.pi/gear.json` to automatically engage `☾ gear:auto-slow (-50%)` before Turn 1 inside the window and restore `normal` in the morning, while respecting manual human shifts and OpenRouter encrypted-reasoning pins.
+
 ## [0.6.3] - 2026-12-15
 
 ### Changed
@@ -107,7 +118,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.0...v0.6.1

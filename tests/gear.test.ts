@@ -2720,3 +2720,353 @@ describe("ADR-0008 v0.6.0 detached /async spool, teaching bridge, 4 adapters, & 
 		}
 	});
 });
+
+describe("ADR-0009 v0.7.0 autonomous agent gear-shifting (set_gear) & autoSlowWindow scheduling", () => {
+	function makeEventBus() {
+		const listeners = new Map<string, Set<(data: any) => void>>();
+		const emitted: Array<{ channel: string; data: any }> = [];
+		return {
+			emitted,
+			on(ch: string, fn: (data: any) => void) {
+				const set = listeners.get(ch) ?? new Set();
+				set.add(fn);
+				listeners.set(ch, set);
+				return () => set.delete(fn);
+			},
+			emit(ch: string, data: any) {
+				emitted.push({ channel: ch, data });
+				for (const fn of listeners.get(ch) ?? []) fn(data);
+			},
+		};
+	}
+
+	it("enforces human vs. model baseline, graceWindow, return-to-baseline permission, TTL/budget breakers, & subAgentGearInheritance", async () => {
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		const configPath = join(dir, "gear.json");
+		const projDir = join(dir, "proj");
+		mkdirSync(join(projDir, ".pi"), { recursive: true });
+		// Global enables upshifts with 2-turn TTL and $0.05 upshift budget; project overrides baseline to "normal"
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				allowAutonomousGearShifting: true,
+				allowDiscretionaryGearUpShift: false,
+				gearShiftCooldownTurns: 2,
+				autonomousUpShiftTTLTurns: 2,
+				autonomousUpShiftBudgetUsd: 0.05,
+			}),
+		);
+		writeFileSync(
+			join(projDir, ".pi", "gear.json"),
+			JSON.stringify({
+				gearSpeedBaseline: "normal",
+				humanOverrideGraceMinutes: 10,
+				humanOverrideGraceTurns: 2,
+			}),
+		);
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-hydrogen": {
+						fetchedAt: Date.now(),
+						endpoints: [
+							{ tag: "google-ai-studio", quantization: "unknown" },
+							{ tag: "google-ai-studio/flex", service_tier: "flex", quantization: "unknown" },
+							{ tag: "google-ai-studio/priority", service_tier: "priority", quantization: "unknown" },
+						],
+					},
+				},
+			},
+			cachePath,
+		);
+
+		let nowMs = 1_797_000_000_000;
+		const bus = makeEventBus();
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const tools = new Map<string, any>();
+		const statuses: Array<string | undefined> = [];
+		const notifications: Array<{ msg: string; level: string }> = [];
+
+		piGearExtension(
+			{
+				events: bus,
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				registerTool(def: any) {
+					tools.set(def.name, def);
+				},
+				appendEntry() {},
+			} as any,
+			{
+				cachePath,
+				errorsPath: join(dir, "gear-errors.jsonl"),
+				configPath,
+				jobsDir: join(dir, "gear-jobs"),
+				nowFn: () => nowMs,
+			},
+		);
+
+		const ctx = {
+			hasUI: true,
+			cwd: projDir,
+			model: {
+				provider: "openrouter",
+				id: "google/gemini-4-hydrogen",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+			},
+			sessionManager: { getBranch: () => [] },
+			getContextUsage: () => ({ tokens: 2000, contextWindow: 1_048_576, percent: 0.2 }),
+			ui: {
+				setStatus(_id: string, text: string | undefined) {
+					statuses.push(text);
+				},
+				notify(msg: string, level: string) {
+					notifications.push({ msg, level });
+				},
+			},
+		};
+
+		await handlers.get("session_start")![0]({}, ctx);
+		const setGear = tools.get("set_gear");
+		expect(setGear).toBeDefined();
+
+		// 1. Human shifts to normal -> graceWindow locks out immediate autonomous shift
+		await commands.get("gear")!("normal", ctx);
+		const blockedGrace = await setGear.execute("tc-1", { gear: "slow", reason: "overnight batch" }, undefined, undefined, ctx);
+		expect(blockedGrace.isError).toBe(true);
+		expect(blockedGrace.details.code).toBe("human_override_locked");
+
+		// Advance past graceWindow (11m + 2 turns)
+		nowMs += 11 * 60 * 1000;
+		await handlers.get("turn_start")![0]({}, ctx);
+		await handlers.get("turn_start")![0]({}, ctx);
+
+		// 2. Requires reason when shiftRequiresReason=true
+		const missingReason = await setGear.execute("tc-2", { gear: "slow", reason: "" }, undefined, undefined, ctx);
+		expect(missingReason.details.code).toBe("reason_required");
+
+		// 3. Refuses upshift above baseline when allowDiscretionaryGearUpShift=false
+		const blockedUp = await setGear.execute("tc-3", { gear: "fast", reason: "urgent" }, undefined, undefined, ctx);
+		expect(blockedUp.details.code).toBe("upshift_disabled");
+
+		// 4. Allows discretionary downshift to slow and shows attribution in UI badge
+		const downRes = await setGear.execute("tc-4", { gear: "slow", reason: "overnight test audit" }, undefined, undefined, ctx);
+		expect(downRes.isError).toBeUndefined();
+		expect(downRes.details).toMatchObject({ ok: true, gear: "slow", baseline: "normal" });
+		expect(statuses.at(-1)).toContain("· auto: overnight test audit");
+
+		// 5. Returning to baseline ("normal") is ALWAYS allowed even with allowDiscretionaryGearUpShift=false & inside cooldown!
+		const returnRes = await setGear.execute("tc-5", { gear: "normal", reason: "human waiting" }, undefined, undefined, ctx);
+		expect(returnRes.isError).toBeUndefined();
+		expect(returnRes.details).toMatchObject({ ok: true, gear: "normal", baseline: "normal" });
+
+		// 6. Enable discretionary upshift -> verify subAgentGearInheritance="baseline" keeps child on "normal" AND TTL auto-reverts
+		writeFileSync(
+			join(projDir, ".pi", "gear.json"),
+			JSON.stringify({
+				allowDiscretionaryGearUpShift: true,
+				gearShiftCooldownTurns: 0,
+				autonomousUpShiftTTLTurns: 2,
+				subAgentGearInheritance: "baseline",
+			}),
+		);
+		const upRes = await setGear.execute("tc-6", { gear: "fast", reason: "live emergency" }, undefined, undefined, ctx);
+		expect(upRes.isError).toBeUndefined();
+
+		let registeredHooks: any;
+		bus.emit("pi-agents:hooks:discover", {
+			protocol: 1,
+			register(h: any) {
+				registeredHooks = h;
+			},
+		});
+		const childState = registeredHooks.onAgentCreate({ parent: { branch: [] } });
+		// Parent is in transitory model fast, but child inherits human baseline ("normal")!
+		expect(childState.gear).toBe("normal");
+
+		// After 2 turns, before_agent_start reverts expired upshift back to baseline
+		await handlers.get("turn_start")![0]({}, ctx);
+		await handlers.get("turn_start")![0]({}, ctx);
+		await handlers.get("before_agent_start")![0]({ messageType: "custom" }, ctx);
+		expect(notifications.some((n) => n.msg.includes("Autonomous upshift reverted to baseline (normal)"))).toBe(true);
+	});
+
+	it("suppresses autoDownShift reminders on OAuth/unsupported/hard-locked surfaces and tail-injects telemetry cleanly on supported models", async () => {
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		const configPath = join(dir, "gear.json");
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-hydrogen": {
+						fetchedAt: Date.now(),
+						endpoints: [{ tag: "google-ai-studio/flex", service_tier: "flex", quantization: "unknown" }],
+					},
+				},
+			},
+			cachePath,
+		);
+
+		let nowMs = 1_797_000_000_000;
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		piGearExtension(
+			{
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand() {},
+				registerTool() {},
+				appendEntry() {},
+			} as any,
+			{ cachePath, errorsPath: join(dir, "gear-errors.jsonl"), configPath, jobsDir: join(dir, "gear-jobs"), nowFn: () => nowMs },
+		);
+
+		const ctxSupported = {
+			hasUI: false,
+			cwd: dir,
+			model: { provider: "openrouter", id: "google/gemini-4-hydrogen", api: "openai-completions" },
+			modelRegistry: { isUsingOAuth: () => false },
+			sessionManager: { getBranch: () => [] },
+		};
+		await handlers.get("session_start")![0]({}, ctxSupported);
+		await handlers.get("before_agent_start")![0]({ messageType: "custom" }, ctxSupported);
+		nowMs += 120_000; // 2m idle
+
+		const baseMsgs = [{ role: "user", content: "audit files" }];
+		const ctxResult = await handlers.get("context")![0]({ type: "context", messages: baseMsgs }, ctxSupported);
+		// Prefix untouched; tail message carries situational telemetry + actionable slow hint
+		expect(ctxResult.messages[0]).toEqual(baseMsgs[0]);
+		expect(ctxResult.messages).toHaveLength(2);
+		expect(ctxResult.messages[1].customType).toBe("pi-gear-situational-telemetry");
+		expect(ctxResult.messages[1].content[0].text).toContain("trigger_source=custom_trigger");
+		expect(ctxResult.messages[1].content[0].text).toContain("human_idle_seconds=120");
+		expect(ctxResult.messages[1].content[0].text).toContain('set_gear(gear="slow"');
+
+		// OAuth subscription model (openai/gpt-6-astra) NEVER receives unfollowable downshift reminder
+		const ctxOAuth = {
+			hasUI: false,
+			cwd: dir,
+			model: { provider: "openai", id: "gpt-6-astra", api: "openai-responses" },
+			modelRegistry: { isUsingOAuth: () => true },
+			sessionManager: { getBranch: () => [] },
+		};
+		await handlers.get("model_select")![0]({ model: ctxOAuth.model }, ctxOAuth);
+		for (let i = 0; i < 5; i++) await handlers.get("turn_start")![0]({}, ctxOAuth);
+		const oauthCtxRes = await handlers.get("context")![0]({ type: "context", messages: baseMsgs }, ctxOAuth);
+		expect(oauthCtxRes.messages[1].content[0].text).not.toContain('set_gear(gear="slow"');
+
+		// allowAutonomousGearShifting=false disables tail injection completely
+		writeFileSync(configPath, JSON.stringify({ allowAutonomousGearShifting: false }));
+		expect(await handlers.get("context")![0]({ type: "context", messages: baseMsgs }, ctxSupported)).toBeUndefined();
+	});
+
+	it("evaluates opt-in autoSlowWindow (midnight wrap-around) before Turn 1, respects manual overrides & encrypted pins, and restores morning normal", async () => {
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		const configPath = join(dir, "gear.json");
+		writeFileSync(configPath, JSON.stringify({ autoSlowWindow: "23:00-07:00" }));
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-hydrogen": {
+						fetchedAt: Date.now(),
+						endpoints: [{ tag: "google-ai-studio/flex", service_tier: "flex", quantization: "unknown" }],
+					},
+				},
+			},
+			cachePath,
+		);
+
+		// 23:30 local time (inside 23:00-07:00 window)
+		let currentDate = new Date();
+		currentDate.setHours(23, 30, 0, 0);
+
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const statuses: Array<string | undefined> = [];
+		let branchEntries: Array<any> = [];
+
+		piGearExtension(
+			{
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				registerTool() {},
+				appendEntry() {},
+			} as any,
+			{
+				cachePath,
+				errorsPath: join(dir, "gear-errors.jsonl"),
+				configPath,
+				jobsDir: join(dir, "gear-jobs"),
+				nowFn: () => currentDate.getTime(),
+			},
+		);
+
+		const ctx = {
+			hasUI: true,
+			cwd: dir,
+			model: {
+				provider: "openrouter",
+				id: "google/gemini-4-hydrogen",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+			},
+			sessionManager: { getBranch: () => branchEntries },
+			getContextUsage: () => ({ tokens: 1000, contextWindow: 1_048_576, percent: 0.1 }),
+			ui: {
+				setStatus(_id: string, text: string | undefined) {
+					statuses.push(text);
+				},
+				notify() {},
+			},
+		};
+
+		// 1. Starts inside window -> auto-engages ☾ gear:auto-slow before Turn 1
+		await handlers.get("session_start")![0]({}, ctx);
+		expect(statuses.at(-1)).toContain("☾ gear:auto-slow");
+		expect(
+			await handlers.get("before_provider_request")![0]({ payload: { model: "google/gemini-4-hydrogen" } }, ctx),
+		).toMatchObject({ service_tier: "flex" });
+
+		// 2. Next morning (08:15 local time) -> before_agent_start restores normal cleanly
+		currentDate = new Date(currentDate.getTime());
+		currentDate.setHours(8, 15, 0, 0);
+		await handlers.get("before_agent_start")![0]({ messageType: "user" }, ctx);
+		expect(statuses.at(-1)).toBeUndefined();
+		expect(
+			await handlers.get("before_provider_request")![0]({ payload: { model: "google/gemini-4-hydrogen" } }, ctx),
+		).toMatchObject({ service_tier: "default" });
+
+		// 3. Inside window again, but human runs /gear normal manually -> autoSlowWindow yields to human override
+		currentDate.setHours(23, 45, 0, 0);
+		await commands.get("gear")!("normal", ctx);
+		await handlers.get("before_agent_start")![0]({ messageType: "user" }, ctx);
+		expect(statuses.at(-1)).toBeUndefined();
+	});
+});

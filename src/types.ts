@@ -194,7 +194,45 @@ export interface GearConfigFile {
 	anthropicPriorityCommitted?: boolean;
 	cacheWarningMinUsd?: number;
 	quietCacheNotice?: boolean;
+	/** Opt-in local-time overnight schedule window, e.g. "23:00-07:00" (ADR-0001). */
 	autoSlowWindow?: string;
+
+	// ─── ADR-0005 QST-AGENT-SELF-SHIFTING / ADR-0009 Autonomous Gear Controls ─
+	/** Master gate (alias `enableGearShiftTool`), defaults to true. */
+	allowAutonomousGearShifting?: boolean;
+	enableGearShiftTool?: boolean;
+	/** Static fallback baseline when gearSpeedBaselineDynamic is false (default "normal"). */
+	gearSpeedBaseline?: GearMode;
+	/** Default true: baseline dynamically tracks whatever gear the human last set in this session. */
+	gearSpeedBaselineDynamic?: boolean;
+	/** Default true: allows model to downshift below baseline (e.g. slow). */
+	allowDiscretionaryGearDownShift?: boolean;
+	/** Default false: allows model to upshift above baseline (fast / ultrafast). */
+	allowDiscretionaryGearUpShift?: boolean;
+	/** Highest gear a model may target autonomously (default "ultrafast"). */
+	gearMaxAutonomousSpeed?: Exclude<GearMode, "async">;
+	/** Default true: reminds model when eligible to downshift toward autoGearSpeedTarget. */
+	autoDownShift?: boolean;
+	/** Target gear for autoDownShift reminders (default "slow"). */
+	autoGearSpeedTarget?: Exclude<GearMode, "async">;
+	/** How recent human shifts lock out autonomous shifts/reminders: "none" | "graceWindow" (default) | "hard". */
+	humanOverrideLockMode?: "none" | "graceWindow" | "hard";
+	/** Grace window minutes after a human gear shift (default 10). */
+	humanOverrideGraceMinutes?: number;
+	/** Grace window turns after a human gear shift (default 2). */
+	humanOverrideGraceTurns?: number;
+	/** Minimum turns between autonomous model shifts (default 3). */
+	gearShiftCooldownTurns?: number;
+	/** Require a structured reason string on every model shift (default true). */
+	shiftRequiresReason?: boolean;
+	/** Auto-revert model-initiated upshifts after N turns (default 10; 0 disables turn TTL). */
+	autonomousUpShiftTTLTurns?: number;
+	/** Auto-revert model-initiated upshifts after N minutes (default 5; 0 disables time TTL). */
+	autonomousUpShiftTTLMinutes?: number;
+	/** Optional hard USD circuit breaker on model-initiated upshift spend per session. */
+	autonomousUpShiftBudgetUsd?: number;
+	/** Sub-agent inheritance policy via pi-agents:hooks:discover (default "baseline"). */
+	subAgentGearInheritance?: "baseline" | "inherit" | "autoTarget";
 }
 
 export interface GearStateEntry {
@@ -203,6 +241,15 @@ export interface GearStateEntry {
 	autoRetry?: boolean;
 	unlockPending?: boolean;
 	unlockWatermark?: number;
+	/** ADR-0009: separate human vs model gear attribution & timestamps */
+	humanGear?: GearMode;
+	humanSetAt?: number;
+	humanManualOverride?: boolean;
+	modelGear?: GearMode;
+	modelSetAt?: number;
+	modelReason?: string;
+	autoSlowActive?: boolean;
+	autonomousUpShiftSpendUsd?: number;
 }
 
 export interface OpenRouterEndpoint {
@@ -390,14 +437,30 @@ export function parseGearCommandArgs(args: string | undefined): ParsedGearComman
 	return { action: "invalid", raw: trimmed };
 }
 
-export function readGearConfig(configPath = DEFAULT_GEAR_CONFIG_PATH): GearConfigFile {
+export function readGearConfig(configPath = DEFAULT_GEAR_CONFIG_PATH, projectDir?: string): GearConfigFile {
+	let base: GearConfigFile = {};
 	try {
-		if (!existsSync(configPath)) return {};
-		const parsed = JSON.parse(readFileSync(configPath, "utf8")) as Partial<GearConfigFile>;
-		return parsed && typeof parsed === "object" ? parsed : {};
+		if (existsSync(configPath)) {
+			const parsed = JSON.parse(readFileSync(configPath, "utf8")) as Partial<GearConfigFile>;
+			if (parsed && typeof parsed === "object") base = parsed;
+		}
 	} catch {
-		return {};
+		// Ignore malformed global config
 	}
+	if (projectDir) {
+		const projectConfigPath = join(projectDir, ".pi", "gear.json");
+		try {
+			if (existsSync(projectConfigPath)) {
+				const projParsed = JSON.parse(readFileSync(projectConfigPath, "utf8")) as Partial<GearConfigFile>;
+				if (projParsed && typeof projParsed === "object") {
+					base = { ...base, ...projParsed };
+				}
+			}
+		} catch {
+			// Ignore malformed project config
+		}
+	}
+	return base;
 }
 
 export function extractBranchGearState(branchEntries: ReadonlyArray<unknown>): GearStateEntry | undefined {
@@ -414,6 +477,16 @@ export function extractBranchGearState(branchEntries: ReadonlyArray<unknown>): G
 					autoRetry: data.autoRetry,
 					unlockPending: data.unlockPending,
 					unlockWatermark: data.unlockWatermark,
+					...(data.humanGear ? { humanGear: data.humanGear } : {}),
+					...(data.humanSetAt !== undefined ? { humanSetAt: data.humanSetAt } : {}),
+					...(data.humanManualOverride !== undefined ? { humanManualOverride: data.humanManualOverride } : {}),
+					...(data.modelGear ? { modelGear: data.modelGear } : {}),
+					...(data.modelSetAt !== undefined ? { modelSetAt: data.modelSetAt } : {}),
+					...(data.modelReason !== undefined ? { modelReason: data.modelReason } : {}),
+					...(data.autoSlowActive !== undefined ? { autoSlowActive: data.autoSlowActive } : {}),
+					...(data.autonomousUpShiftSpendUsd !== undefined
+						? { autonomousUpShiftSpendUsd: data.autonomousUpShiftSpendUsd }
+						: {}),
 				};
 			}
 		}

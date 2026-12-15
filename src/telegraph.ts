@@ -142,34 +142,52 @@ export function formatTelegraphBadge(
 		retrying?: boolean;
 		aliasedDeployment?: string;
 		slipCause?: "busy" | "zdr" | "pinned";
+		autoReason?: string;
+		autoSlow?: boolean;
 	},
 ): string | undefined {
 	if (gear === "normal") return undefined;
 	const strictTag = options?.strict ? " [strict]" : "";
 	const aliasTag = options?.aliasedDeployment ? ` via ${options.aliasedDeployment}` : "";
+	const gearDisplay = options?.autoSlow && gear === "slow" ? "auto-slow" : gear;
+	const autoTag = options?.autoReason
+		? ` · auto: ${options.autoReason.length > 36 ? `${options.autoReason.slice(0, 33)}...` : options.autoReason}`
+		: "";
 
 	if (servedTier) {
 		if (isGearEngaged(gear, servedTier)) {
-			const icon = gear === "fast" ? "⚡︎" : gear === "ultrafast" ? "⚡︎⚡︎" : gear === "async" ? "☾" : "⚙︎";
+			const icon =
+				options?.autoSlow && gear === "slow"
+					? "☾"
+					: gear === "fast"
+						? "⚡︎"
+						: gear === "ultrafast"
+							? "⚡︎⚡︎"
+							: gear === "async"
+								? "☾"
+								: "⚙︎";
 			const rateNote = gear === "slow" || gear === "async" ? " -50%" : "";
-			return `${icon} gear:${gear}${strictTag}${aliasTag} · engaged (${servedTier}${rateNote})`;
+			return `${icon} gear:${gearDisplay}${strictTag}${aliasTag} · engaged (${servedTier}${rateNote})${autoTag}`;
 		}
 		const s = servedTier.toLowerCase();
 		const servedLabel = s === "default" || s === "standard" || s === "on_demand" ? "1×" : servedTier;
 		const cause = options?.slipCause ?? "busy";
 		const retryNote = options?.retrying ? ", retrying" : "";
-		return `⚠︎ gear:${gear}${strictTag}${aliasTag} · slipped→${servedLabel} (${cause}${retryNote})`;
+		return `⚠︎ gear:${gearDisplay}${strictTag}${aliasTag} · slipped→${servedLabel} (${cause}${retryNote})${autoTag}`;
 	}
 	// Strike №147: The armed label never wears the wire's word; the engaged label always does.
+	if (options?.autoSlow && gear === "slow") {
+		return `☾ gear:auto-slow${strictTag}${aliasTag} (-50%)${autoTag}`;
+	}
 	switch (gear) {
 		case "async":
-			return `☾ gear:async${strictTag}${aliasTag} (overnight freight -50%)`;
+			return `☾ gear:async${strictTag}${aliasTag} (overnight freight -50%)${autoTag}`;
 		case "slow":
-			return `⚙︎ gear:slow${strictTag}${aliasTag} (-50%)`;
+			return `⚙︎ gear:slow${strictTag}${aliasTag} (-50%)${autoTag}`;
 		case "fast":
-			return `⚡︎ gear:fast${strictTag}${aliasTag}`;
+			return `⚡︎ gear:fast${strictTag}${aliasTag}${autoTag}`;
 		case "ultrafast":
-			return `⚡︎⚡︎ gear:ultrafast${strictTag}${aliasTag}`;
+			return `⚡︎⚡︎ gear:ultrafast${strictTag}${aliasTag}${autoTag}`;
 	}
 }
 
