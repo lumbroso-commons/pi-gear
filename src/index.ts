@@ -264,6 +264,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	let autoRetryMode = false;
 	let unlockPending = false;
 	let unlockWatermark: number | undefined;
+	let lastUnlockStrippedMessages: number | undefined;
+	let lastSwitchableStandardTag: string | undefined;
 	// ADR-0009: separate human vs model state + timestamps + autoSlowWindow
 	let humanGear: GearMode = "normal";
 	let humanSetAt: number | undefined;
@@ -928,6 +930,35 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				currentTurnSlipCause = slipCause;
 			}
 
+			// ADR-0011 Iteration 4 (Pinion 4 coordination): if a turn AFTER unlockWatermark bound still
+			// slips as pinned, log unlock_pin_persisted with a passive /gear report <CODE> hint.
+			if (slipCause === "pinned" && unlockWatermark !== undefined) {
+				const persistKey = `unlock-pin-persisted:${currentModel.id ?? "?"}:${unlockWatermark}`;
+				if (!loggedSilentDriftKeys.has(persistKey)) {
+					loggedSilentDriftKeys.add(persistKey);
+					const persistCode = logGearIncident(
+						{
+							kind: "unlock_pin_persisted",
+							provider: currentModel.provider ?? "openrouter",
+							surface,
+							modelId: currentModel.id ?? "?",
+							requestedGear: activeGear,
+							servedTier: tier,
+							strict: strictMode,
+							detail: `Post-unlock turn still slipped as pinned (unlockWatermark=${unlockWatermark}, strippedMessages=${lastUnlockStrippedMessages ?? 0}, observedProvider=${currentTurnObservedProvider ?? "unknown"}, servedTier=${tier}).`,
+							...(lastSafeResponseHeaders ? { safeResponseHeaders: lastSafeResponseHeaders } : {}),
+						},
+						errorsPath,
+					);
+					if (ctx.hasUI) {
+						ctx.ui.notify(
+							`⚠︎ Post-unlock turn still slipped as pinned on ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} (watermark=${unlockWatermark}, stripped=${lastUnlockStrippedMessages ?? 0}). Incident ${persistCode} logged — run /gear report ${persistCode} --open to share diagnostics.`,
+							"warning",
+						);
+					}
+				}
+			}
+
 			// Shipwright 5 Missed Mode 2: strict ALWAYS overrides spillover
 			if (strictMode && changed) {
 				const code = logGearIncident(
@@ -1423,7 +1454,38 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					switchablePref = findSwitchableProviderPreference(cachedEps, zdrTags, config.zdrRequired);
 					if (switchablePref) {
 						lastOrderedSwitchable = switchablePref;
+						lastSwitchableStandardTag = switchablePref.standardTag;
 						targetMaxCompletionTokens = switchablePref.maxCompletionTokens;
+
+						// ADR-0011 Iteration 4 (Pinion 4 coordination): guard against future Turn-1 Vertex
+						// regressions where switchablePref lacks flex despite another non-ZDR flex endpoint existing.
+						const anyNonFp4Flex = cachedEps.some(
+							(ep) => !isBannedQuantizationEndpoint(ep) && ep.service_tier?.toLowerCase() === "flex",
+						);
+						const chosenPrefixHasFlex = cachedEps.some(
+							(ep) =>
+								!isBannedQuantizationEndpoint(ep) &&
+								ep.service_tier?.toLowerCase() === "flex" &&
+								ep.tag?.split("/")[0]?.toLowerCase() === switchablePref!.prefix,
+						);
+						if (anyNonFp4Flex && !chosenPrefixHasFlex) {
+							const missKey = `switchable-miss:${currentModel.id}:${switchablePref.standardTag}`;
+							if (!loggedSilentDriftKeys.has(missKey)) {
+								loggedSilentDriftKeys.add(missKey);
+								logGearIncident(
+									{
+										kind: "switchable_pref_missed",
+										provider: currentModel.provider ?? "openrouter",
+										surface,
+										modelId: currentModel.id,
+										requestedGear: activeGear,
+										strict: false,
+										detail: `Turn-1 switchablePref selected "${switchablePref.standardTag}" (no flex) while flex-capable non-FP4 endpoints exist in cache.`,
+									},
+									errorsPath,
+								);
+							}
+						}
 					}
 				}
 			}
@@ -1465,6 +1527,10 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				yieldNormalPin,
 			},
 		);
+
+		if (justBoundWatermark || detailed.strippedMessages > 0) {
+			lastUnlockStrippedMessages = detailed.strippedMessages;
+		}
 
 		if (justBoundWatermark && unlockWatermark !== undefined) {
 			pi.events?.emit("pi-gear:unlock", {
@@ -1927,6 +1993,12 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					incidentCode: parsed.reportIncidentCode,
 					receiptSummary,
 					safeResponseHeaders: lastSafeResponseHeaders,
+					routingContext: {
+						unlockWatermark: unlockWatermark ?? null,
+						unlockPending,
+						...(lastUnlockStrippedMessages !== undefined ? { lastUnlockStrippedMessages } : {}),
+						...(lastSwitchableStandardTag ? { selectedSwitchableStandardTag: lastSwitchableStandardTag } : {}),
+					},
 					nowMs: nowFn(),
 				});
 				const savedPath = writeReportFile(bundle, {
@@ -2335,6 +2407,12 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				reportsDir,
 				reportedLogPath,
 				receiptSummary,
+				routingContext: {
+					unlockWatermark: unlockWatermark ?? null,
+					unlockPending,
+					...(lastUnlockStrippedMessages !== undefined ? { lastUnlockStrippedMessages } : {}),
+					...(lastSwitchableStandardTag ? { selectedSwitchableStandardTag: lastSwitchableStandardTag } : {}),
+				},
 				repoSlug: DEFAULT_REPORT_REPO,
 				execFileImpl,
 				nowMs: nowFn(),

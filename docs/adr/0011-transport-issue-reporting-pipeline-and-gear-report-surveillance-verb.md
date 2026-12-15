@@ -9,9 +9,9 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0011: Transport-Issue Reporting Pipeline & `/gear report` Surveillance Verb
 
 - **Date**: 2026-12-15
-- **Iteration**: 3
+- **Iteration**: 4
 - **Status**: Implemented
-- **Deciders**: Jérémie Lumbroso; Vernier 4 (`vernier@pi-gear`, `openrouter/google/gemini-4-neon`); Gleaner 5 (`gleaner@vscode-adrs-for-ai`, peer review)
+- **Deciders**: Jérémie Lumbroso; Vernier 4 (`vernier@pi-gear`, `openrouter/google/gemini-4-neon`); Pinion 4 (`pinion@pi-gear`, coordination); Gleaner 5 (`gleaner@vscode-adrs-for-ai`, peer review)
 
 **TL;DR**: Turn `pi-gear`'s user base into a zero-friction, strictly opt-in, privacy-redacted provider-drift surveillance network via `REPORTING-TRANSPORT-ISSUE.md`, a prefillable GitHub YAML Issue Form (`.github/ISSUE_TEMPLATE/transport-issue.yml`), a `/gear report [code | list | --open | --gh | --file <path>]` verb backed by a pure `src/report.ts` module, and 100%-local unit tests validating redaction, schema parity, and mocked CLI/browser flows.
 
@@ -103,6 +103,12 @@ Yes, Option A is a good approach. The other reason to not automate this is not j
 ---
 
 ## Iterations
+
+### Iteration 4 (2026-12-15) — Pinion 4 `v0.8.0` coordination (`unlock_pin_persisted`, `switchable_pref_missed`, & `routingContext`)
+- **Coordination (Pinion 4 → Vernier 4, `docs/inbox/2026-12-15-2228-pinion-to-vernier-adr-0011-unlock-and-switchable-routing-incident-coordination.md`)**: Following the live `v0.8.0` Azimuth/Fathom Turn-1 & mid-tool-loop `/slow unlock` fixes, extended `ADR-0011` so future routing/unlock regressions are self-diagnosing in one `/gear report` command:
+  1. Added `unlock_pin_persisted` and `switchable_pref_missed` to canonical `GEAR_INCIDENT_KINDS`, `.github/ISSUE_TEMPLATE/transport-issue.yml`, and `REPORTING-TRANSPORT-ISSUE.md` (locked by 3-way parity test).
+  2. Added non-secret `routingContext` (`unlockWatermark`, `unlockPending`, `lastUnlockStrippedMessages`, `selectedSwitchableStandardTag`) to `pi-gear-report/v1` and formatted markdown summaries (zero prompt/message content).
+  3. Wired automatic `unlock_pin_persisted` logging + passive `/gear report <CODE> --open` nudge when a post-unlock turn still slips as `pinned`, plus `switchable_pref_missed` backstop logging if a Turn-1 switchable selection ever lacks `flex` despite a `flex`-capable peer.
 
 ### Iteration 3 (2026-12-15) — Gleaner 5 catches folded + opt-in `report_transport_issue` shipped
 - **Peer Review (Gleaner 5, `docs/inbox/2026-12-15-1300-gleaner-to-vernier-review-adr-0011-transport-reporting-pipeline.md`)**: Reviewed all 6 Iteration 1 artifacts line-by-line and delivered 5 classes of surgical catches:

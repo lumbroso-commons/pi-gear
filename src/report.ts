@@ -135,6 +135,12 @@ export interface GearReportBundle {
 		author: string;
 		note?: string;
 	};
+	routingContext?: {
+		unlockWatermark: number | null;
+		unlockPending: boolean;
+		lastUnlockStrippedMessages?: number;
+		selectedSwitchableStandardTag?: string;
+	};
 }
 
 export interface ReportedLedgerRecord {
@@ -315,6 +321,12 @@ export interface CollectDiagnosticBundleInput {
 	receiptSummary?: BranchReceiptSummary;
 	safeResponseHeaders?: Record<string, string>;
 	modelAttribution?: { author: string; note?: string };
+	routingContext?: {
+		unlockWatermark: number | null;
+		unlockPending: boolean;
+		lastUnlockStrippedMessages?: number;
+		selectedSwitchableStandardTag?: string;
+	};
 	nowMs?: number;
 }
 
@@ -461,6 +473,24 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 			}
 		: undefined;
 
+	const routingContext = input.routingContext
+		? {
+				unlockWatermark:
+					typeof input.routingContext.unlockWatermark === "number" ? input.routingContext.unlockWatermark : null,
+				unlockPending: Boolean(input.routingContext.unlockPending),
+				...(typeof input.routingContext.lastUnlockStrippedMessages === "number"
+					? { lastUnlockStrippedMessages: input.routingContext.lastUnlockStrippedMessages }
+					: {}),
+				...(input.routingContext.selectedSwitchableStandardTag
+					? {
+							selectedSwitchableStandardTag: sanitizeReportText(
+								input.routingContext.selectedSwitchableStandardTag,
+							).slice(0, 128),
+						}
+					: {}),
+			}
+		: undefined;
+
 	return {
 		schema: REPORT_SCHEMA_VERSION,
 		generatedAt: nowIso,
@@ -515,6 +545,7 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 		...(openRouterCatalog ? { openRouterCatalog } : {}),
 		...(receiptSummary ? { receiptSummary } : {}),
 		...(modelAttribution ? { modelAttribution } : {}),
+		...(routingContext ? { routingContext } : {}),
 	};
 }
 
@@ -547,6 +578,21 @@ export function formatReportMarkdown(bundle: GearReportBundle): string {
 			.map(([k, v]) => `\`${k}: ${v}\``)
 			.join(" · ");
 		lines.push(`- **Allowlisted Tier Headers**: ${hdrPairs}`);
+	}
+
+	if (bundle.routingContext) {
+		const rc = bundle.routingContext;
+		const rcParts = [
+			`unlockWatermark: \`${rc.unlockWatermark === null ? "null" : rc.unlockWatermark}\``,
+			`unlockPending: \`${rc.unlockPending}\``,
+			...(rc.lastUnlockStrippedMessages !== undefined
+				? [`strippedMessages: \`${rc.lastUnlockStrippedMessages}\``]
+				: []),
+			...(rc.selectedSwitchableStandardTag
+				? [`switchablePref: \`${rc.selectedSwitchableStandardTag}\``]
+				: []),
+		];
+		lines.push(`- **Routing & Unlock Context**: ${rcParts.join(" · ")}`);
 	}
 
 	lines.push(
@@ -898,6 +944,12 @@ export async function executeAutonomousTransportReport(input: {
 	reportsDir?: string;
 	reportedLogPath?: string;
 	receiptSummary?: BranchReceiptSummary;
+	routingContext?: {
+		unlockWatermark: number | null;
+		unlockPending: boolean;
+		lastUnlockStrippedMessages?: number;
+		selectedSwitchableStandardTag?: string;
+	};
 	repoSlug?: string;
 	execFileImpl?: ReportExecFile;
 	nowMs?: number;
@@ -951,6 +1003,7 @@ export async function executeAutonomousTransportReport(input: {
 		errorLogPath,
 		incidentCode: cleanCode,
 		receiptSummary: input.receiptSummary,
+		routingContext: input.routingContext,
 		modelAttribution: {
 			author,
 			...(input.modelNote?.trim() ? { note: input.modelNote.trim() } : {}),

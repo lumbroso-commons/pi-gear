@@ -886,4 +886,131 @@ describe("ADR-0011 Iteration 2 (Gleaner 5 catches & opt-in model-initiated repor
 		expect(res.details.issueUrl).toBe("https://github.com/lumbroso-commons/pi-gear/issues/202");
 		expect(notifications.some((n) => n.msg.includes("Autonomous transport report filed"))).toBe(true);
 	});
+
+	it("logs unlock_pin_persisted with /gear report nudge on post-unlock re-pin and embeds non-secret routingContext in pi-gear-report/v1 (ADR-0011 It-4)", async () => {
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		const errorsPath = join(dir, "gear-errors.jsonl");
+		const configPath = join(dir, "gear.json");
+		const reportsDir = join(dir, "gear-reports");
+
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-hydrogen": {
+						fetchedAt: Date.now(),
+						endpoints: [
+							{ tag: "google-vertex/global", provider_name: "Google Vertex", service_tier: null, quantization: "unknown" },
+							{ tag: "google-ai-studio", provider_name: "Google AI Studio", service_tier: null, quantization: "unknown" },
+							{ tag: "google-ai-studio/flex", provider_name: "Google AI Studio", service_tier: "flex", quantization: "unknown" },
+						],
+					},
+				},
+				zdr: {
+					fetchedAt: Date.now(),
+					tagsByModel: { "google/gemini-4-hydrogen": ["google-vertex/global"] },
+				},
+			},
+			cachePath,
+		);
+
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const notifications: Array<{ msg: string; level: string }> = [];
+
+		const mockPi: any = {
+			registerFlag: () => {},
+			getFlag: () => undefined,
+			registerCommand: (name: string, def: any) => commands.set(name, def.handler),
+			registerTool: () => {},
+			on: (ev: string, fn: any) => {
+				const arr = handlers.get(ev) ?? [];
+				arr.push(fn);
+				handlers.set(ev, arr);
+			},
+			appendEntry: () => {},
+			events: { emit: () => {}, on: () => {} },
+		};
+
+		piGearExtension(mockPi, { cachePath, errorsPath, configPath, reportsDir });
+
+		const ctx: any = {
+			hasUI: true,
+			model: { provider: "openrouter", id: "google/gemini-4-hydrogen", api: "openai-completions" },
+			sessionManager: { getBranch: () => [], getSessionId: () => "sess-unlock-persist" },
+			modelRegistry: { isUsingOAuth: () => false },
+			ui: {
+				notify: (msg: string, level = "info") => notifications.push({ msg, level }),
+				setStatus: () => {},
+			},
+		};
+
+		// Turn 1 normal records selectedSwitchableStandardTag = "google-ai-studio"
+		for (const fn of handlers.get("before_provider_request") ?? []) {
+			await fn({ payload: { model: "google/gemini-4-hydrogen", messages: [{ role: "user", content: "hi" }] } }, ctx);
+		}
+
+		// User runs /gear slow unlock; Turn 2 binds unlockWatermark = 2 and strips pre-unlock encrypted blob at idx 0
+		await commands.get("gear")!("slow unlock", ctx);
+		for (const fn of handlers.get("before_provider_request") ?? []) {
+			await fn(
+				{
+					payload: {
+						model: "google/gemini-4-hydrogen",
+						messages: [
+							{ role: "assistant", reasoning_details: [{ type: "reasoning.encrypted", data: "blob-pre" }] },
+							{ role: "user", content: "continue" },
+						],
+					},
+				},
+				ctx,
+			);
+		}
+		// Turn 3 after unlock still carries a post-watermark encrypted blob (>= watermark 2) that re-pins onto Vertex
+		for (const fn of handlers.get("before_provider_request") ?? []) {
+			await fn(
+				{
+					payload: {
+						model: "google/gemini-4-hydrogen",
+						messages: [
+							{ role: "assistant", reasoning_details: [{ type: "reasoning.encrypted", data: "blob-pre" }] },
+							{ role: "user", content: "continue" },
+							{ role: "assistant", reasoning_details: [{ type: "reasoning.encrypted", data: "blob-post" }] },
+							{ role: "user", content: "next" },
+						],
+					},
+				},
+				ctx,
+			);
+		}
+
+		// Upstream stream still serves Google Vertex at default tier -> slipCause="pinned" despite unlockWatermark bound!
+		notifications.length = 0;
+		for (const fn of handlers.get("provider_stream_event") ?? []) {
+			await fn({ data: { provider: "Google Vertex", service_tier: "default" } }, ctx);
+		}
+
+		const logged = readGearIncidents(errorsPath, 10);
+		const persistInc = logged.find((r) => r.kind === "unlock_pin_persisted");
+		expect(persistInc).toBeDefined();
+		expect(notifications.some((n) => n.msg.includes(`/gear report ${persistInc!.code}`))).toBe(true);
+
+		// /gear report <CODE> embeds non-secret routingContext in pi-gear-report/v1
+		notifications.length = 0;
+		const outFile = join(dir, "unlock-report.md");
+		await commands.get("gear")!(`report ${persistInc!.code} --file ${outFile}`, ctx);
+		const md = readFileSync(outFile, "utf8");
+		expect(md).toContain("Routing & Unlock Context");
+		expect(md).toContain("google-ai-studio");
+		expect(md).not.toContain("blob-pre");
+		expect(md).not.toContain("blob-post");
+		const parsed = parseReportBundleFromMarkdown(md);
+		expect(parsed?.routingContext).toEqual({
+			unlockWatermark: 2,
+			unlockPending: false,
+			lastUnlockStrippedMessages: 1,
+			selectedSwitchableStandardTag: "google-ai-studio",
+		});
+	});
 });

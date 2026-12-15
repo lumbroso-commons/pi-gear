@@ -36,6 +36,8 @@ Please file a report whenever you hit **any** of the following:
 | `silent_billing_slip` | Non-strict `/slow` turn billed at `1.000×` sticker rate despite an economy request | Catches silent spillover regressions and new non-discounted `"flex"` traps |
 | `fp4_endpoint_detected` | OpenRouter catalog exposed a 4-bit (`fp4`/`mxfp4`/`nvfp4`/`int4`) endpoint blocked by `BAN FP4` | Tracks quantization creep on fast/economy routes proactively |
 | `unverified_quantization_tiered` | Open-weight tiered endpoint on OpenRouter omitted quantization while peer endpoints declared explicit precision | Surfaces opaque precision metadata on third-party tier routes |
+| `unlock_pin_persisted` | A post-`/gear unlock` turn still slipped as `pinned` after `unlockWatermark` bound | Catches residual encrypted-reasoning blobs or upstream sticky-routing regressions immediately |
+| `switchable_pref_missed` | Turn-1 `normal` switchable preference selected an endpoint without `flex` while a `flex`-capable peer existed | Guards against Turn-1 provider-ordering traps that silently lock out `/slow` |
 | `strict_zdr_blocked` | Zero Data Retention blocked an endpoint that you expected to be ZDR-eligible (or vice versa) | Keeps ZDR vs. non-ZDR endpoint diagnostics accurate |
 | `strict_encrypted_payload_pinned` | Encrypted reasoning / compaction pin prevented migrating across endpoints | Catches new provider signature formats or routing step names |
 | `strict_capacity_blocked` | Strict economy or priority pool returned `429`/`503` capacity unavailability | Tracks real-world tier capacity saturation by provider/model |

@@ -351,6 +351,8 @@ export const GEAR_INCIDENT_KINDS = [
 	"silent_billing_slip",
 	"fp4_endpoint_detected",
 	"unverified_quantization_tiered",
+	"unlock_pin_persisted",
+	"switchable_pref_missed",
 ] as const;
 
 export type GearIncidentKind = (typeof GEAR_INCIDENT_KINDS)[number];
