@@ -60,6 +60,19 @@ import {
 	hasBranchEncryptedReasoning,
 	hasOutboundEncryptedReasoning,
 } from "./payload.ts";
+import {
+	DEFAULT_GEAR_REPORTS_DIR,
+	DEFAULT_REPORT_REPO,
+	buildGitHubIssueUrl,
+	collectDiagnosticBundle,
+	findGearIncidentByCode,
+	formatIncidentList,
+	openIssueUrlInBrowser,
+	readGearIncidents,
+	submitReportViaGhCli,
+	writeReportFile,
+	type ReportExecFile,
+} from "./report.ts";
 import { formatGearReceipt, summarizeBranchReceipts } from "./receipts.ts";
 import { evaluateAutoSlowSchedule } from "./schedule.ts";
 import {
@@ -113,6 +126,7 @@ export * from "./payload.ts";
 export * from "./telegraph.ts";
 export * from "./receipts.ts";
 export * from "./autonomous.ts";
+export * from "./report.ts";
 export * from "./schedule.ts";
 export * from "./batch/types.ts";
 export {
@@ -140,7 +154,9 @@ export interface PiGearExtensionOptions {
 	errorsPath?: string;
 	configPath?: string;
 	jobsDir?: string;
+	reportsDir?: string;
 	fetchImpl?: typeof fetch;
+	execFileImpl?: ReportExecFile;
 	nowFn?: () => number;
 }
 
@@ -181,6 +197,7 @@ export function formatGearHelpText(version = readPackageVersion()): string {
 		`  /gear status               Active telegraph, control mode, baseline, & endpoint catalog`,
 		`  /gear receipt [N|all]      Audit token counts & sticker vs. provider-billed ratio`,
 		`  /gear probe                Re-check endpoint catalog (alias: retry)`,
+		`  /gear report [code|list] [--open|--gh|--file <path>]  File a sanitized transport-drift report`,
 		`  /gear version | help       Show loaded pi-gear version or this help`,
 	].join("\n");
 }
@@ -190,6 +207,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	const errorsPath = extOptions?.errorsPath ?? DEFAULT_GEAR_ERRORS_PATH;
 	const configPath = extOptions?.configPath ?? DEFAULT_GEAR_CONFIG_PATH;
 	const jobsDir = extOptions?.jobsDir ?? resolveDefaultJobsDir();
+	const reportsDir = extOptions?.reportsDir ?? DEFAULT_GEAR_REPORTS_DIR;
+	const execFileImpl = extOptions?.execFileImpl;
 	const nowFn = extOptions?.nowFn ?? (() => Date.now());
 	let currentCwd: string | undefined;
 	const readEffectiveConfig = () => readGearConfig(configPath, currentCwd);
@@ -889,7 +908,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				);
 				if (ctx.hasUI) {
 					ctx.ui.notify(
-						`⚠︎ Strict gear:${activeGear} slipped to ${tier} on ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"}. Incident ${code} logged.`,
+						`⚠︎ Strict gear:${activeGear} slipped to ${tier} on ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"}. Incident ${code} logged — run /gear report ${code} to file diagnostics.`,
 						"warning",
 					);
 				}
@@ -1511,7 +1530,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					incidentCode: code,
 					timestamp: Date.now(),
 				});
-				const friendly = `⚠︎ gear:${failedGear} rejected by ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} (unsupported service_tier) — shifted automatically to gear:normal (1×). Resend your message to continue. Incident ${code} logged.`;
+				const friendly = `⚠︎ gear:${failedGear} rejected by ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} (unsupported service_tier) — shifted automatically to gear:normal (1×). Resend your message to continue. Incident ${code} logged — run /gear report ${code} --open to report this drift.`;
 				if (ctx.hasUI) ctx.ui.notify(friendly, "warning");
 				else console.log(friendly);
 				return {
@@ -1690,7 +1709,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 	pi.registerCommand("gear", {
 		description:
-			"Shift or inspect inference gear: /gear [slow | normal | fast | ultrafast | strict | unlock | probe | receipt [N] | status | version | help | off]",
+			"Shift or inspect inference gear: /gear [slow | normal | fast | ultrafast | strict | unlock | probe | receipt [N] | report [code|list] | status | version | help | off]",
 		handler: async (args, ctx) => {
 			syncModelContext(ctx);
 			const parsed = parseGearCommandArgs(args);
@@ -1722,6 +1741,105 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				const summary = summarizeBranchReceipts(ctx.sessionManager.getBranch(), parsed.receiptLimit ?? 5);
 				const report = formatGearReceipt(summary, activeGear, strictMode);
 				if (ctx.hasUI) ctx.ui.notify(report, "info");
+				return;
+			}
+
+			if (parsed.action === "report") {
+				const emit = (msg: string, level: "info" | "warning" = "info") => {
+					if (ctx.hasUI) ctx.ui.notify(msg, level);
+					else console.log(msg);
+				};
+				if (parsed.reportList) {
+					const incidents = readGearIncidents(errorsPath, 10);
+					emit(formatIncidentList(incidents), "info");
+					return;
+				}
+				if (parsed.reportIncidentCode) {
+					const found = findGearIncidentByCode(parsed.reportIncidentCode, errorsPath);
+					if (!found) {
+						emit(
+							`Incident ${parsed.reportIncidentCode} was not found in ${errorsPath}. Run /gear report list to see logged codes, or /gear report without a code to capture current session state.`,
+							"warning",
+						);
+						return;
+					}
+				}
+				const receiptSummary = summarizeBranchReceipts(ctx.sessionManager.getBranch(), 5);
+				const bundle = collectDiagnosticBundle({
+					piGearVersion: pkgVersion,
+					currentModel,
+					activeGear,
+					strict: strictMode,
+					lastServedTier,
+					slipCause,
+					autoSlowActive,
+					config,
+					cachePath,
+					errorLogPath: errorsPath,
+					incidentCode: parsed.reportIncidentCode,
+					receiptSummary,
+					nowMs: nowFn(),
+				});
+				const savedPath = writeReportFile(bundle, {
+					reportsDir,
+					...(parsed.reportFile ? { outputPath: parsed.reportFile } : {}),
+				});
+				const { url, truncated } = buildGitHubIssueUrl(bundle, DEFAULT_REPORT_REPO, {
+					savedFilePath: savedPath,
+				});
+				const truncNote = truncated
+					? " (URL diagnostics truncated for browser limit; full bundle saved to file)"
+					: "";
+
+				if (parsed.reportGh) {
+					const sub = await submitReportViaGhCli(bundle, {
+						repoSlug: DEFAULT_REPORT_REPO,
+						bodyFilePath: savedPath,
+						execFileImpl,
+					});
+					if (sub.ok) {
+						emit(
+							`✓ Filed pi-gear transport report [${bundle.incident.code}] via gh CLI:\n  Issue: ${sub.issueUrl}\n  Local copy (0o600): ${savedPath}`,
+							"info",
+						);
+						return;
+					}
+					const hint =
+						sub.code === "gh_missing"
+							? "Install GitHub CLI (https://cli.github.com) or open the prefilled browser URL below:"
+							: "Ensure `gh auth login` is active, or open the prefilled browser URL below:";
+					emit(
+						`⚠︎ Could not file via gh CLI (${sub.reason}).\n${hint}\n  Prefilled URL: ${url}${truncNote}\n  Local copy (0o600): ${savedPath}`,
+						"warning",
+					);
+					return;
+				}
+
+				if (parsed.reportOpen) {
+					const opened = await openIssueUrlInBrowser(url, { execFileImpl });
+					if (opened.ok) {
+						emit(
+							`✓ Opened prefilled GitHub transport report [${bundle.incident.code}] (${bundle.incident.kind} · ${bundle.target.surface}/${bundle.target.modelId}) in your browser.${truncNote}\n  Local copy (0o600): ${savedPath}`,
+							"info",
+						);
+						return;
+					}
+					emit(
+						`⚠︎ Could not launch browser (${opened.reason}). Open this prefilled URL manually:\n  ${url}${truncNote}\n  Local copy (0o600): ${savedPath}`,
+						"warning",
+					);
+					return;
+				}
+
+				emit(
+					[
+						`Prepared sanitized transport report [${bundle.incident.code}] (${bundle.incident.kind} · ${bundle.target.surface}/${bundle.target.modelId}).`,
+						`  Zero secrets, zero prompts — inspect local copy (0o600): ${savedPath}`,
+						`  Prefilled GitHub form${truncNote}: ${url}`,
+						`  Quick submit: /gear report ${bundle.incident.code} --open  (browser)  ·  /gear report ${bundle.incident.code} --gh  (GitHub CLI)`,
+					].join("\n"),
+					"info",
+				);
 				return;
 			}
 
@@ -1795,7 +1913,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			if (parsed.action === "invalid") {
 				if (ctx.hasUI) {
 					ctx.ui.notify(
-						`Unknown gear "${parsed.raw}". Choose: slow, normal, fast, ultrafast, strict, unlock, probe, receipt [N], status, version, or help.`,
+						`Unknown gear "${parsed.raw}". Choose: slow, normal, fast, ultrafast, strict, unlock, probe, receipt [N], report [code|list], status, version, or help.`,
 						"warning",
 					);
 				}

@@ -404,11 +404,16 @@ export function parseGearMode(raw: string | undefined): GearMode | undefined {
 }
 
 export interface ParsedGearCommand {
-	action: "status" | "retry" | "receipt" | "version" | "help" | "shift" | "invalid";
+	action: "status" | "retry" | "receipt" | "report" | "version" | "help" | "shift" | "invalid";
 	gear?: GearMode;
 	strict?: boolean;
 	unlock?: boolean;
 	receiptLimit?: number;
+	reportList?: boolean;
+	reportIncidentCode?: string;
+	reportOpen?: boolean;
+	reportGh?: boolean;
+	reportFile?: string;
 	raw?: string;
 }
 
@@ -416,6 +421,44 @@ export function parseGearCommandArgs(args: string | undefined): ParsedGearComman
 	const trimmed = (args ?? "").trim();
 	if (!trimmed) return { action: "status" };
 	const tokens = trimmed.split(/\s+/).filter(Boolean);
+
+	if (tokens[0]!.toLowerCase() === "report") {
+		let reportList = false;
+		let reportIncidentCode: string | undefined;
+		let reportOpen = false;
+		let reportGh = false;
+		let reportFile: string | undefined;
+		for (let i = 1; i < tokens.length; i++) {
+			const tok = tokens[i]!;
+			const lower = tok.toLowerCase();
+			if (lower === "list" || lower === "--list" || lower === "ls") {
+				reportList = true;
+			} else if (lower === "--open" || lower === "open") {
+				reportOpen = true;
+			} else if (lower === "--gh" || lower === "gh" || lower === "--submit") {
+				reportGh = true;
+			} else if (lower === "--file" || lower === "--out") {
+				const nextTok = tokens[i + 1];
+				if (!nextTok || nextTok.startsWith("--")) {
+					return { action: "invalid", raw: trimmed };
+				}
+				reportFile = nextTok;
+				i++;
+			} else if (!reportIncidentCode && /^[A-Za-z0-9]{6,16}$/.test(tok)) {
+				reportIncidentCode = tok.toUpperCase();
+			} else {
+				return { action: "invalid", raw: trimmed };
+			}
+		}
+		return {
+			action: "report",
+			...(reportList ? { reportList } : {}),
+			...(reportIncidentCode ? { reportIncidentCode } : {}),
+			...(reportOpen ? { reportOpen } : {}),
+			...(reportGh ? { reportGh } : {}),
+			...(reportFile ? { reportFile } : {}),
+		};
+	}
 
 	let strict: boolean | undefined;
 	let unlock: boolean | undefined;

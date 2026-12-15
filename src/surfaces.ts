@@ -938,6 +938,6 @@ export function formatUnsupportedGearMessage(
 	return [
 		`⚠︎ ${target} does not support gear:${requestedGear} (${assessment.reason}).`,
 		`Supported gears on this model: ${supported}. Staying in gear:${activeGear}.`,
-		`Incident ${incidentCode} — stale verdict? Report with code ${incidentCode}: https://github.com/lumbroso-commons/pi-gear/issues/new?title=Capability+verdict+${incidentCode}`,
+		`Incident ${incidentCode} — stale verdict? Run /gear report ${incidentCode} --open (or report: https://github.com/lumbroso-commons/pi-gear/issues/new?template=transport-issue.yml&title=Capability+verdict+${incidentCode})`,
 	].join("\n");
 }

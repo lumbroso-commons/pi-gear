@@ -539,7 +539,7 @@ export function formatFriendlyOpenRouterError(
 			`  • Send a short follow-up to continue in ${gear} (pool typically recovers once the burst clears)`,
 			`  • Or shift to standard if latency binds: /gear normal`,
 			`  • Tip for long economy runs: Pi defaults to 3 fast retries (14s) and a 5m idle timeout; setting "httpIdleTimeoutMs": 900000 and "retry": { "maxRetries": 6, "baseDelayMs": 3000 } in ~/.pi/agent/settings.json rides through ~2.5m queue bursts automatically`,
-			`Incident ${incidentCode} logged.`,
+			`Incident ${incidentCode} logged — run /gear report ${incidentCode} to share sanitized diagnostics.`,
 		].join("\n");
 	}
 
@@ -551,7 +551,7 @@ export function formatFriendlyOpenRouterError(
 			`To use ${gear} without enabling training or human review:`,
 			`  1. Turn ${vendorZdrToggle} OFF at ${privacyUrl} — "Allow Safety Retention" is not enough; pi-gear keeps data_collection: "deny" (no training, no human review) regardless.`,
 			`  2. Optional: re-enforce ZDR per sensitive key at ${guardrailsUrl}.`,
-			`Or keep strict ZDR: ${relaxCmd}. Incident ${incidentCode} logged.`,
+			`Or keep strict ZDR: ${relaxCmd}. Incident ${incidentCode} logged (report: /gear report ${incidentCode}).`,
 		].join("\n");
 	}
 
@@ -564,7 +564,7 @@ export function formatFriendlyOpenRouterError(
 			`  • Migrate anyway: ${unlockCmd} — pre-unlock encrypted blobs are omitted outbound (saved history intact; one-turn cache rebuild)`,
 			`  • Start fresh in ${gear}: pi --gear ${gear}${strict ? " --strict" : ""}`,
 			`  • Stay on ${pinned}: ${relaxCmd}`,
-			`Incident ${incidentCode} logged.`,
+			`Incident ${incidentCode} logged (report: /gear report ${incidentCode}).`,
 		].join("\n");
 	}
 
@@ -583,7 +583,7 @@ export function formatFriendlyOpenRouterError(
 		if (strict && gear !== "normal") {
 			lines.push(`  • Or allow fallback to other standard endpoints of ${target}: /${gear} nostrict`);
 		}
-		lines.push(`Incident ${incidentCode} logged.`);
+		lines.push(`Incident ${incidentCode} logged (report: /gear report ${incidentCode}).`);
 		return lines.join("\n");
 	}
 
@@ -591,13 +591,13 @@ export function formatFriendlyOpenRouterError(
 		return [
 			`⚠︎ ${gearLabel} capacity unavailable (${parsed.status ?? 429}): ${parsed.message}`,
 			`Next steps: allow fallback to 1× standard via /${gear} nostrict, or keep ${gearLabel} armed and retry shortly.`,
-			`Incident ${incidentCode} logged.`,
+			`Incident ${incidentCode} logged (report: /gear report ${incidentCode}).`,
 		].join("\n");
 	}
 
 	return [
 		`⚠︎ ${gearLabel} blocked (${parsed.status ?? "routing"}): ${parsed.message}`,
 		`Next steps: inspect endpoints with /gear status, or shift via ${relaxCmd}.`,
-		`Incident ${incidentCode} logged.`,
+		`Incident ${incidentCode} logged (report: /gear report ${incidentCode}).`,
 	].join("\n");
 }
