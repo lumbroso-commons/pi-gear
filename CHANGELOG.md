@@ -7,11 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-15
+
+### Added
+- **Google subscription OAuth guard (`google-dev`)**: Extended `subscription_oauth` static checks to `google-dev` `slow` and `fast` so subscription OAuth logins (such as Google AI Ultra / Code Assist) cleanly refuse upfront rather than assuming pay-per-token Gemini Developer API tiers.
+
+### Fixed
+- **Model vs. mode outage disambiguation (`upstream_rate_limited`, `workprint` catch)**: When OpenRouter returns `429`/`503` on a non-strict turn or with `limit_source: "upstream_provider_shared_pool"` / `metadata.raw`, `pi-gear` preserves `metadata.raw` and `metadata.provider_name`, logs `upstream_rate_limited` (never `strict_capacity_blocked`), clearly states the limit is **not** caused by `gear:<mode>`, avoids futile `/gear probe` or discount-losing `/gear normal` advice, and reserves `/<mode> nostrict` guidance for true strict-mode capacity blocks.
+- **Persistent auto-heal on `/reload` & `model_select`**: When `restoreBranchGear` or `model_select` refuses an unsupported persisted gear (e.g., reloading a session onto an OAuth subscription model), `pi-gear` appends `{ gear: "normal", strict: false }` to the branch so subsequent reloads do not re-trigger the old gear.
+
 ## [0.6.1] - 2026-12-11
 
 ### Added
-- **OpenAI & Google subscription (`SIWC` OAuth) guard across `slow`, `fast`, & `ultrafast`**: Checks Pi's zero-secret `ctx.modelRegistry.isUsingOAuth(model)` (`subscription_oauth` rule on `openai-direct` and `google-dev`), refusing `/slow`, `/fast`, `/gear ultrafast`, `--gear`, and `PI_GEAR` upfront on flat-rate subscription sessions (where `flex` 400s and `priority`/`ultrafast` silently serve `auto` 1×) — while leaving pay-per-token API keys (`sk-...`, `GEMINI_API_KEY`) active.
-- **Model vs. mode outage disambiguation (`upstream_rate_limited`, `workprint` catch)**: When OpenRouter returns `429`/`503` on a non-strict turn or with `limit_source: "upstream_provider_shared_pool"` / `metadata.raw`, `pi-gear` preserves `metadata.raw` and `metadata.provider_name`, logs `upstream_rate_limited` (never `strict_capacity_blocked`), clearly states the limit is **not** caused by `gear:<mode>`, avoids futile `/gear probe` or discount-losing `/gear normal` advice, and reserves `/<mode> nostrict` guidance for true strict-mode capacity blocks.
+- **OpenAI ChatGPT subscription (`SIWC` OAuth) guard across `slow`, `fast`, & `ultrafast`**: Checks Pi's zero-secret `ctx.modelRegistry.isUsingOAuth(model)` (`subscription_oauth` rule on `openai-direct` `slow`, `fast`, and `ultrafast`), refusing `/slow`, `/fast`, `/gear ultrafast`, `--gear`, and `PI_GEAR` upfront on flat-rate subscription sessions (where `flex` 400s and `priority`/`ultrafast` silently serve `auto` 1×) — while leaving pay-per-token OpenAI API keys (`sk-...`) active.
 - **Responses SSE placeholder guard & accurate `/gear probe` hint**: `extractServedTier` ignores non-terminal `response.created` / `response.in_progress` / `response.queued` OpenAI Responses chunks (and `status !== "completed" | "incomplete"`) so `"auto"` placeholders never trigger false premature spillover toasts ahead of `response.completed`, and `buildSpilloverToastMessage` only suggests `/gear probe` on surfaces that support probing (`openrouter`, `google-dev`).
 - **Universal `Unsupported service_tier` 400 auto-disengage across all 15 surfaces**: When any direct provider or proxy rejects a `service_tier` / `serviceTier` parameter in `message_end`, `pi-gear` caches the negative capability in `gear-cache.json`, logs an 8-char `unsupported_service_tier_rejected` incident code, automatically disengages back to `gear:normal (1×)` (emitting `pi:service-tier:state` `idle`, `pi:service-tier:changed`, and `pi-gear:changed`), and rewrites the error so immediate retry succeeds without hitting Pi's `/bug` prompt.
 - **`PI_GEAR` environment variable boot fallback**: `restoreBranchGear` now honors `restoredBranch > --gear > PI_GEAR > "normal"`, enabling crash-proof `PI_GEAR=slow` injection in tmux/pneumatic seat launches even before checking per-machine extension installs.
@@ -94,7 +102,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/lumbroso-commons/pi-gear/compare/v0.5.2...v0.5.3
