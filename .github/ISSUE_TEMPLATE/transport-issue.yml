@@ -1,0 +1,103 @@
+name: Transport / Provider Tier Drift Report
+description: Report a provider service-tier wire error, stale capability verdict, silent 1.0x spillover, FP4 leak, or new provider/model tier change (prefilled automatically by `/gear report`).
+title: "[transport] <surface>/<model>: <short summary>"
+labels:
+  - transport-issue
+  - provider-drift
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping keep `pi-gear`'s 16-surface compatibility ledger accurate!
+        **Tip**: Run `/gear report [incident-code] --open` inside Pi to prefill every field below automatically with zero secrets. See [`REPORTING-TRANSPORT-ISSUE.md`](https://github.com/lumbroso-commons/pi-gear/blob/main/REPORTING-TRANSPORT-ISSUE.md).
+
+  - type: dropdown
+    id: incident_kind
+    attributes:
+      label: Incident / Drift Kind
+      description: What kind of transport or service-tier anomaly occurred?
+      options:
+        - unsupported_service_tier_rejected
+        - unsupported_gear
+        - model_drift
+        - strict_slip
+        - strict_zdr_blocked
+        - strict_encrypted_payload_pinned
+        - strict_capacity_blocked
+        - economy_stream_preempted
+        - upstream_rate_limited
+        - manual_observation
+    validations:
+      required: true
+
+  - type: input
+    id: surface
+    attributes:
+      label: Provider / Surface
+      description: Resolved pi-gear surface or provider name (e.g., openai-direct, openrouter, mistral, google-vertex, cerebras).
+      placeholder: "e.g. openai-direct"
+    validations:
+      required: true
+
+  - type: input
+    id: model_id
+    attributes:
+      label: Model ID
+      description: Exact model ID active when the issue occurred.
+      placeholder: "e.g. gpt-6.3-astra or google/gemini-4-carbon"
+    validations:
+      required: true
+
+  - type: input
+    id: gear_state
+    attributes:
+      label: Gear & Telegraph State
+      description: Requested gear, strict lock, observed served tier, and auth mode (API key vs. OAuth).
+      placeholder: "e.g. gear=slow strict=false served=default oauth=false"
+    validations:
+      required: true
+
+  - type: input
+    id: pi_gear_version
+    attributes:
+      label: pi-gear & Runtime Version
+      description: Loaded pi-gear version, pi-ai version, Node.js version, and OS.
+      placeholder: "e.g. pi-gear 0.7.2 · pi-ai 1.8.0 · node v22.19.0 · darwin/arm64"
+    validations:
+      required: true
+
+  - type: input
+    id: incident_code
+    attributes:
+      label: Incident Code (8-char from gear-errors.jsonl)
+      description: Optional 8-character incident code printed by pi-gear (e.g., K7M2P9QX).
+      placeholder: "e.g. K7M2P9QX"
+    validations:
+      required: false
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized Diagnostic Bundle (`pi-gear-report/v1`)
+      description: Prefilled by `/gear report`. Verify no secrets, prompts, or private code appear before submitting.
+      placeholder: "Paste the output of `/gear report` or `~/.pi/agent/gear-reports/<file>.md` here."
+      render: markdown
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Expected Behavior & Vendor Doc Link (Optional)
+      description: What did you expect to happen? Link to updated vendor documentation or release notes if you have one.
+      placeholder: "e.g. Provider X launched flex support for model Y on 2026-12-20: https://..."
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: privacy_check
+    attributes:
+      label: Privacy Check
+      options:
+        - label: I verified that no API keys, auth headers, prompts, or private code are included in this report.
+          required: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Transport Issue Reporting Guide (REPORTING-TRANSPORT-ISSUE.md)
+    url: https://github.com/lumbroso-commons/pi-gear/blob/main/REPORTING-TRANSPORT-ISSUE.md
+    about: Standardized schema, `/gear report` quickstart, and privacy redaction rules.
+  - name: Provider Service-Tier Inspection Playbook
+    url: https://github.com/lumbroso-commons/pi-gear/blob/main/docs/INSPECTION-PLAYBOOK.md
+    about: How provider service-tier policies are verified and refreshed across all 16 surfaces.
