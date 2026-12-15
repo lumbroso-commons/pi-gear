@@ -387,7 +387,7 @@ export function parseGearMode(raw: string | undefined): GearMode | undefined {
 }
 
 export interface ParsedGearCommand {
-	action: "status" | "retry" | "receipt" | "shift" | "invalid";
+	action: "status" | "retry" | "receipt" | "version" | "help" | "shift" | "invalid";
 	gear?: GearMode;
 	strict?: boolean;
 	unlock?: boolean;
@@ -430,6 +430,12 @@ export function parseGearCommandArgs(args: string | undefined): ParsedGearComman
 	if (remaining.length === 1) {
 		const lower = remaining[0]!.toLowerCase();
 		if (lower === "status") return { action: "status" };
+		if (lower === "version" || lower === "about" || lower === "--version" || lower === "-v") {
+			return { action: "version" };
+		}
+		if (lower === "help" || lower === "--help" || lower === "-h" || lower === "?") {
+			return { action: "help" };
+		}
 		if (lower === "retry" || lower === "probe") return { action: "retry" };
 		const gear = parseGearMode(remaining[0]);
 		if (gear) return { action: "shift", gear, strict, unlock };

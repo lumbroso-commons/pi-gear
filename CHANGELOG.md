@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-15
+
+### Added
+- **`/gear version` (alias `about`), `/gear help`, & version in `/gear status`**: Displays the loaded `pi-gear` version (`package.json`) and load path on demand, plus a concise command reference (`help`).
+
+### Fixed
+- **Live-caught `context` tail telemetry role (`appendTailTelemetryToMessages`)**: Instead of appending a standalone `role: "custom"` message (which Pi's `convertToLlm()` converts into an apparent extra `role: "user"` turn), situational telemetry now appends inline to the trailing `user` or `toolResult` message in memory without altering KV prompt prefixes or creating phantom user turns.
+
 ## [0.7.0] - 2026-12-15
 
 ### Added
@@ -118,7 +126,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/lumbroso-commons/pi-gear/compare/v0.6.1...v0.6.2

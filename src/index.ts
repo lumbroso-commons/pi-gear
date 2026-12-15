@@ -16,9 +16,13 @@
  * MIT License © 2026 Jérémie Lumbroso.
  */
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	GEAR_SPEED_RANK,
+	appendTailTelemetryToMessages,
 	buildTailSituationalNote,
 	checkAutonomousUpshiftExpiry,
 	computeEffectiveBaseline,
@@ -147,6 +151,39 @@ const FANCY_FOOTER_READY_EVENT = "pi-fancy-footer:ready";
 const SERVICE_TIER_STATE_EVENT = "pi:service-tier:state";
 const SERVICE_TIER_TURN_EVENT = "pi:service-tier:turn";
 const SERVICE_TIER_QUERY_EVENT = "pi:service-tier:query";
+
+export function readPackageVersion(): string {
+	try {
+		const here = dirname(fileURLToPath(import.meta.url));
+		const pkgPath = join(here, "..", "package.json");
+		const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: string };
+		if (typeof parsed.version === "string" && parsed.version) return parsed.version;
+	} catch {
+		// Fall back if bundled without package.json adjacent
+	}
+	return "0.7.1";
+}
+
+export function formatGearHelpText(version = readPackageVersion()): string {
+	return [
+		`pi-gear v${version} — Universal inference gearbox & engine-order telegraph`,
+		`Synchronous turn gears (standing orders):`,
+		`  /slow [strict] [unlock]    Toggle -50% economy tier (flex / spot)`,
+		`  /fast [strict] [unlock]    Toggle priority speed tier`,
+		`  /gear <normal|ultrafast>   Shift to standard (1×) or ultrafast`,
+		`  /gear strict | nostrict    Lock tier (disallow 1× fallback on supported surfaces)`,
+		`  /gear unlock               Strip pre-unlock encrypted reasoning outbound to migrate endpoints`,
+		`Detached queued jobs (-50% batch / overnight):`,
+		`  /async "<prompt>"          Dispatch detached job (alias /batch)`,
+		`  /async status [id]         Inspect queued jobs`,
+		`  /async collect [id] [--out file]  Collect results`,
+		`Diagnostics & billing:`,
+		`  /gear status               Active telegraph, control mode, baseline, & endpoint catalog`,
+		`  /gear receipt [N]          Audit token counts & sticker vs. provider-billed ratio`,
+		`  /gear probe                Re-check endpoint catalog (alias: retry)`,
+		`  /gear version | help       Show loaded pi-gear version or this help`,
+	].join("\n");
+}
 
 export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExtensionOptions) {
 	const cachePath = extOptions?.cachePath ?? DEFAULT_GEAR_CACHE_PATH;
@@ -1043,18 +1080,9 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		const filtered = event.messages.filter(
 			(m) => !(m && typeof m === "object" && (m as { customType?: string }).customType === "pi-gear-situational-telemetry"),
 		);
-		return {
-			messages: [
-				...filtered,
-				{
-					role: "custom",
-					customType: "pi-gear-situational-telemetry",
-					content: [{ type: "text", text: note }],
-					display: false,
-					timestamp: nowFn(),
-				} as any,
-			],
-		};
+		const updated = appendTailTelemetryToMessages(filtered, note);
+		if (!updated) return undefined;
+		return { messages: updated as typeof event.messages };
 	});
 
 	pi.on("session_tree", async (_event, ctx) => {
@@ -1642,16 +1670,31 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 	pi.registerCommand("gear", {
 		description:
-			"Shift or inspect inference gear: /gear [slow | normal | fast | ultrafast | strict | unlock | probe | receipt [N] | status | off]",
+			"Shift or inspect inference gear: /gear [slow | normal | fast | ultrafast | strict | unlock | probe | receipt [N] | status | version | help | off]",
 		handler: async (args, ctx) => {
 			syncModelContext(ctx);
 			const parsed = parseGearCommandArgs(args);
 			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
 			const config = readEffectiveConfig();
+			const pkgVersion = readPackageVersion();
 
 			if (parsed.action === "shift" && parsed.gear === "async") {
 				if (ctx.hasUI) ctx.ui.notify(ASYNC_TEACHING_BRIDGE, "info");
 				else console.log(ASYNC_TEACHING_BRIDGE);
+				return;
+			}
+
+			if (parsed.action === "version") {
+				const verMsg = `pi-gear v${pkgVersion} (loaded from ${dirname(fileURLToPath(import.meta.url))})`;
+				if (ctx.hasUI) ctx.ui.notify(verMsg, "info");
+				else console.log(verMsg);
+				return;
+			}
+
+			if (parsed.action === "help") {
+				const helpMsg = formatGearHelpText(pkgVersion);
+				if (ctx.hasUI) ctx.ui.notify(helpMsg, "info");
+				else console.log(helpMsg);
 				return;
 			}
 
@@ -1683,7 +1726,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					: modelGear
 						? `model (${modelReason ?? "transitory"})`
 						: "human";
-				let msg = `Telegraph: ${telegraph}\nActive model: ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} [surface: ${surface ?? "generic"}]`;
+				let msg = `pi-gear v${pkgVersion} · Telegraph: ${telegraph}\nActive model: ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} [surface: ${surface ?? "generic"}]`;
 				msg += `\nControl: ${attribution} · baseline: ${baseline} · autonomous: ${autoCfg.enabled ? "enabled" : "disabled"}${config.autoSlowWindow ? ` · autoSlowWindow: ${config.autoSlowWindow}` : ""}`;
 				if (surface === "openrouter" && currentModel.id) {
 					const tiers = await describeOpenRouterTiers(currentModel.id, false, cachePath);
@@ -1732,7 +1775,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			if (parsed.action === "invalid") {
 				if (ctx.hasUI) {
 					ctx.ui.notify(
-						`Unknown gear "${parsed.raw}". Choose: async, slow (economy), normal, fast (priority), ultrafast, probe, receipt [N], or status.`,
+						`Unknown gear "${parsed.raw}". Choose: slow, normal, fast, ultrafast, strict, unlock, probe, receipt [N], status, version, or help.`,
 						"warning",
 					);
 				}

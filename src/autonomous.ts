@@ -335,3 +335,29 @@ export function buildTailSituationalNote(input: {
 	}
 	return parts.join(" · ");
 }
+
+/**
+ * Append situational telemetry to the content of the final `user` or `toolResult` message
+ * in-memory (shallow-cloning only that message) instead of inserting a trailing `role: "custom"`
+ * message, which `convertToLlm()` would turn into an extra `role: "user"` turn after a `toolResult`.
+ */
+export function appendTailTelemetryToMessages(messages: unknown[], note: string): unknown[] | undefined {
+	if (!Array.isArray(messages) || messages.length === 0) return undefined;
+	const lastIdx = messages.length - 1;
+	const lastRaw = messages[lastIdx];
+	if (!lastRaw || typeof lastRaw !== "object" || Array.isArray(lastRaw)) return undefined;
+	const last = lastRaw as Record<string, unknown>;
+	if (last.role !== "user" && last.role !== "toolResult") return undefined;
+
+	const cloned = [...messages];
+	const nextMsg: Record<string, unknown> = { ...last };
+	if (typeof last.content === "string") {
+		nextMsg.content = `${last.content}\n\n${note}`;
+	} else if (Array.isArray(last.content)) {
+		nextMsg.content = [...last.content, { type: "text", text: `\n\n${note}` }];
+	} else {
+		nextMsg.content = [{ type: "text", text: note }];
+	}
+	cloned[lastIdx] = nextMsg;
+	return cloned;
+}

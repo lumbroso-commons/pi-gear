@@ -2951,13 +2951,25 @@ describe("ADR-0009 v0.7.0 autonomous agent gear-shifting (set_gear) & autoSlowWi
 
 		const baseMsgs = [{ role: "user", content: "audit files" }];
 		const ctxResult = await handlers.get("context")![0]({ type: "context", messages: baseMsgs }, ctxSupported);
-		// Prefix untouched; tail message carries situational telemetry + actionable slow hint
-		expect(ctxResult.messages[0]).toEqual(baseMsgs[0]);
-		expect(ctxResult.messages).toHaveLength(2);
-		expect(ctxResult.messages[1].customType).toBe("pi-gear-situational-telemetry");
-		expect(ctxResult.messages[1].content[0].text).toContain("trigger_source=custom_trigger");
-		expect(ctxResult.messages[1].content[0].text).toContain("human_idle_seconds=120");
-		expect(ctxResult.messages[1].content[0].text).toContain('set_gear(gear="slow"');
+		// Prefix untouched; telemetry appended into final user/toolResult message (never creating a standalone custom->user turn)
+		expect(ctxResult.messages).toHaveLength(1);
+		expect(ctxResult.messages[0].role).toBe("user");
+		expect(ctxResult.messages[0].content).toContain("audit files");
+		expect(ctxResult.messages[0].content).toContain("trigger_source=custom_trigger");
+		expect(ctxResult.messages[0].content).toContain("human_idle_seconds=120");
+		expect(ctxResult.messages[0].content).toContain('set_gear(gear="slow"');
+
+		// Also works cleanly on array-content toolResult messages without adding an extra user turn
+		const toolMsgs = [
+			{ role: "user", content: "audit files" },
+			{ role: "assistant", content: [{ type: "toolCall", id: "t1", name: "bash", arguments: {} }] },
+			{ role: "toolResult", toolCallId: "t1", toolName: "bash", content: [{ type: "text", text: "ok" }] },
+		];
+		const toolCtxRes = await handlers.get("context")![0]({ type: "context", messages: toolMsgs }, ctxSupported);
+		expect(toolCtxRes.messages).toHaveLength(3);
+		expect(toolCtxRes.messages[2].role).toBe("toolResult");
+		expect(toolCtxRes.messages[2].content[0]).toEqual({ type: "text", text: "ok" });
+		expect(toolCtxRes.messages[2].content[1].text).toContain("active_gear=");
 
 		// OAuth subscription model (openai/gpt-6-astra) NEVER receives unfollowable downshift reminder
 		const ctxOAuth = {
@@ -2970,7 +2982,7 @@ describe("ADR-0009 v0.7.0 autonomous agent gear-shifting (set_gear) & autoSlowWi
 		await handlers.get("model_select")![0]({ model: ctxOAuth.model }, ctxOAuth);
 		for (let i = 0; i < 5; i++) await handlers.get("turn_start")![0]({}, ctxOAuth);
 		const oauthCtxRes = await handlers.get("context")![0]({ type: "context", messages: baseMsgs }, ctxOAuth);
-		expect(oauthCtxRes.messages[1].content[0].text).not.toContain('set_gear(gear="slow"');
+		expect(oauthCtxRes.messages[0].content).not.toContain('set_gear(gear="slow"');
 
 		// allowAutonomousGearShifting=false disables tail injection completely
 		writeFileSync(configPath, JSON.stringify({ allowAutonomousGearShifting: false }));
@@ -3068,5 +3080,59 @@ describe("ADR-0009 v0.7.0 autonomous agent gear-shifting (set_gear) & autoSlowWi
 		await commands.get("gear")!("normal", ctx);
 		await handlers.get("before_agent_start")![0]({ messageType: "user" }, ctx);
 		expect(statuses.at(-1)).toBeUndefined();
+	});
+
+	it("supports /gear version, /gear about, /gear help, and includes version in /gear status", async () => {
+		const dir = makeTempDir();
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const notifications: Array<{ msg: string; level: string }> = [];
+
+		piGearExtension(
+			{
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				registerTool() {},
+				appendEntry() {},
+			} as any,
+			{
+				cachePath: join(dir, "gear-cache.json"),
+				errorsPath: join(dir, "gear-errors.jsonl"),
+				configPath: join(dir, "gear.json"),
+				jobsDir: join(dir, "gear-jobs"),
+			},
+		);
+
+		const ctx = {
+			hasUI: true,
+			cwd: dir,
+			model: { provider: "anthropic", id: "claude-opus-5-5", api: "anthropic-messages" },
+			sessionManager: { getBranch: () => [] },
+			ui: {
+				setStatus() {},
+				notify(msg: string, level: string) {
+					notifications.push({ msg, level });
+				},
+			},
+		};
+		await handlers.get("session_start")![0]({}, ctx);
+		await commands.get("gear")!("version", ctx);
+		await commands.get("gear")!("about", ctx);
+		await commands.get("gear")!("help", ctx);
+		await commands.get("gear")!("status", ctx);
+
+		expect(notifications[0]!.msg).toMatch(/pi-gear v\d+\.\d+\.\d+/);
+		expect(notifications[1]!.msg).toMatch(/pi-gear v\d+\.\d+\.\d+/);
+		expect(notifications[2]!.msg).toContain("Synchronous turn gears");
+		expect(notifications[2]!.msg).toContain("/gear version | help");
+		expect(notifications[3]!.msg).toMatch(/pi-gear v\d+\.\d+\.\d+ · Telegraph:/);
 	});
 });
