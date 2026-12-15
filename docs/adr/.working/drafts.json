@@ -1,1 +1,13 @@
-[]
+[
+  {
+    "key": "lumbroso-commons-pi-gear:11::fdd542f9c374::0",
+    "adrPath": "docs/adr/0011-transport-issue-reporting-pipeline-and-gear-report-surveillance-verb.md",
+    "adrNumber": 11,
+    "questionText": "Should live transport anomalies show only a passive `/gear report <code>` hint in existing error toasts, or also offer an interactive confirmation prompt?",
+    "draftText": "Yes, absolutely, Option A, because a _blocking modal_ would: (a) put an attention tax that may not be deserved and more importantly (b) block the process on a question that isn't essential to it. So the _block modal_ is not the right option. On the other hand, the decision to report cannot be made autonomously because it requires the human user's input and authorization (as the report happens publicly in their name). On the other hand, I think one thing we should do is **make it possible for models to initiate the report** — on behalf of users, with their express authorization. We could turn this capability off by default, but a setting to enable it set to `true` can be manually added by the user.\n\nThe rationale is that the reports don't leak any private information. A developer who has agreed to report once, probably prefers to ensure we keep on top of any intermitent and transient issue with the gears than wanting to vet each issue submission. For this reason, I think having an opt-in ability to enable models to file reports would be useful and helpful and desirable.",
+    "updatedAt": "2026-12-15T21:19:28.792Z",
+    "history": [],
+    "totalOccurrences": 1,
+    "source": "panel"
+  }
+]

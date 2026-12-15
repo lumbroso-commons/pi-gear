@@ -41,7 +41,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 ## Questions
 
 ### QST-ANOMALY-NUDGE: Should live transport anomalies show only a passive `/gear report <code>` hint in existing error toasts, or also offer an interactive confirmation prompt?
-- Status: unanswered
+- Status: answered
 - Why asking: Passive hints in error messages (`Incident ABCD2345 logged — run /gear report ABCD2345 --open to report`) have zero interruption cost, whereas an interactive `ctx.ui.confirm("Report this provider drift to pi-gear?")` would increase submission rate at the risk of annoying users during transient bursts or unattended runs.
 - Need: pick a letter (or override — any shape answers)
 
@@ -54,12 +54,14 @@ Options:
 **A — Passive hint only (shipped default).** *Rationale*: Pi sessions frequently run unattended or inside multi-turn tool loops (`ADR-0009`), where unexpected modal confirms block execution or train users to dismiss dialogs blindly; putting the exact copyable command `/gear report <CODE> --open` right inside the existing toast preserves zero-friction reporting without interrupting flow. *Confidence*: High — because passive hints are already proven across `src/surfaces.ts` and `src/openrouter.ts` error toasts and carry zero iatrogenic interruption risk. *If wrong*: If submission volume over 30 days is near-zero despite active `gear-errors.jsonl` drift events, flip to Option C (opt-in sentinel prompt) or Option B scoped strictly to `unsupported_service_tier_rejected` / `model_drift`.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]
+Yes, absolutely, Option A, because a _blocking modal_ would: (a) put an attention tax that may not be deserved and more importantly (b) block the process on a question that isn't essential to it. So the _block modal_ is not the right option. On the other hand, the decision to report cannot be made autonomously because it requires the human user's input and authorization (as the report happens publicly in their name). On the other hand, I think one thing we should do is **make it possible for models to initiate the report** — on behalf of users, with their express authorization. We could turn this capability off by default, but a setting to enable it set to `true` can be manually added by the user.
+
+The rationale is that the reports don't leak any private information. A developer who has agreed to report once, probably prefers to ensure we keep on top of any intermitent and transient issue with the gears than wanting to vet each issue submission. For this reason, I think having an opt-in ability to enable models to file reports would be useful and helpful and desirable.
 
 ---
 
 ### QST-AUTO-TRIAGE-WORKFLOW: Should we add a GitHub Actions workflow to auto-validate and label incoming `pi-gear-report/v1` issues?
-- Status: unanswered
+- Status: answered
 - Why asking: Now that `/gear report` and `.github/ISSUE_TEMPLATE/transport-issue.yml` emit structured `pi-gear-report/v1` blocks, a lightweight GitHub Action could parse incoming issues on `issues: [opened]`, auto-apply `surface:<id>` and `kind:<incident_kind>` labels, check whether the reported `piGearVersion` is already fixed on `main`, and flag stale `lastVerified` rules automatically.
 - Need: pick a letter (or override — any shape answers)
 
@@ -71,7 +73,7 @@ Options:
 **A — Ship manual triage first, add GitHub Action after first ~5 real reports.** *Rationale*: Real user reports always reveal edge cases (edited markdown, truncated bodies, custom proxy base URLs) that make a post-observation workflow dramatically cleaner than a speculative one; meanwhile the `transport-issue.yml` template already applies `transport-issue` and `provider-drift` labels natively on GitHub. *Confidence*: Medium-high — because GitHub Issue Forms already deliver 80% of the structure with zero CI maintenance surface. *If wrong*: If report volume exceeds ~5/week quickly, flip to Option B using the same `pi-gear-report/v1` parser already tested in `src/report.ts`.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]
+Yes, Option A is a good approach. The other reason to not automate this is not just cost-efficiency and identifying edge cases, it's that, in first approximation, initial reports could be *hindered* by improper automation; which is why holding back is justified on many planes.
 
 ---
 
