@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { generateIncidentCode, readGearCache } from "./cache.ts";
-import { getEndpointQuantizationStatus } from "./openrouter.ts";
+import { assessOpenRouterEndpoints, getEndpointQuantizationStatus } from "./openrouter.ts";
 import type { BranchReceiptSummary } from "./receipts.ts";
 import {
 	COMPATIBILITY_MATRIX_LAST_VERIFIED,
@@ -66,6 +66,15 @@ export interface GearReportSafeConfig {
 	allowAutonomousGearShifting?: boolean;
 	allowAutonomousTransportReports?: boolean;
 	autoSlowWindow?: string;
+}
+
+export interface GearReportRoutingContext {
+	unlockWatermark: number | null;
+	unlockPending: boolean;
+	lastUnlockStrippedMessages?: number;
+	outboundMessageCount?: number;
+	turnHasOutboundEncryptedPin?: boolean;
+	selectedSwitchableStandardTag?: string;
 }
 
 export interface GearReportBundle {
@@ -142,12 +151,7 @@ export interface GearReportBundle {
 		author: string;
 		note?: string;
 	};
-	routingContext?: {
-		unlockWatermark: number | null;
-		unlockPending: boolean;
-		lastUnlockStrippedMessages?: number;
-		selectedSwitchableStandardTag?: string;
-	};
+	routingContext?: GearReportRoutingContext;
 	matrixDiagnostics?: {
 		matrixLastVerified: string;
 		matrixAgeDays: number;
@@ -338,12 +342,7 @@ export interface CollectDiagnosticBundleInput {
 	receiptSummary?: BranchReceiptSummary;
 	safeResponseHeaders?: Record<string, string>;
 	modelAttribution?: { author: string; note?: string };
-	routingContext?: {
-		unlockWatermark: number | null;
-		unlockPending: boolean;
-		lastUnlockStrippedMessages?: number;
-		selectedSwitchableStandardTag?: string;
-	};
+	routingContext?: GearReportRoutingContext;
 	nowMs?: number;
 }
 
@@ -365,7 +364,7 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 		matchedIncident?.surface ??
 		resolveSurfaceId(effectiveProvider, input.currentModel.api, input.currentModel.baseUrl);
 
-	const assessment = assessStaticGearCapability(effectiveGear, effectiveProvider, effectiveModelId, {
+	let assessment = assessStaticGearCapability(effectiveGear, effectiveProvider, effectiveModelId, {
 		api: input.currentModel.api,
 		baseUrl: input.currentModel.baseUrl,
 		config: input.config,
@@ -389,6 +388,10 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 		const cache = readGearCache(cachePath);
 		const modelCache = cache.models[effectiveModelId];
 		const eps = modelCache?.endpoints;
+		if (eps && eps.length > 0 && effectiveGear !== "normal" && effectiveGear !== "async") {
+			// Issue #1 fix: resolve OpenRouter verdict from cached catalog instead of reporting "unknown"
+			assessment = assessOpenRouterEndpoints(effectiveGear, eps, "cache");
+		}
 		if (modelCache && typeof modelCache.fetchedAt === "number" && Number.isFinite(modelCache.fetchedAt)) {
 			openRouterCatalogAgeHours = Number(Math.max(0, (nowMs - modelCache.fetchedAt) / (60 * 60 * 1000)).toFixed(2));
 		}
@@ -498,6 +501,12 @@ export function collectDiagnosticBundle(input: CollectDiagnosticBundleInput): Ge
 				...(typeof input.routingContext.lastUnlockStrippedMessages === "number"
 					? { lastUnlockStrippedMessages: input.routingContext.lastUnlockStrippedMessages }
 					: {}),
+				...(typeof input.routingContext.outboundMessageCount === "number"
+					? { outboundMessageCount: input.routingContext.outboundMessageCount }
+					: {}),
+				...(typeof input.routingContext.turnHasOutboundEncryptedPin === "boolean"
+					? { turnHasOutboundEncryptedPin: input.routingContext.turnHasOutboundEncryptedPin }
+					: {}),
 				...(input.routingContext.selectedSwitchableStandardTag
 					? {
 							selectedSwitchableStandardTag: sanitizeReportText(
@@ -588,7 +597,10 @@ export function formatReportTitle(bundle: GearReportBundle): string {
 	return raw.length > 120 ? `${raw.slice(0, 117)}...` : raw;
 }
 
-export function formatReportMarkdown(bundle: GearReportBundle): string {
+export function formatReportMarkdown(
+	bundle: GearReportBundle,
+	options?: { compactJson?: boolean },
+): string {
 	const env = bundle.environment;
 	const ruleAgePart =
 		bundle.policyVerdict.ruleAgeDays !== undefined ? `, age: ${bundle.policyVerdict.ruleAgeDays}d` : "";
@@ -617,6 +629,12 @@ export function formatReportMarkdown(bundle: GearReportBundle): string {
 			`unlockPending: \`${rc.unlockPending}\``,
 			...(rc.lastUnlockStrippedMessages !== undefined
 				? [`strippedMessages: \`${rc.lastUnlockStrippedMessages}\``]
+				: []),
+			...(rc.outboundMessageCount !== undefined
+				? [`outboundMessages: \`${rc.outboundMessageCount}\``]
+				: []),
+			...(rc.turnHasOutboundEncryptedPin !== undefined
+				? [`residualEncryptedPin: \`${rc.turnHasOutboundEncryptedPin}\``]
 				: []),
 			...(rc.selectedSwitchableStandardTag
 				? [`switchablePref: \`${rc.selectedSwitchableStandardTag}\``]
@@ -672,7 +690,7 @@ export function formatReportMarkdown(bundle: GearReportBundle): string {
 		`### Machine-Readable Bundle (\`${REPORT_SCHEMA_VERSION}\`)`,
 		"",
 		"```json",
-		JSON.stringify(bundle, null, 2),
+		options?.compactJson ? JSON.stringify(bundle) : JSON.stringify(bundle, null, 2),
 		"```",
 	);
 
@@ -704,7 +722,9 @@ export function buildGitHubIssueUrl(
 	const env = bundle.environment;
 	const gearStateStr = `gear=${bundle.incident.requestedGear} strict=${bundle.incident.strict} served=${bundle.incident.servedTier ?? bundle.gearState.lastServedTier ?? "unverified"} oauth=${bundle.target.isUsingOAuth}`;
 	const versionStr = `pi-gear ${env.piGearVersion} · pi-ai ${env.piAiVersion} · node ${env.nodeVersion} · ${env.platform}/${env.arch}`;
-	const fullMarkdown = formatReportMarkdown(bundle);
+	// Issue #1 fix: use compact JSON in browser query-param URLs so full bundles (incl. matrixDiagnostics)
+	// fit untruncated under MAX_GITHUB_URL_LENGTH; local 0o600 files keep pretty-printed 2-space JSON.
+	const fullMarkdown = formatReportMarkdown(bundle, { compactJson: true });
 
 	const makeUrl = (diagnosticsText: string) => {
 		const params = new URLSearchParams();
@@ -974,12 +994,7 @@ export async function executeAutonomousTransportReport(input: {
 	reportsDir?: string;
 	reportedLogPath?: string;
 	receiptSummary?: BranchReceiptSummary;
-	routingContext?: {
-		unlockWatermark: number | null;
-		unlockPending: boolean;
-		lastUnlockStrippedMessages?: number;
-		selectedSwitchableStandardTag?: string;
-	};
+	routingContext?: GearReportRoutingContext;
 	repoSlug?: string;
 	execFileImpl?: ReportExecFile;
 	nowMs?: number;

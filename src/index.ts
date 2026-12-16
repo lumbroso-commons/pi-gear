@@ -266,6 +266,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	let unlockPending = false;
 	let unlockWatermark: number | undefined;
 	let lastUnlockStrippedMessages: number | undefined;
+	let lastOutboundMessageCount: number | undefined;
+	let autoUnlockRearmCount = 0;
 	let lastSwitchableStandardTag: string | undefined;
 	// ADR-0009: separate human vs model state + timestamps + autoSlowWindow
 	let humanGear: GearMode = "normal";
@@ -852,6 +854,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		turnsSinceHumanShift = 0;
 		if (unlockRequested) {
 			unlockPending = true;
+			autoUnlockRearmCount = 0;
 			pi.events?.emit("pi-gear:unlock", {
 				protocol: 1,
 				phase: "armed",
@@ -931,9 +934,17 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				currentTurnSlipCause = slipCause;
 			}
 
-			// ADR-0011 Iteration 4 (Pinion 4 coordination): if a turn AFTER unlockWatermark bound still
-			// slips as pinned, log unlock_pin_persisted with a passive /gear report <CODE> hint.
+			// ADR-0011 Iteration 4 + Issue #1 (5VDLT6HH): if a turn AFTER unlockWatermark bound still
+			// slips as pinned, log unlock_pin_persisted and — when residual encrypted blobs remain at
+			// idx >= unlockWatermark (stale pre-v0.8.0 watermark or single-turn Vertex spillover) —
+			// auto-re-arm unlockPending (max 2x/session) so the next turn advances watermark cleanly.
 			if (slipCause === "pinned" && unlockWatermark !== undefined) {
+				const shouldAutoRearm = turnHasOutboundEncryptedPin && autoUnlockRearmCount < 2;
+				if (shouldAutoRearm) {
+					autoUnlockRearmCount += 1;
+					unlockPending = true;
+					persistGearState();
+				}
 				const persistKey = `unlock-pin-persisted:${currentModel.id ?? "?"}:${unlockWatermark}`;
 				if (!loggedSilentDriftKeys.has(persistKey)) {
 					loggedSilentDriftKeys.add(persistKey);
@@ -946,14 +957,17 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 							requestedGear: activeGear,
 							servedTier: tier,
 							strict: strictMode,
-							detail: `Post-unlock turn still slipped as pinned (unlockWatermark=${unlockWatermark}, strippedMessages=${lastUnlockStrippedMessages ?? 0}, observedProvider=${currentTurnObservedProvider ?? "unknown"}, servedTier=${tier}).`,
+							detail: `Post-unlock turn still slipped as pinned (unlockWatermark=${unlockWatermark}, outboundMessages=${lastOutboundMessageCount ?? "?"}, residualPin=${turnHasOutboundEncryptedPin}, strippedMessages=${lastUnlockStrippedMessages ?? 0}, observedProvider=${currentTurnObservedProvider ?? "unknown"}, servedTier=${tier}${shouldAutoRearm ? ", autoRearmedUnlock=true" : ""}).`,
 							...(lastSafeResponseHeaders ? { safeResponseHeaders: lastSafeResponseHeaders } : {}),
 						},
 						errorsPath,
 					);
 					if (ctx.hasUI) {
+						const rearmNote = shouldAutoRearm
+							? " Auto-re-armed unlock for the next turn to advance watermark past residual encrypted blocks."
+							: "";
 						ctx.ui.notify(
-							`⚠︎ Post-unlock turn still slipped as pinned on ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} (watermark=${unlockWatermark}, stripped=${lastUnlockStrippedMessages ?? 0}). Incident ${persistCode} logged — run /gear report ${persistCode} --open to share diagnostics.`,
+							`⚠︎ Post-unlock turn still slipped as pinned on ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} (watermark=${unlockWatermark}, msgs=${lastOutboundMessageCount ?? "?"}, stripped=${lastUnlockStrippedMessages ?? 0}).${rearmNote} Incident ${persistCode} logged — run /gear report ${persistCode} --open to share diagnostics.`,
 							"warning",
 						);
 					}
@@ -1001,6 +1015,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		} else if (outcome === "engaged") {
 			retryArmed = false;
 			slipCause = "busy";
+			autoUnlockRearmCount = 0;
 			if (inAgentTurn) {
 				currentTurnSlipCause = undefined;
 			}
@@ -1215,6 +1230,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		// Compaction replaces encrypted message history with a plain summary
 		unlockPending = false;
 		unlockWatermark = undefined;
+		autoUnlockRearmCount = 0;
 	});
 
 	pi.on("session_shutdown", async () => {
@@ -1544,6 +1560,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		}
 
 		const outboundMessages = detailed.payload?.messages ?? payloadObj.messages;
+		lastOutboundMessageCount = Array.isArray(outboundMessages) ? outboundMessages.length : undefined;
 		turnHasOutboundEncryptedPin = hasOutboundEncryptedReasoning(outboundMessages);
 
 		return detailed.payload;
@@ -1998,6 +2015,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 						unlockWatermark: unlockWatermark ?? null,
 						unlockPending,
 						...(lastUnlockStrippedMessages !== undefined ? { lastUnlockStrippedMessages } : {}),
+						...(lastOutboundMessageCount !== undefined ? { outboundMessageCount: lastOutboundMessageCount } : {}),
+						turnHasOutboundEncryptedPin,
 						...(lastSwitchableStandardTag ? { selectedSwitchableStandardTag: lastSwitchableStandardTag } : {}),
 					},
 					nowMs: nowFn(),
@@ -2412,6 +2431,8 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					unlockWatermark: unlockWatermark ?? null,
 					unlockPending,
 					...(lastUnlockStrippedMessages !== undefined ? { lastUnlockStrippedMessages } : {}),
+					...(lastOutboundMessageCount !== undefined ? { outboundMessageCount: lastOutboundMessageCount } : {}),
+					turnHasOutboundEncryptedPin,
 					...(lastSwitchableStandardTag ? { selectedSwitchableStandardTag: lastSwitchableStandardTag } : {}),
 				},
 				repoSlug: DEFAULT_REPORT_REPO,

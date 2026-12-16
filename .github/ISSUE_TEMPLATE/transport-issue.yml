@@ -86,7 +86,6 @@ body:
       label: Sanitized Diagnostic Bundle (`pi-gear-report/v1`)
       description: Prefilled by `/gear report`. Verify no secrets, prompts, or private code appear before submitting.
       placeholder: "Paste the output of `/gear report` or `~/.pi/agent/gear-reports/<file>.md` here."
-      render: markdown
     validations:
       required: true
 

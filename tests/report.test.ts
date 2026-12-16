@@ -1008,9 +1008,221 @@ describe("ADR-0011 Iteration 2 (Gleaner 5 catches & opt-in model-initiated repor
 		const parsed = parseReportBundleFromMarkdown(md);
 		expect(parsed?.routingContext).toEqual({
 			unlockWatermark: 2,
-			unlockPending: false,
+			unlockPending: true, // Auto-re-armed (Issue #1 fix) to advance watermark past residual post-watermark encrypted blob
 			lastUnlockStrippedMessages: 1,
+			outboundMessageCount: 4,
+			turnHasOutboundEncryptedPin: true,
 			selectedSwitchableStandardTag: "google-ai-studio",
 		});
+	});
+});
+
+describe("Regression tests (GitHub Issue #1 / 5VDLT6HH)", () => {
+	it("auto-re-arms unlock when a stale persisted unlockWatermark leaves residual Vertex encrypted blobs and caps auto-re-arms at 2 (fixes #1)", async () => {
+		// Bug (#1 / 5VDLT6HH): A session resumed with a stale persisted unlockWatermark=2 (from pre-v0.8.0
+		// or a single slipped Vertex turn) stripped idx < 2 while leaving Vertex blobs at idx >= 2,
+		// pinning every subsequent turn to Google Vertex (1.0x) forever.
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		const errorsPath = join(dir, "gear-errors.jsonl");
+		const configPath = join(dir, "gear.json");
+		const reportsDir = join(dir, "gear-reports");
+
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-hydrogen": {
+						fetchedAt: Date.now(),
+						endpoints: [
+							{ tag: "google-ai-studio/flex", provider_name: "Google AI Studio", service_tier: "flex", quantization: "unknown", max_completion_tokens: 943718 },
+							{ tag: "google-vertex/global", provider_name: "Google", service_tier: null, quantization: "unknown", max_completion_tokens: 943718 },
+							{ tag: "google-ai-studio", provider_name: "Google AI Studio", service_tier: null, quantization: "unknown", max_completion_tokens: 65536 },
+							{ tag: "google-vertex/global/priority", provider_name: "Google", service_tier: "priority", quantization: "unknown", max_completion_tokens: 943718 },
+							{ tag: "google-ai-studio/priority", provider_name: "Google AI Studio", service_tier: "priority", quantization: "unknown", max_completion_tokens: 943718 },
+						],
+					},
+				},
+				zdr: {
+					fetchedAt: Date.now(),
+					tagsByModel: { "google/gemini-4-hydrogen": ["google-vertex/global", "google-vertex/global/priority"] },
+				},
+			},
+			cachePath,
+		);
+
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const notifications: Array<{ msg: string; level: string }> = [];
+		const persistedEntries: any[] = [];
+
+		const mockPi: any = {
+			registerFlag: () => {},
+			getFlag: () => undefined,
+			registerCommand: () => {},
+			registerTool: () => {},
+			on: (ev: string, fn: any) => {
+				const arr = handlers.get(ev) ?? [];
+				arr.push(fn);
+				handlers.set(ev, arr);
+			},
+			appendEntry: (_type: string, data: any) => persistedEntries.push(data),
+			events: { emit: () => {}, on: () => {} },
+		};
+
+		piGearExtension(mockPi, { cachePath, errorsPath, configPath, reportsDir });
+
+		// Simulate resuming a session with stale persisted unlockWatermark=2 on a 4-message branch
+		const ctx: any = {
+			hasUI: true,
+			model: { provider: "openrouter", id: "google/gemini-4-hydrogen", api: "openai-completions" },
+			sessionManager: {
+				getBranch: () => [
+					{ type: "custom", customType: "pi-gear.state", data: { gear: "slow", strict: false, unlockPending: false, unlockWatermark: 2 } },
+				],
+				getSessionId: () => "sess-issue-1",
+			},
+			modelRegistry: { isUsingOAuth: () => false },
+			ui: {
+				notify: (msg: string, level = "info") => notifications.push({ msg, level }),
+				setStatus: () => {},
+			},
+		};
+		for (const fn of handlers.get("session_start") ?? []) await fn({}, ctx);
+
+		// Turn A: idx 0 stripped, idx 2 residual Vertex blob remains -> slips to Google (default)
+		let patchedA: any;
+		for (const fn of handlers.get("before_provider_request") ?? []) {
+			patchedA = await fn(
+				{
+					payload: {
+						model: "google/gemini-4-hydrogen",
+						messages: [
+							{ role: "assistant", reasoning_details: [{ type: "reasoning.encrypted", data: "old-pre" }] },
+							{ role: "user", content: "q1" },
+							{ role: "assistant", reasoning_details: [{ type: "reasoning.encrypted", data: "residual-post" }] },
+							{ role: "user", content: "q2" },
+						],
+					},
+				},
+				ctx,
+			);
+		}
+		expect(patchedA.messages[2].reasoning_details).toBeDefined();
+
+		for (const fn of handlers.get("provider_stream_event") ?? []) {
+			await fn({ data: { provider: "Google", service_tier: "default" } }, ctx);
+		}
+		expect(notifications.some((n) => n.msg.includes("Auto-re-armed unlock"))).toBe(true);
+
+		// Turn B: auto-re-armed unlock advances unlockWatermark to messages.length (4) and strips idx 2!
+		let patchedB: any;
+		for (const fn of handlers.get("before_provider_request") ?? []) {
+			patchedB = await fn(
+				{
+					payload: {
+						model: "google/gemini-4-hydrogen",
+						messages: [
+							{ role: "assistant", reasoning_details: [{ type: "reasoning.encrypted", data: "old-pre" }] },
+							{ role: "user", content: "q1" },
+							{ role: "assistant", reasoning_details: [{ type: "reasoning.encrypted", data: "residual-post" }] },
+							{ role: "user", content: "q2" },
+						],
+					},
+				},
+				ctx,
+			);
+		}
+		expect(patchedB.messages[0].reasoning_details).toBeUndefined();
+		expect(patchedB.messages[2].reasoning_details).toBeUndefined();
+		expect(persistedEntries.at(-1)?.unlockWatermark).toBe(4);
+	});
+
+	it("resolves OpenRouter policyVerdict from cache, keeps Issue #1-sized browser URL untruncated, and omits render:markdown on YAML diagnostics (fixes #1)", () => {
+		const dir = makeTempDir();
+		const cachePath = join(dir, "gear-cache.json");
+		const errorsPath = join(dir, "gear-errors.jsonl");
+		writeGearCache(
+			{
+				version: 1,
+				models: {
+					"google/gemini-4-hydrogen": {
+						fetchedAt: Date.now() - 3600_000,
+						endpoints: [
+							{ tag: "google-ai-studio/flex", provider_name: "Google AI Studio", service_tier: "flex", quantization: "unknown", max_completion_tokens: 943718 },
+							{ tag: "google-vertex/global", provider_name: "Google", service_tier: null, quantization: "unknown", max_completion_tokens: 943718 },
+							{ tag: "google-ai-studio", provider_name: "Google AI Studio", service_tier: null, quantization: "unknown", max_completion_tokens: 65536 },
+							{ tag: "google-vertex/global/priority", provider_name: "Google", service_tier: "priority", quantization: "unknown", max_completion_tokens: 943718 },
+							{ tag: "google-ai-studio/priority", provider_name: "Google AI Studio", service_tier: "priority", quantization: "unknown", max_completion_tokens: 943718 },
+						],
+					},
+				},
+				zdr: {
+					fetchedAt: Date.now(),
+					tagsByModel: { "google/gemini-4-hydrogen": ["google-vertex/global", "google-vertex/global/priority"] },
+				},
+			},
+			cachePath,
+		);
+		logGearIncident(
+			{
+				code: "5VDLT6HH",
+				kind: "unlock_pin_persisted",
+				provider: "openrouter",
+				surface: "openrouter",
+				modelId: "google/gemini-4-hydrogen",
+				requestedGear: "slow",
+				servedTier: "default",
+				strict: false,
+				detail: "Post-unlock turn still slipped as pinned (unlockWatermark=339, outboundMessages=400, residualPin=true, strippedMessages=126, observedProvider=Google, servedTier=default).",
+			},
+			errorsPath,
+		);
+
+		const bundle = collectDiagnosticBundle({
+			piGearVersion: "0.8.1",
+			piAiVersion: "1.8.0",
+			currentModel: {
+				provider: "openrouter",
+				id: "google/gemini-4-hydrogen",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+			},
+			activeGear: "slow",
+			strict: false,
+			lastServedTier: "default",
+			slipCause: "pinned",
+			cachePath,
+			errorLogPath: errorsPath,
+			incidentCode: "5VDLT6HH",
+			routingContext: {
+				unlockWatermark: 339,
+				unlockPending: true,
+				lastUnlockStrippedMessages: 126,
+				outboundMessageCount: 400,
+				turnHasOutboundEncryptedPin: true,
+			},
+			nowMs: Date.parse("2026-12-16T00:25:26Z"),
+		});
+
+		// Policy verdict must reflect OpenRouter cached catalog ("supported" via "cache"), never "unknown"
+		expect(bundle.policyVerdict.support).toBe("supported");
+		expect(bundle.policyVerdict.source).toBe("cache");
+		expect(bundle.policyVerdict.supportedGears).toContain("slow");
+
+		// Full Issue #1-sized bundle fits 100% UNTRUNCATED in GitHub browser URL and round-trips JSON cleanly
+		const { url, truncated } = buildGitHubIssueUrl(bundle);
+		expect(truncated).toBe(false);
+		expect(url.length).toBeLessThanOrEqual(MAX_GITHUB_URL_LENGTH);
+		const diagParam = new URL(url).searchParams.get("diagnostics") ?? "";
+		const reparsed = parseReportBundleFromMarkdown(diagParam);
+		expect(reparsed?.incident.code).toBe("5VDLT6HH");
+		expect(reparsed?.matrixDiagnostics?.matrixLastVerified).toBeTruthy();
+
+		// YAML diagnostics textarea must NOT set `render: markdown` (which double-fences markdown on GitHub)
+		const yaml = readFileSync(
+			join(process.cwd(), ".github", "ISSUE_TEMPLATE", TRANSPORT_ISSUE_TEMPLATE),
+			"utf8",
+		);
+		expect(yaml).not.toContain("render: markdown");
 	});
 });
