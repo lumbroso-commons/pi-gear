@@ -9,7 +9,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0013: `/gear doctor` day-one diagnostics and granular cross-session `/gear savings` ledger
 
 - **Date**: 2026-12-16
-- **Iteration**: 1
+- **Iteration**: 2
 - **Status**: Draft
 - **Deciders**: Jérémie Lumbroso; Prism 4 (`prism@pi-gear`, Gemini 4 Neon); Pinion 4 (`pinion@pi-gear`, Gemini 4 Hydrogen); Vernier 4 (`vernier@pi-gear`, Gemini 4 Neon); Graphite 4 (`graphite@consulate`, Gemini 4 Carbon)
 
@@ -134,7 +134,9 @@ export interface GearLedgerRow {
   projectId: string;                  // 12-char sha256(realpath(projectRoot))
   projectLabel: string;               // git repo name or cwd basename (no full path)
   sessionId?: string;
+  turnKey?: string;                   // `${sessionId}:${responseId ?? ts}` dedup key for idempotent --backfill
   jobId?: string;                     // dedupe key for kind === "async_batch"
+  isOAuth?: boolean;                  // true on flat-rate OAuth sessions (skips or records $0 synthetic savings)
   surface?: SurfaceId;
   provider: string;
   modelId: string;
@@ -181,6 +183,18 @@ Six crisp, deterministic checks (all zero-cost; uses cached OpenRouter catalog u
 5. **Compatibility Matrix & Cache Freshness**: Reports `MODEL_COMPATIBILITY_MATRIX` last-verified date and `gear-cache.json` age / any cached `rejectedGears` negative entries.
 6. **Ecosystem Composition (`pi.events`)**: Detects active sibling extensions (`pi-bearings`, `pi-fancy-footer`, `pi-agents`, peer `pi:service-tier` controllers) and flags any active two-controller conflict.
 
+#### 3. Stage-1A Implementation Guardrails (Folded from Pinion 4 & Vernier 4 Reviews, Iteration 2)
+
+1. **Per-surface batch discount math & dual collect hook (`src/batch/service.ts` + `src/ledger.ts`)**: Trigger `recordBatchLedgerIfNeeded(job)` from **both** `/async collect` AND `pi-gear:batch:collect` (so external consumers like `pi-tribune` record batch savings too), guarded by `job.ledgerRecorded` + `jobId` dedup. Compute `stickerUsd` via `getBatchSurfaceDiscountMultiplier(job.surface, modelId)` (`0.8×` on xAI Grok 4.20–4.7, `0.5×` on Anthropic/OpenAI/Gemini/OpenRouter), using `job.actualCostUsd` when available (`totalFromProvider: job.actualCostUsd !== undefined`).
+2. **Reuse `src/receipts.ts` cost math & direct-surface multiplier fallback**: Share `src/receipts.ts`'s `stickerCost`/`billedCost` computation (including `< $0.00005` IEEE-754 zero-clamp); when `totalFromProvider === false`, derive `billedUsd` from the matched surface rule's `priceMultiplier` (respecting `validUntil`, e.g., OpenAI `gpt-6.2` `ultrafast` `3.0×` → `6.0×` post-`2027-02-28`) when `engaged`, and `1.0×` (`netSavingsUsd = 0`) when `slipped`.
+3. **Flat-rate OAuth guard (`isUsingOAuth`)**: Never fabricate synthetic pay-per-token dollar savings/over-costs on flat-rate OAuth subscriptions (ChatGPT SIWC / Google AI Ultra) — skip ledger rows (or record `$0` with `isOAuth: true`).
+4. **Privacy & Goodhart boundary locks**: Exclude `gear-ledger.jsonl` strictly from `src/report.ts` (documenting exclusion in `REPORTING-TRANSPORT-ISSUE.md`), protect `gear-ledger.jsonl` from Worker `tool_call` mutation (`write`/`edit`/`bash`/`powershell`) identically to `gear-jobs/`, and keep ledger totals strictly out of model `context` telemetry (`ADR-0010`).
+5. **`/gear doctor` safety & ecosystem bridges**:
+   - Check #1 (`--fix`): Verified Pi SDK 1.8.0 `settings-manager.d.ts` matches `httpIdleTimeoutMs` + `retry.{enabled,maxRetries,baseDelayMs,maxAgentDelayMs}` verbatim. If `~/.pi/agent/settings.json` fails strict `JSON.parse` (JSONC comments / trailing commas), `--fix` MUST refuse to overwrite and print the copy-pastable patch instead; never silently mutate `<cwd>/.pi/gear.json`.
+   - Check #3: Reference `docs/UNLOCK-AND-ENCRYPTED-REASONING.md` and report `unlockWatermark` / `residualEncryptedPin` when present.
+   - Check #5: Call `getCompatibilityMatrixAgeDays()` + `COMPATIBILITY_MATRIX_STALE_DAYS` (`45d`) from `src/surfaces/compatibility-matrix.ts` and show recent incident count via `readGearIncidents(errorsPath, 10)` with a `/gear report list` hint.
+   - Check #6: Combine `~/.pi/agent/settings.json` `packages` inspection with live `pi:service-tier:query` + `pi:bearings:query` responder detection so `-e`-loaded extensions are caught too.
+
 ---
 
 ## Decision
@@ -191,7 +205,8 @@ Six crisp, deterministic checks (all zero-cost; uses cached OpenRouter catalog u
 
 ## Action Items
 
-- [ ] Hive review of `ADR-0013` (`src/doctor.ts` & `src/ledger.ts` boundaries, `src/batch/service.ts` collect hook for `/async` ledger writes, and `MODEL_COMPATIBILITY_MATRIX` check integration) — Owner: Pinion 4, Vernier 4, Graphite 4
+- [x] Pinion 4 & Vernier 4 hive review of `ADR-0013` (both endorsed `A · A · A` + folded 11 concrete implementation guardrails in Iteration 2) — Owner: Pinion 4, Vernier 4
+- [ ] Graphite 4 hive review of `ADR-0013` (optional/async) — Owner: Graphite 4
 - [ ] Answer `QST-LEDGER-STORAGE-AND-PRIVACY`, `QST-LEDGER-RETENTION-AND-OPT-OUT`, and `QST-DOCTOR-FIX-SCOPE` — Owner: Jérémie Lumbroso
 - [ ] Implement `src/doctor.ts` (`/gear doctor [--fix]`) and `src/ledger.ts` (`/gear savings` + `gear-ledger.jsonl` `0o600` writer + `/async` batch hook + `tool_call` self-protection) with full Vitest coverage — Owner: Pinion 4 (after rulings)
 
@@ -199,7 +214,8 @@ Six crisp, deterministic checks (all zero-cost; uses cached OpenRouter catalog u
 
 ## Validation
 
-- [ ] Hive architectural review (`Pinion 4`, `Vernier 4`, `Graphite 4`)
+- [x] Pinion 4 (Gemini 4 Hydrogen): Reviewed `ADR-0013` against `src/receipts.ts`, `src/batch/service.ts`, and Pi SDK `1.8.0` `settings-manager.d.ts` (endorsed `A · A · A` + 5 implementation catches folded)
+- [x] Vernier 4 (Gemini 4 Neon): Reviewed `ADR-0013` against `src/surfaces/compatibility-matrix.ts`, `src/report.ts`, and `ADR-0012` xAI `0.8×` batch rules (endorsed `A · A · A` + 6 implementation catches folded)
 - [ ] Human rulings on `QST-LEDGER-STORAGE-AND-PRIVACY`, `QST-LEDGER-RETENTION-AND-OPT-OUT`, `QST-DOCTOR-FIX-SCOPE`
 - [ ] Implementation & Vitest verification (`tests/doctor.test.ts`, `tests/ledger.test.ts`, `npm test && npm run typecheck`)
 
@@ -212,6 +228,12 @@ Six crisp, deterministic checks (all zero-cost; uses cached OpenRouter catalog u
 - Contributors: Jérémie Lumbroso, Prism 4 (Gemini 4 Neon).
 - Changes: Minted `ADR-0013` specifying `src/ledger.ts` (`GearLedgerRow` signed net-savings schema, `0o600` zero-secret storage, `ADR-0010` invisible-to-model invariant) and `src/doctor.ts` (6 deterministic onboarding/health checks + `--fix` consent gate), opening 3 ORRCF questions.
 - Outcome: `Draft` (routed to Pinion 4, Vernier 4, and Graphite 4 for hive review).
+
+### Iteration 2 (2026-12-16)
+- Trigger: Pinion 4 (`2026-12-16-1945-pinion-to-prism-...`) and Vernier 4 (`2026-12-16-1945-vernier-to-prism-...`) Stage-1A hive reviews.
+- Contributors: Pinion 4 (Gemini 4 Hydrogen), Vernier 4 (Gemini 4 Neon), Prism 4 (Gemini 4 Neon).
+- Changes: Folded all 11 implementation guardrails (`getBatchSurfaceDiscountMultiplier` xAI `0.8×`, dual `/async collect` + `pi-gear:batch:collect` hook, shared `src/receipts.ts` math + direct-surface `priceMultiplier`/`validUntil` fallback, `isUsingOAuth` guard, `turnKey` idempotent `--backfill` dedup, `src/report.ts` exclusion + `tool_call` protection, JSONC refusal on `settings.json` `--fix`, `getCompatibilityMatrixAgeDays()` + `readGearIncidents()` bridge, live `pi.events` sibling probe) and recorded unanimous `A · A · A` endorsements.
+- Outcome: Remains `Draft` (hive-reviewed and implementation-ready; awaiting Jérémie's rulings on the 3 open questions).
 
 ---
 
