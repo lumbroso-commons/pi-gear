@@ -9,8 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0013: `/gear doctor` day-one diagnostics and granular cross-session `/gear savings` ledger
 
 - **Date**: 2026-12-16
-- **Iteration**: 2
-- **Status**: Draft
+- **Iteration**: 3
+- **Status**: Accepted
 - **Deciders**: Jérémie Lumbroso; Prism 4 (`prism@pi-gear`, Gemini 4 Neon); Pinion 4 (`pinion@pi-gear`, Gemini 4 Hydrogen); Vernier 4 (`vernier@pi-gear`, Gemini 4 Neon); Graphite 4 (`graphite@consulate`, Gemini 4 Carbon)
 
 **TL;DR**: Add `/gear doctor [--fix]` to eliminate Day-1 configuration friction (Pi `httpIdleTimeoutMs`/`retry`, OAuth vs. API-key detection, OpenRouter ZDR/FP4/pin readiness, sibling extension checks) and `/gear savings` backed by an append-only, human-facing cross-session ledger (`~/.pi/agent/gear-ledger.jsonl`, `0o600`) tracking economy savings, `/async` batch savings, and `fast`/`ultrafast` over-cost across projects, time windows, and human-vs.-model initiative without violating `ADR-0010` iatrogenesis guardrails.
@@ -199,16 +199,29 @@ Six crisp, deterministic checks (all zero-cost; uses cached OpenRouter catalog u
 
 ## Decision
 
-*Pending hive review (`Pinion 4`, `Vernier 4`, `Graphite 4`) and Jérémie Lumbroso's rulings on `QST-LEDGER-STORAGE-AND-PRIVACY`, `QST-LEDGER-RETENTION-AND-OPT-OUT`, and `QST-DOCTOR-FIX-SCOPE`.*
+### Chosen (Iteration 3 — All Rulings Complete, `A · A · A` + Three Human Refinements, 2026-12-16)
+
+1. **`QST-LEDGER-STORAGE-AND-PRIVACY` → Option A (`projectLabel` + 12-char `projectId` hash, `0o600`) + Graceful On-Demand Fallback & Tracking-Start Metadata**:
+   - Store zero-secret `GearLedgerRow` entries in `$PI_CODING_AGENT_DIR/gear-ledger.jsonl` (`0o600`, never full paths, strictly excluded from `src/report.ts` and protected from Worker `tool_call` mutation).
+   - **Graceful fallback when `"savingsLedger": false`**: If a user runs `/gear savings` while ledger tracking is turned off, prompt for explicit confirmation (*"Savings ledger tracking is currently turned off, so `/gear savings` has to scan your session JSONLs on disk, which can be slow. Proceed?"*) before recomputing on demand from `~/.pi/agent/sessions/**/*.jsonl` + `gear-jobs/*.json`.
+   - **Honest tracking-window metadata**: Record lightweight metadata events (`{ v: 1, kind: "ledger_meta", event: "enabled" | "disabled", ts }`) whenever ledger tracking starts or is toggled back on, so `/gear savings` truthfully surfaces *"tracking active since YYYY-MM-DD"* (and flags any disabled gap).
+2. **`QST-LEDGER-RETENTION-AND-OPT-OUT` → Option A (`"savingsLedger": true` default, easy opt-out)**:
+   - Enabled by default (`"savingsLedger": true`), cleanly disableable via `"savingsLedger": false` in `gear.json` (or `/gear savings off|on|reset|prune`), and models know how to explain/guide disabling it when a human asks for zero disk writes — while keeping cumulative savings totals strictly invisible to model `context` telemetry (`ADR-0010`).
+3. **`QST-DOCTOR-FIX-SCOPE` → Option A (Read-Only Default + Confirmed `--fix`) + Model-Callable `gear_doctor` Tool**:
+   - `/gear doctor` is 100% read-only by default; `/gear doctor --fix` previews the exact JSON diff for `~/.pi/agent/settings.json` (`httpIdleTimeoutMs: 900000`, `retry: { enabled: true, maxRetries: 6, baseDelayMs: 3000, maxAgentDelayMs: 60000 }`), refuses to clobber JSONC/commented files, and asks explicit confirmation (or `--yes` non-interactively) before atomic write.
+   - **Model-callable `gear_doctor` tool**: Expose `gear_doctor` as a Pi extension tool so synthetic agents can run diagnostics and (unless `"disableModelDoctorFix": true` is set in `gear.json`) invoke the mechanized `--fix` safely with human confirmation — ensuring reliable schema-exact fixes rather than ad-hoc manual edits.
+4. **All 11 Stage-1A Guardrails Locked** (Pinion 4 + Vernier 4 Iteration 2: xAI `0.8×` batch discount via `getBatchSurfaceDiscountMultiplier`, dual `/async collect` + `pi-gear:batch:collect` hook, shared `src/receipts.ts` cost math + `< $0.00005` clamp + direct-surface `priceMultiplier`/`validUntil` fallback, `isUsingOAuth` zero-fabrication guard, `turnKey` idempotent `--backfill`, JSONC refusal safety, `getCompatibilityMatrixAgeDays()` + `readGearIncidents()` bridge, live `pi.events` sibling probe).
+
+### Consequences
+- Unblocks Pinion 4 for `v0.9.0` implementation (`src/doctor.ts`, `src/ledger.ts`, `gear_doctor` tool, and `RFC-0001 Rev 5` code-parity cleanups).
 
 ---
 
 ## Action Items
 
 - [x] Pinion 4 & Vernier 4 hive review of `ADR-0013` (both endorsed `A · A · A` + folded 11 concrete implementation guardrails in Iteration 2) — Owner: Pinion 4, Vernier 4
-- [ ] Graphite 4 hive review of `ADR-0013` (optional/async) — Owner: Graphite 4
-- [ ] Answer `QST-LEDGER-STORAGE-AND-PRIVACY`, `QST-LEDGER-RETENTION-AND-OPT-OUT`, and `QST-DOCTOR-FIX-SCOPE` — Owner: Jérémie Lumbroso
-- [ ] Implement `src/doctor.ts` (`/gear doctor [--fix]`) and `src/ledger.ts` (`/gear savings` + `gear-ledger.jsonl` `0o600` writer + `/async` batch hook + `tool_call` self-protection) with full Vitest coverage — Owner: Pinion 4 (after rulings)
+- [x] Answer `QST-LEDGER-STORAGE-AND-PRIVACY`, `QST-LEDGER-RETENTION-AND-OPT-OUT`, and `QST-DOCTOR-FIX-SCOPE` (Option A × 3 + graceful JSONL fallback, enabled-since metadata, and model-callable `gear_doctor` with `disableModelDoctorFix`) — Owner: Jérémie Lumbroso
+- [ ] Implement `src/doctor.ts` (`/gear doctor [--fix]` + model-callable `gear_doctor` tool with `disableModelDoctorFix` opt-out) and `src/ledger.ts` (`/gear savings` + `gear-ledger.jsonl` `0o600` writer + `ledger_meta` timestamps + confirmed JSONL fallback when disabled + `/async` dual batch hook + `tool_call` self-protection) with full Vitest coverage — Owner: Pinion 4
 
 ---
 
@@ -216,7 +229,7 @@ Six crisp, deterministic checks (all zero-cost; uses cached OpenRouter catalog u
 
 - [x] Pinion 4 (Gemini 4 Hydrogen): Reviewed `ADR-0013` against `src/receipts.ts`, `src/batch/service.ts`, and Pi SDK `1.8.0` `settings-manager.d.ts` (endorsed `A · A · A` + 5 implementation catches folded)
 - [x] Vernier 4 (Gemini 4 Neon): Reviewed `ADR-0013` against `src/surfaces/compatibility-matrix.ts`, `src/report.ts`, and `ADR-0012` xAI `0.8×` batch rules (endorsed `A · A · A` + 6 implementation catches folded)
-- [ ] Human rulings on `QST-LEDGER-STORAGE-AND-PRIVACY`, `QST-LEDGER-RETENTION-AND-OPT-OUT`, `QST-DOCTOR-FIX-SCOPE`
+- [x] Jérémie Lumbroso: Ruled `A · A · A` with 3 refinements (confirmed on-demand JSONL fallback when ledger is off, `ledger_meta` enabled-since timestamps, and model-callable `gear_doctor` tool with `disableModelDoctorFix` opt-out)
 - [ ] Implementation & Vitest verification (`tests/doctor.test.ts`, `tests/ledger.test.ts`, `npm test && npm run typecheck`)
 
 ---
@@ -234,6 +247,12 @@ Six crisp, deterministic checks (all zero-cost; uses cached OpenRouter catalog u
 - Contributors: Pinion 4 (Gemini 4 Hydrogen), Vernier 4 (Gemini 4 Neon), Prism 4 (Gemini 4 Neon).
 - Changes: Folded all 11 implementation guardrails (`getBatchSurfaceDiscountMultiplier` xAI `0.8×`, dual `/async collect` + `pi-gear:batch:collect` hook, shared `src/receipts.ts` math + direct-surface `priceMultiplier`/`validUntil` fallback, `isUsingOAuth` guard, `turnKey` idempotent `--backfill` dedup, `src/report.ts` exclusion + `tool_call` protection, JSONC refusal on `settings.json` `--fix`, `getCompatibilityMatrixAgeDays()` + `readGearIncidents()` bridge, live `pi.events` sibling probe) and recorded unanimous `A · A · A` endorsements.
 - Outcome: Remains `Draft` (hive-reviewed and implementation-ready; awaiting Jérémie's rulings on the 3 open questions).
+
+### Iteration 3 (2026-12-16)
+- Trigger: Jérémie Lumbroso answered all 3 `ADR-0013` questions (`A · A · A` + 3 refinements).
+- Contributors: Jérémie Lumbroso, Prism 4 (Gemini 4 Neon).
+- Changes: Transitioned `Draft → Accepted`, locked all 3 rulings + refinements (confirmed JSONL fallback when `"savingsLedger": false`, `ledger_meta` enabled-since timestamps, and model-callable `gear_doctor` tool with `"disableModelDoctorFix": true` opt-out), and dispatched implementation handoff to Pinion 4.
+- Outcome: `Accepted` (unblocked for Pinion 4 `v0.9.0` implementation).
 
 ---
 
