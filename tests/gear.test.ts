@@ -3721,6 +3721,43 @@ describe("ADR-0009 v0.7.0 autonomous agent gear-shifting (set_gear) & autoSlowWi
 		);
 		expect(unpollutedNormal).toBeDefined();
 
+		const beforeNormalTurnCount = emittedTurns.length;
+		// Inactive normal controller MUST NOT emit pi:service-tier:turn (RFC-0001 Rev 7 Rule 3)
+		await handlers.get("turn_start")![0]({}, virtualCtx);
+		await handlers.get("message_end")![0](
+			{
+				type: "message_end",
+				message: {
+					role: "assistant",
+					stopReason: "stop",
+					responseId: "resp-norm-1",
+					timestamp: 1796700001000,
+					usage: { input: 100, output: 50 },
+				},
+			},
+			virtualCtx,
+		);
+		expect(emittedTurns.length).toBe(beforeNormalTurnCount);
+
+		// Stale peer controller (>10m TTL) expires and stops suppressing normal pinning
+		const staleNow = Date.now();
+		bus.emit("pi:service-tier:state", {
+			protocol: 1,
+			source: "pi-crashed",
+			sessionId: "sess-main-1",
+			requestedTier: "priority",
+			verification: "unverified",
+			timestamp: staleNow - 11 * 60 * 1000,
+		});
+		const afterStaleNormal = await handlers.get("before_provider_request")![0](
+			{ payload: { model: "google/gemini-4-hydrogen" } },
+			{
+				...virtualCtx,
+				model: { provider: "openrouter", id: "google/gemini-4-hydrogen", api: "openai-completions", baseUrl: "https://openrouter.ai/api/v1" },
+			},
+		);
+		expect(afterStaleNormal?.service_tier).toBe("default");
+
 		// Virtual model ("pi-virtual") routing into slow gear resolves physical gpt-6.1-sol, matches stream, & emits virtualModelId
 		await commands.get("slow")!("", virtualCtx);
 		await handlers.get("turn_start")![0]({}, virtualCtx);

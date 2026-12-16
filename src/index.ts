@@ -204,6 +204,7 @@ const FANCY_FOOTER_READY_EVENT = "pi-fancy-footer:ready";
 const SERVICE_TIER_STATE_EVENT = "pi:service-tier:state";
 const SERVICE_TIER_TURN_EVENT = "pi:service-tier:turn";
 const SERVICE_TIER_QUERY_EVENT = "pi:service-tier:query";
+const PEER_TIER_STALENESS_TTL_MS = 10 * 60 * 1000;
 const BEARINGS_TURN_EVENT = "pi:bearings:turn";
 const BEARINGS_QUERY_EVENT = "pi:bearings:query";
 
@@ -402,7 +403,12 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	function hasActivePeerController(): boolean {
 		const peers = peerActiveTiersBySession.get(sessionScopeKey());
 		if (!peers) return false;
-		for (const evt of peers.values()) {
+		const now = nowFn();
+		for (const [src, evt] of peers.entries()) {
+			if (typeof evt.timestamp === "number" && now - evt.timestamp > PEER_TIER_STALENESS_TTL_MS) {
+				peers.delete(src);
+				continue;
+			}
 			if (evt.requestedTier !== "standard" && !evt.paused) return true;
 		}
 		return false;
@@ -2035,28 +2041,32 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				}
 			}
 
-			const turnEvent: PiServiceTierTurnEvent = {
-				protocol: 1,
-				source: "pi-gear",
-				provider: effModel.provider,
-				modelId: effModel.id,
-				...(turnPhysicalModel && currentModel.api === "pi-virtual" && currentModel.id
-					? { virtualModelId: currentModel.id }
-					: {}),
-				...(currentSessionId ? { sessionId: currentSessionId } : {}),
-				turnSeq,
-				...(assistantMsg.responseId ? { responseId: assistantMsg.responseId } : {}),
-				...(typeof assistantMsg.timestamp === "number" ? { messageTimestamp: assistantMsg.timestamp } : {}),
-				requestedTier: gearToServiceTier(activeGear),
-				attribution: computeActiveAttribution(),
-				...(turnTier ? { servedTier: turnTier } : {}),
-				verification,
-				...(verification === "slipped" ? { slipCause: turnSlipCause ?? mapSlipCauseToWire(slipCause) } : {}),
-				...(billedMultiplier !== undefined ? { billedMultiplier } : {}),
-				...(expectedMultiplier !== undefined ? { expectedMultiplier } : {}),
-				timestamp: Date.now(),
-			};
-			pi.events?.emit(SERVICE_TIER_TURN_EVENT, turnEvent);
+			// RFC-0001 Rev 7 Rule 3: inactive controllers (requestedTier === "standard") MUST NOT emit
+			// pi:service-tier:turn so consumers never double-count when two controllers are installed.
+			if (activeGear !== "normal") {
+				const turnEvent: PiServiceTierTurnEvent = {
+					protocol: 1,
+					source: "pi-gear",
+					provider: effModel.provider,
+					modelId: effModel.id,
+					...(turnPhysicalModel && currentModel.api === "pi-virtual" && currentModel.id
+						? { virtualModelId: currentModel.id }
+						: {}),
+					...(currentSessionId ? { sessionId: currentSessionId } : {}),
+					turnSeq,
+					...(assistantMsg.responseId ? { responseId: assistantMsg.responseId } : {}),
+					...(typeof assistantMsg.timestamp === "number" ? { messageTimestamp: assistantMsg.timestamp } : {}),
+					requestedTier: gearToServiceTier(activeGear),
+					attribution: computeActiveAttribution(),
+					...(turnTier ? { servedTier: turnTier } : {}),
+					verification,
+					...(verification === "slipped" ? { slipCause: turnSlipCause ?? mapSlipCauseToWire(slipCause) } : {}),
+					...(billedMultiplier !== undefined ? { billedMultiplier } : {}),
+					...(expectedMultiplier !== undefined ? { expectedMultiplier } : {}),
+					timestamp: nowFn(),
+				};
+				pi.events?.emit(SERVICE_TIER_TURN_EVENT, turnEvent);
+			}
 
 			// ADR-0013: append lightweight zero-secret turn row to $PI_CODING_AGENT_DIR/gear-ledger.jsonl (0o600)
 			if (config.savingsLedger !== false && assistantMsg.stopReason !== "error") {
