@@ -5,11 +5,12 @@ import { join } from "node:path";
 export type GearMode = "async" | "slow" | "normal" | "fast" | "ultrafast";
 export type CapabilitySupport = "supported" | "unsupported" | "unknown";
 
-// ─── RFC-0001 Rev 3: Zero-Dependency Dual-Channel pi.events Protocol (protocol: 1) ─
+// ─── RFC-0001 Rev 6: Zero-Dependency Dual-Channel pi.events Protocol (protocol: 1) ─
 
 export type PiServiceTier = "async" | "flex" | "standard" | "priority" | "ultrafast";
 export type PiServiceTierVerification = "idle" | "armed" | "engaged" | "slipped" | "unverified";
-export type PiServiceTierSlipCause = "busy" | "zdr" | "pinned" | "quota" | "unsupported" | "unknown";
+export type PiServiceTierSlipCause = "busy" | "zdr" | "bound" | "quota" | "unsupported" | "unknown";
+export type PiServiceTierAttribution = "human" | "model" | "schedule";
 
 export interface PiServiceTierStateEvent {
 	protocol: 1;
@@ -18,7 +19,7 @@ export interface PiServiceTierStateEvent {
 	displayLabel?: string;
 	/** ADR-0009 / pi-bearings synergy: effective baseline service tier & who set current gear. */
 	baselineTier?: PiServiceTier;
-	setter?: "human" | "model";
+	attribution?: PiServiceTierAttribution;
 	strict?: boolean;
 	paused?: boolean;
 	provider?: string;
@@ -36,11 +37,13 @@ export interface PiServiceTierTurnEvent {
 	source: string;
 	provider?: string;
 	modelId?: string;
+	virtualModelId?: string;
 	sessionId?: string;
 	turnSeq?: number;
 	responseId?: string;
 	messageTimestamp?: number;
 	requestedTier: PiServiceTier;
+	attribution?: PiServiceTierAttribution;
 	servedTier?: string;
 	verification: Exclude<PiServiceTierVerification, "idle" | "armed">;
 	slipCause?: PiServiceTierSlipCause;
@@ -51,7 +54,22 @@ export interface PiServiceTierTurnEvent {
 
 export interface PiServiceTierQueryEvent {
 	protocol: 1;
-	requester: string;
+	source?: string;
+	protocols?: number[];
+	sessionId?: string;
+	/** Deprecated alias for `source`; accepted for backward compatibility. */
+	requester?: string;
+}
+
+export interface PiGearChangedEvent {
+	protocol: 1;
+	previousGear: string;
+	gear: string;
+	attribution?: "human" | "model";
+	unlockArmed?: boolean;
+	reason?: string;
+	incidentCode?: string;
+	timestamp: number;
 }
 
 export interface PiGearCachePoolShiftEvent {

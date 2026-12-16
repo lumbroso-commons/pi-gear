@@ -849,7 +849,8 @@ describe("Regression tests", () => {
 		);
 
 		expect(statuses.at(-1)).toBe("⚠︎ gear:slow · slipped→1× (pinned · /slow unlock)");
-		expect(turnEvents[0]?.slipCause).toBe("pinned");
+		expect(turnEvents[0]?.slipCause).toBe("bound");
+		expect(turnEvents[0]?.attribution).toBe("human");
 		const toast = notifications.at(-1)?.msg ?? "";
 		expect(toast).toContain("encrypted reasoning is bound to Google");
 		expect(toast).toContain("/slow unlock");
@@ -2675,7 +2676,7 @@ describe("ADR-0008 v0.6.0 detached /async spool, teaching bridge, 4 adapters, & 
 		);
 		expect(msgEndRes?.message?.errorMessage).toContain("shifted automatically to gear:normal (1×)");
 		expect(appendedEntries.at(-1)?.data).toMatchObject({ gear: "normal", strict: false });
-		expect(bus.emitted.some((e) => e.channel === "pi:service-tier:changed" && e.data.gear === "normal")).toBe(true);
+		expect(bus.emitted.some((e) => e.channel === "pi:service-tier:changed")).toBe(false);
 		expect(bus.emitted.some((e) => e.channel === "pi-gear:changed" && e.data.previousGear === "slow")).toBe(true);
 		expect(readFileSync(errorsPath, "utf8")).toContain("unsupported_service_tier_rejected");
 		expect(readGearCache(cachePath).rejectedGears?.["openai-direct:gpt-6-astra:slow:key"]).toBeDefined();
@@ -3454,9 +3455,9 @@ describe("ADR-0009 v0.7.0 autonomous agent gear-shifting (set_gear) & autoSlowWi
 			timestamp: Date.now(),
 		});
 
-		// Human shifts to slow -> slips to 1x (pinned)
+		// Human shifts to slow -> slips to 1x (pinned UI, wire slipCause: "bound")
 		await commands.get("slow")!("", ctx);
-		expect(emittedState.at(-1)).toMatchObject({ baselineTier: "flex", setter: "human" });
+		expect(emittedState.at(-1)).toMatchObject({ baselineTier: "flex", attribution: "human" });
 		handlers.get("provider_stream_event")![0](
 			{ model: "google/gemini-4-hydrogen", data: { provider: "Google", service_tier: "default" } },
 			ctx,
@@ -3609,5 +3610,158 @@ describe("ADR-0009 v0.7.0 autonomous agent gear-shifting (set_gear) & autoSlowWi
 		expect(postUnlockStep?.messages[1].reasoning_details).toBeUndefined();
 		expect(postUnlockStep?.messages[3].reasoning_details).toBeUndefined();
 		expect(postUnlockStep?.messages[5].reasoning_details).toEqual([{ type: "reasoning.encrypted", data: "aistudio-new" }]);
+	});
+
+	it("RFC-0001 Rev 6 code parity: pi-virtual routing, session-scoped peers/bearings, query filter, idle precedence, & payload-as-truth peer-yield", async () => {
+		const dir = makeTempDir();
+		const bus = makeEventBus();
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		const emittedState: Array<any> = [];
+		const emittedTurns: Array<any> = [];
+
+		piGearExtension(
+			{
+				events: {
+					on: bus.on,
+					emit(ch: string, data: any) {
+						if (ch === "pi:service-tier:state") emittedState.push(data);
+						if (ch === "pi:service-tier:turn") emittedTurns.push(data);
+						bus.emit(ch, data);
+					},
+				},
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand(name: string, opts: { handler: (args: string, ctx: any) => Promise<void> }) {
+					commands.set(name, opts.handler);
+				},
+				registerTool() {},
+				appendEntry() {},
+			} as any,
+			{
+				cachePath: join(dir, "gear-cache.json"),
+				errorsPath: join(dir, "gear-errors.jsonl"),
+				configPath: join(dir, "gear.json"),
+				jobsDir: join(dir, "gear-jobs"),
+				ledgerPath: join(dir, "gear-ledger.jsonl"),
+				settingsPath: join(dir, "settings.json"),
+				sessionsDir: join(dir, "sessions"),
+			},
+		);
+
+		const physicalModel = {
+			provider: "openai",
+			id: "gpt-6.1-sol",
+			api: "openai-responses",
+			cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+		};
+		const virtualCtx = {
+			hasUI: false,
+			cwd: dir,
+			model: { provider: "virtual", id: "auto", api: "pi-virtual" },
+			modelRegistry: {
+				getAll: () => [
+					{ provider: "virtual", id: "auto", api: "pi-virtual" },
+					physicalModel,
+				],
+				isUsingOAuth: () => false,
+			},
+			sessionManager: { getBranch: () => [], getSessionId: () => "sess-main-1" },
+		};
+
+		await handlers.get("session_start")![0]({}, virtualCtx);
+		// idle precedence: normal (standard) always emits verification: "idle"
+		expect(emittedState.at(-1)).toMatchObject({
+			requestedTier: "standard",
+			verification: "idle",
+			attribution: "human",
+		});
+
+		// Payload-as-truth peer-yield: even with zero prior peer state events, an outbound payload
+		// carrying service_tier: "priority" keeps normal gear silent (does not stamp "default").
+		const yieldedPayload = await handlers.get("before_provider_request")![0](
+			{ payload: { model: "gpt-6.1-sol", service_tier: "priority" } },
+			virtualCtx,
+		);
+		expect(yieldedPayload).toBeUndefined();
+
+		// Session-scoped query filtering + protocols check
+		const beforeQueryCount = emittedState.length;
+		bus.emit("pi:service-tier:query", { protocol: 1, source: "pi-gauge", sessionId: "other-subagent" });
+		expect(emittedState.length).toBe(beforeQueryCount);
+		bus.emit("pi:service-tier:query", { protocol: 1, source: "pi-gauge", protocols: [2] });
+		expect(emittedState.length).toBe(beforeQueryCount);
+		bus.emit("pi:service-tier:query", { protocol: 1, source: "pi-gauge", protocols: [1, 2], sessionId: "sess-main-1" });
+		expect(emittedState.length).toBe(beforeQueryCount + 1);
+
+		// Session-scoped peer state isolation: peer event for "other-subagent" does NOT pollute "sess-main-1"
+		bus.emit("pi:service-tier:state", {
+			protocol: 1,
+			source: "pi-faster",
+			sessionId: "other-subagent",
+			requestedTier: "priority",
+			verification: "unverified",
+			timestamp: Date.now(),
+		});
+		const unpollutedNormal = await handlers.get("before_provider_request")![0](
+			{
+				payload: {
+					model: "google/gemini-4-hydrogen",
+				},
+			},
+			{
+				...virtualCtx,
+				model: { provider: "openrouter", id: "google/gemini-4-hydrogen", api: "openai-completions", baseUrl: "https://openrouter.ai/api/v1" },
+			},
+		);
+		expect(unpollutedNormal).toBeDefined();
+
+		// Virtual model ("pi-virtual") routing into slow gear resolves physical gpt-6.1-sol, matches stream, & emits virtualModelId
+		await commands.get("slow")!("", virtualCtx);
+		await handlers.get("turn_start")![0]({}, virtualCtx);
+		const patchedVirtual = await handlers.get("before_provider_request")![0](
+			{ payload: { model: "gpt-6.1-sol" } },
+			virtualCtx,
+		);
+		expect(patchedVirtual).toMatchObject({ service_tier: "flex" });
+
+		handlers.get("provider_stream_event")![0](
+			{ model: "gpt-6.1-sol", data: { service_tier: "flex" } },
+			virtualCtx,
+		);
+		expect(emittedState.at(-1)).toMatchObject({
+			requestedTier: "flex",
+			verification: "engaged",
+			provider: "openai",
+			modelId: "gpt-6.1-sol",
+			attribution: "human",
+		});
+
+		await handlers.get("message_end")![0](
+			{
+				type: "message_end",
+				message: {
+					role: "assistant",
+					stopReason: "stop",
+					responseId: "resp-virt-1",
+					timestamp: 1796700011000,
+					usage: { input: 100, output: 50, cost: { input: 0.01, output: 0.01, total: 0.01, totalFromProvider: true } },
+				},
+			},
+			virtualCtx,
+		);
+		expect(emittedTurns.at(-1)).toMatchObject({
+			provider: "openai",
+			modelId: "gpt-6.1-sol",
+			virtualModelId: "auto",
+			requestedTier: "flex",
+			attribution: "human",
+			verification: "engaged",
+		});
 	});
 });

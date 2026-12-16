@@ -525,8 +525,8 @@ export async function runGearDoctor(options: {
 		if (typeof stopBearings === "function") stopBearings();
 	}
 
-	const settingsStrict = readJsonStrict(settingsPath);
-	const packagesRaw = Array.isArray(settingsStrict.value?.packages) ? settingsStrict.value!.packages : [];
+		const settingsStrict = readJsonStrict(settingsPath);
+		const packagesRaw = Array.isArray(settingsStrict.value?.packages) ? settingsStrict.value!.packages : [];
 	const pkgNames = packagesRaw
 		.map((p) => (typeof p === "string" ? p : (p as { source?: string })?.source ?? ""))
 		.filter(Boolean);

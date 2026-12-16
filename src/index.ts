@@ -135,8 +135,11 @@ import {
 	type GearStateEntry,
 	type ModelRef,
 	type PiGearCachePoolShiftEvent,
+	type PiGearChangedEvent,
 	type PiGearPrivacyObservationEvent,
 	type PiGearUnlockEvent,
+	type PiServiceTierAttribution,
+	type PiServiceTierQueryEvent,
 	type PiServiceTierSlipCause,
 	type PiServiceTierStateEvent,
 	type PiServiceTierTurnEvent,
@@ -339,16 +342,43 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	const loggedSilentDriftKeys = new Set<string>();
 	let shownDriftToast = false;
 	let shownZdrPassiveNotice = false;
-	let shownConflictNotice = false;
 	let currentModel: ModelRef = {};
 	let currentSessionId: string | undefined;
 	let inAgentTurn = false;
+	let inFlightPhysicalModel: ModelRef | undefined;
 	let currentTurnServedTier: string | undefined;
 	let currentTurnSlipCause: PiServiceTierSlipCause | undefined;
 	let currentTurnObservedProvider: string | undefined;
 	let turnHasOutboundEncryptedPin = false;
 	let turnSeq = 0;
-	const peerActiveTiers = new Map<string, PiServiceTierStateEvent>();
+	const peerActiveTiersBySession = new Map<string, Map<string, PiServiceTierStateEvent>>();
+	const shownConflictSessions = new Set<string>();
+
+	function sessionScopeKey(): string {
+		return currentSessionId ?? "main";
+	}
+
+	function getSessionPeers(): Map<string, PiServiceTierStateEvent> {
+		const key = sessionScopeKey();
+		let map = peerActiveTiersBySession.get(key);
+		if (!map) {
+			map = new Map<string, PiServiceTierStateEvent>();
+			peerActiveTiersBySession.set(key, map);
+		}
+		return map;
+	}
+
+	function mapSlipCauseToWire(cause: "busy" | "zdr" | "pinned"): PiServiceTierSlipCause {
+		return cause === "pinned" ? "bound" : cause;
+	}
+
+	function computeActiveAttribution(): PiServiceTierAttribution {
+		return autoSlowActive ? "schedule" : modelGear ? "model" : "human";
+	}
+
+	function getEffectivePhysicalModel(): ModelRef {
+		return inFlightPhysicalModel ?? currentModel;
+	}
 
 	pi.registerFlag("gear", {
 		type: "string",
@@ -370,8 +400,26 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	}
 
 	function hasActivePeerController(): boolean {
-		for (const evt of peerActiveTiers.values()) {
+		const peers = peerActiveTiersBySession.get(sessionScopeKey());
+		if (!peers) return false;
+		for (const evt of peers.values()) {
 			if (evt.requestedTier !== "standard" && !evt.paused) return true;
+		}
+		return false;
+	}
+
+	function hasPayloadPeerTier(payloadObj: Record<string, unknown>): boolean {
+		const st = payloadObj.service_tier;
+		if (typeof st === "string" && st.trim()) {
+			const lower = st.trim().toLowerCase();
+			if (lower !== "default" && lower !== "standard" && lower !== "standard_only" && lower !== "auto") {
+				return true;
+			}
+		}
+		const sp = payloadObj.speed;
+		if (typeof sp === "string" && sp.trim()) {
+			const lower = sp.trim().toLowerCase();
+			if (lower !== "standard" && lower !== "normal") return true;
 		}
 		return false;
 	}
@@ -449,26 +497,32 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		const config = readEffectiveConfig();
 		const autoCfg = resolveAutonomousConfig(config);
 		const baseline = computeEffectiveBaseline(autoCfg, humanGear);
-		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+		const effModel = getEffectivePhysicalModel();
+		const surface = resolveSurfaceId(effModel.provider, effModel.api, effModel.baseUrl);
 		const observed = overrideVerification
 			? (currentTurnServedTier ?? lastServedTier)
 			: lastServedTier;
-		const verification = overrideVerification ?? computeVerificationState(activeGear, lastServedTier, surface);
+		const requestedTier = gearToServiceTier(activeGear);
+		// RFC-0001 Rev 6 `idle` precedence: whenever requestedTier === "standard", verification MUST be "idle".
+		const verification: PiServiceTierVerification =
+			requestedTier === "standard"
+				? "idle"
+				: (overrideVerification ?? computeVerificationState(activeGear, lastServedTier, surface));
 		const payload: PiServiceTierStateEvent = {
 			protocol: 1,
 			source: "pi-gear",
-			requestedTier: gearToServiceTier(activeGear),
+			requestedTier,
 			displayLabel: activeGear,
 			baselineTier: gearToServiceTier(baseline),
-			setter: modelGear ? "model" : "human",
+			attribution: computeActiveAttribution(),
 			strict: strictMode,
 			paused: false,
-			provider: currentModel.provider,
-			modelId: currentModel.id,
+			provider: effModel.provider,
+			modelId: effModel.id,
 			...(currentSessionId ? { sessionId: currentSessionId } : {}),
 			verification,
-			...(observed ? { servedTier: observed } : {}),
-			...(verification === "slipped" ? { slipCause } : {}),
+			...(verification !== "idle" && observed ? { servedTier: observed } : {}),
+			...(verification === "slipped" ? { slipCause: mapSlipCauseToWire(slipCause) } : {}),
 			...(getExpectedMultiplier(activeGear, config) !== undefined
 				? { expectedMultiplier: getExpectedMultiplier(activeGear, config) }
 				: {}),
@@ -531,7 +585,13 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	});
 
 	const stopTierQuery = pi.events?.on(SERVICE_TIER_QUERY_EVENT, (msg) => {
-		if (!msg || typeof msg !== "object" || (msg as Record<string, unknown>).protocol !== 1) return;
+		if (!msg || typeof msg !== "object") return;
+		const q = msg as Partial<PiServiceTierQueryEvent>;
+		if (q.protocol !== 1) return;
+		if (Array.isArray(q.protocols) && !q.protocols.includes(1)) return;
+		if (q.sessionId && currentSessionId && q.sessionId !== currentSessionId) return;
+		const caller = q.source ?? q.requester;
+		if (!caller) return;
 		emitServiceTierState();
 	});
 
@@ -539,7 +599,14 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		if (!msg || typeof msg !== "object") return;
 		const evt = msg as Partial<PiServiceTierStateEvent>;
 		if (evt.protocol !== 1 || !evt.source || evt.source === "pi-gear" || !evt.requestedTier) return;
-		peerActiveTiers.set(evt.source, evt as PiServiceTierStateEvent);
+		if (evt.sessionId && currentSessionId && evt.sessionId !== currentSessionId) return;
+		const targetKey = evt.sessionId ?? sessionScopeKey();
+		let map = peerActiveTiersBySession.get(targetKey);
+		if (!map) {
+			map = new Map<string, PiServiceTierStateEvent>();
+			peerActiveTiersBySession.set(targetKey, map);
+		}
+		map.set(evt.source, evt as PiServiceTierStateEvent);
 	});
 
 	const stopBearingsTurn = pi.events?.on(BEARINGS_TURN_EVENT, (msg) => {
@@ -547,10 +614,12 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		const evt = msg as {
 			protocol?: number;
 			source?: string;
+			sessionId?: string;
 			triggerSource?: string;
 			humanIdleMs?: number | null;
 		};
 		if (evt.protocol !== 1 || evt.source !== "pi-bearings") return;
+		if (evt.sessionId && currentSessionId && evt.sessionId !== currentSessionId) return;
 		bearingsActive = true;
 		if (typeof evt.triggerSource === "string") {
 			bearingsTriggerSource = evt.triggerSource;
@@ -725,7 +794,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		shownSpilloverToast = false;
 		shownDriftToast = false;
 		shownZdrPassiveNotice = false;
-		shownConflictNotice = false;
+		shownConflictSessions.delete(sessionScopeKey());
 
 		if (sawAsyncAttempt) {
 			if (ctx.hasUI) ctx.ui.notify(ASYNC_TEACHING_BRIDGE, "info");
@@ -928,11 +997,12 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					"info",
 				);
 			}
-			// RFC-0001 §6.2: warn once if a peer controller also has a non-standard tier active
-			if (activeGear !== "normal" && !shownConflictNotice) {
-				for (const peer of peerActiveTiers.values()) {
+			// RFC-0001 §4.2: warn once per session if a peer controller also has a non-standard tier active
+			const scopeKey = sessionScopeKey();
+			if (activeGear !== "normal" && !shownConflictSessions.has(scopeKey)) {
+				for (const peer of getSessionPeers().values()) {
 					if (peer.requestedTier !== "standard" && !peer.paused) {
-						shownConflictNotice = true;
+						shownConflictSessions.add(scopeKey);
 						ctx.ui.notify(
 							`⚠︎ Controller overlap: "${peer.source}" also has "${peer.requestedTier}" active alongside pi-gear gear:${activeGear}.`,
 							"warning",
@@ -951,14 +1021,15 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		if (inAgentTurn) {
 			currentTurnServedTier = tier;
 		}
-		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+		const effModel = getEffectivePhysicalModel();
+		const surface = resolveSurfaceId(effModel.provider, effModel.api, effModel.baseUrl);
 		const policy = findSurfaceGearPolicy(surface, activeGear);
 		const outcome = classifyServedTier(activeGear, tier, policy);
 
 		if (outcome === "slipped") {
 			const cache = surface === "openrouter" ? readGearCache(cachePath) : undefined;
-			const cachedEps = currentModel.id && cache ? cache.models[currentModel.id]?.endpoints : undefined;
-			const zdrTags = currentModel.id && cache?.zdr ? (cache.zdr.tagsByModel[currentModel.id] ?? []) : undefined;
+			const cachedEps = effModel.id && cache ? cache.models[effModel.id]?.endpoints : undefined;
+			const zdrTags = effModel.id && cache?.zdr ? (cache.zdr.tagsByModel[effModel.id] ?? []) : undefined;
 			const branchHasEncrypted =
 				turnHasOutboundEncryptedPin ||
 				(unlockWatermark === undefined && !unlockPending && hasBranchEncryptedReasoning(ctx.sessionManager.getBranch()));
@@ -973,7 +1044,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 						)
 					: "busy";
 			if (inAgentTurn) {
-				currentTurnSlipCause = slipCause;
+				currentTurnSlipCause = mapSlipCauseToWire(slipCause);
 			}
 
 			// ADR-0011 Iteration 4 + Issue #1 (5VDLT6HH): if a turn AFTER unlockWatermark bound still
@@ -1281,6 +1352,10 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		stopTierQuery?.();
 		stopPeerTierState?.();
 		stopBearingsTurn?.();
+		const scopeKey = sessionScopeKey();
+		peerActiveTiersBySession.delete(scopeKey);
+		shownConflictSessions.delete(scopeKey);
+		inFlightPhysicalModel = undefined;
 		pi.events?.emit(FANCY_FOOTER_WIDGET_EVENT, {
 			protocol: FANCY_FOOTER_PROTOCOL,
 			type: "remove",
@@ -1290,6 +1365,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 	pi.on("turn_start", async () => {
 		inAgentTurn = true;
+		inFlightPhysicalModel = undefined;
 		turnsSinceHumanShift += 1;
 		turnsSinceLastModelShift += 1;
 		turnsSinceLastReminder += 1;
@@ -1309,6 +1385,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 	pi.on("agent_end", async () => {
 		inAgentTurn = false;
+		inFlightPhysicalModel = undefined;
 		currentTurnServedTier = undefined;
 		currentTurnSlipCause = undefined;
 		currentTurnObservedProvider = undefined;
@@ -1332,6 +1409,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		activeAliasedDeployment = undefined;
 		lastOrderedSwitchable = undefined;
 		inAgentTurn = false;
+		inFlightPhysicalModel = undefined;
 		currentTurnServedTier = undefined;
 		currentTurnSlipCause = undefined;
 		currentTurnObservedProvider = undefined;
@@ -1341,7 +1419,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		shownSpilloverToast = false;
 		shownDriftToast = false;
 		shownZdrPassiveNotice = false;
-		shownConflictNotice = false;
+		shownConflictSessions.delete(sessionScopeKey());
 
 		if (activeGear !== "normal") {
 			const config = readGearConfig(configPath);
@@ -1407,21 +1485,60 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		}
 		const payloadObj = event.payload as Record<string, unknown>;
 		const config = readEffectiveConfig();
-		const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
-		const yieldNormalPin = activeGear === "normal" && hasActivePeerController();
 
-		// ADR-0006 two-controller conflict detection on payload.service_tier / payload.speed
-		if (activeGear !== "normal" && !shownConflictNotice && ctx.hasUI) {
+		// RFC-0001 Rev 6 / Pi v1.10.0 pi-virtual proof: resolve routed physical model from payload.model
+		// when ctx.model.api === "pi-virtual" so capability checks and stream matching use the physical model.
+		let effModel: ModelRef = currentModel;
+		if (currentModel.api === "pi-virtual" && typeof payloadObj.model === "string" && payloadObj.model.trim()) {
+			const routedId = payloadObj.model.trim();
+			const reg = (ctx as {
+				modelRegistry?: {
+					getAll?: () => Array<{ provider?: string; id?: string; api?: string; baseUrl?: string; cost?: ModelRef["cost"] }>;
+					isUsingOAuth?: (model: unknown) => boolean;
+				};
+			}).modelRegistry;
+			const matched = reg?.getAll?.().find((m) => m.id === routedId && m.api !== "pi-virtual");
+			if (matched) {
+				const isOAuth = Boolean(
+					(typeof reg?.isUsingOAuth === "function" && reg.isUsingOAuth(matched) === true) ||
+						matched.provider === "openai-codex",
+				);
+				effModel = {
+					provider: matched.provider,
+					id: matched.id,
+					api: matched.api,
+					baseUrl: matched.baseUrl,
+					isUsingOAuth: isOAuth,
+					cost: matched.cost ?? currentModel.cost,
+				};
+			} else {
+				effModel = { ...currentModel, id: routedId, api: undefined };
+			}
+			if (inAgentTurn) {
+				inFlightPhysicalModel = effModel;
+			}
+		} else if (inAgentTurn) {
+			inFlightPhysicalModel = undefined;
+		}
+
+		const surface = resolveSurfaceId(effModel.provider, effModel.api, effModel.baseUrl);
+		// RFC-0001 §4.1 Payload-as-truth peer-yield: treat both session-scoped state events AND
+		// an already-injected non-default payload tier on this turn as immediate peer-controller evidence.
+		const yieldNormalPin = activeGear === "normal" && (hasActivePeerController() || hasPayloadPeerTier(payloadObj));
+
+		// RFC-0001 §4.2 / ADR-0006 two-controller conflict detection on payload.service_tier / payload.speed
+		const conflictScopeKey = sessionScopeKey();
+		if (activeGear !== "normal" && !shownConflictSessions.has(conflictScopeKey) && ctx.hasUI) {
 			const preSet = payloadObj.service_tier ?? payloadObj.speed;
 			if (typeof preSet === "string" && preSet) {
-				const intendedPatch = buildPayloadPatch(activeGear, currentModel.provider, currentModel.id, {
-					api: currentModel.api,
-					baseUrl: currentModel.baseUrl,
+				const intendedPatch = buildPayloadPatch(activeGear, effModel.provider, effModel.id, {
+					api: effModel.api,
+					baseUrl: effModel.baseUrl,
 					config,
 				});
 				const intended = String(intendedPatch?.service_tier ?? intendedPatch?.speed ?? "");
 				if (intended && preSet.toLowerCase() !== intended.toLowerCase()) {
-					shownConflictNotice = true;
+					shownConflictSessions.add(conflictScopeKey);
 					ctx.ui.notify(
 						`⚠︎ Another extension already set "${preSet}" on this request before pi-gear gear:${activeGear} (intended "${intended}"). Disable one tier controller to avoid conflicting shifts.`,
 						"warning",
@@ -1436,10 +1553,10 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		let targetMaxCompletionTokens: number | null | undefined;
 		lastOrderedSwitchable = undefined;
 
-		if (surface === "openrouter" && currentModel.id) {
+		if (surface === "openrouter" && effModel.id) {
 			const cache = readGearCache(cachePath);
-			const cachedEps = cache.models[currentModel.id]?.endpoints;
-			const zdrTags = cache.zdr?.tagsByModel[currentModel.id];
+			const cachedEps = cache.models[effModel.id]?.endpoints;
+			const zdrTags = cache.zdr?.tagsByModel[effModel.id];
 
 			if (cachedEps) {
 				// ADR-0011 Iteration 2 (Gleaner 5 silent-drift capture): log banned FP4 endpoints and
@@ -1448,16 +1565,17 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				for (const ep of cachedEps) {
 					const qStatus = getEndpointQuantizationStatus(ep);
 					const tag = ep.tag ?? "?";
+					const effId = effModel.id ?? currentModel.id ?? "?";
 					if (qStatus === "banned-fp4") {
-						const fp4Key = `fp4:${currentModel.id}:${tag}`;
+						const fp4Key = `fp4:${effId}:${tag}`;
 						if (!loggedSilentDriftKeys.has(fp4Key)) {
 							loggedSilentDriftKeys.add(fp4Key);
 							const fp4Code = logGearIncident(
 								{
 									kind: "fp4_endpoint_detected",
-									provider: currentModel.provider ?? "openrouter",
+									provider: effModel.provider ?? "openrouter",
 									surface,
-									modelId: currentModel.id,
+									modelId: effId,
 									requestedGear: activeGear,
 									strict: strictMode,
 									detail: `Detected banned 4-bit endpoint ${tag} (quantization=${ep.quantization ?? "fp4"}, tier=${ep.service_tier ?? "standard"}); blocked by BAN FP4.`,
@@ -1467,22 +1585,22 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 							pi.events?.emit("pi-gear:privacy-observation", {
 								protocol: 1,
 								kind: "fp4_filtered",
-								modelId: currentModel.id,
+								modelId: effId,
 								observedProvider: tag,
 								incidentCode: fp4Code,
 								timestamp: nowFn(),
 							} satisfies PiGearPrivacyObservationEvent);
 						}
 					} else if (hasDeclaredQuant && Boolean(ep.service_tier) && qStatus === "unverified") {
-						const unvKey = `unverified-q:${currentModel.id}:${tag}`;
+						const unvKey = `unverified-q:${effId}:${tag}`;
 						if (!loggedSilentDriftKeys.has(unvKey)) {
 							loggedSilentDriftKeys.add(unvKey);
 							logGearIncident(
 								{
 									kind: "unverified_quantization_tiered",
-									provider: currentModel.provider ?? "openrouter",
+									provider: effModel.provider ?? "openrouter",
 									surface,
-									modelId: currentModel.id,
+									modelId: effId,
 									requestedGear: activeGear,
 									strict: strictMode,
 									detail: `Open-weight tiered endpoint ${tag} (tier=${ep.service_tier}) reports unverified quantization while peer endpoints declare explicit precision.`,
@@ -1528,15 +1646,16 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 								ep.tag?.split("/")[0]?.toLowerCase() === switchablePref!.prefix,
 						);
 						if (anyNonFp4Flex && !chosenPrefixHasFlex) {
-							const missKey = `switchable-miss:${currentModel.id}:${switchablePref.standardTag}`;
+							const effId = effModel.id ?? currentModel.id ?? "?";
+							const missKey = `switchable-miss:${effId}:${switchablePref.standardTag}`;
 							if (!loggedSilentDriftKeys.has(missKey)) {
 								loggedSilentDriftKeys.add(missKey);
 								logGearIncident(
 									{
 										kind: "switchable_pref_missed",
-										provider: currentModel.provider ?? "openrouter",
+										provider: effModel.provider ?? "openrouter",
 										surface,
-										modelId: currentModel.id,
+										modelId: effId,
 										requestedGear: activeGear,
 										strict: false,
 										detail: `Turn-1 switchablePref selected "${switchablePref.standardTag}" (no flex) while flex-capable non-FP4 endpoints exist in cache.`,
@@ -1569,14 +1688,14 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 		const detailed = applyGearPayloadPatchDetailed(
 			payloadObj,
 			activeGear,
-			currentModel.provider,
-			currentModel.id,
+			effModel.provider,
+			effModel.id,
 			{
 				strict: strictMode,
-				api: currentModel.api,
-				baseUrl: currentModel.baseUrl,
+				api: effModel.api,
+				baseUrl: effModel.baseUrl,
 				config,
-				isUsingOAuth: currentModel.isUsingOAuth,
+				isUsingOAuth: effModel.isUsingOAuth,
 				cachePath,
 				tierEndpointTags,
 				preferTierOrderTags: justBoundWatermark || unlockWatermark !== undefined ? preferTierOrderTags : undefined,
@@ -1611,9 +1730,10 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	pi.on("before_provider_headers", (event, ctx) => {
 		syncModelContext(ctx);
 		const config = readEffectiveConfig();
-		const hdrs = buildHeaderPatch(activeGear, currentModel.provider, currentModel.id, {
-			api: currentModel.api,
-			baseUrl: currentModel.baseUrl,
+		const effModel = getEffectivePhysicalModel();
+		const hdrs = buildHeaderPatch(activeGear, effModel.provider, effModel.id, {
+			api: effModel.api,
+			baseUrl: effModel.baseUrl,
 			config,
 		});
 		if (!hdrs) return;
@@ -1642,9 +1762,10 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	});
 
 	pi.on("provider_stream_event", (event, ctx) => {
-		// RFC-0001 Rev 3: ignore sidecar modelRegistry.complete() calls for other models
+		// RFC-0001 Rev 6 Rule 2: compare against routed physical model (supports pi-virtual) and ignore sidecar calls
 		const evModel = (event as { model?: string }).model;
-		if (evModel && currentModel.id && evModel !== currentModel.id) return;
+		const expectedModelId = inFlightPhysicalModel?.id ?? currentModel.id;
+		if (evModel && expectedModelId && evModel !== expectedModelId) return;
 
 		checkModelVersionDrift(event.data, ctx);
 		// ADR-0005 Carbon Catch C: passive chunk.provider observation
@@ -1707,13 +1828,16 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 		const turnTier = inAgentTurn ? currentTurnServedTier : undefined;
 		const turnSlipCause = inAgentTurn ? currentTurnSlipCause : undefined;
+		const turnPhysicalModel = inAgentTurn ? inFlightPhysicalModel : undefined;
+		const effModel = turnPhysicalModel ?? currentModel;
 		inAgentTurn = false;
+		inFlightPhysicalModel = undefined;
 		currentTurnServedTier = undefined;
 		currentTurnSlipCause = undefined;
 
 		if (assistantMsg.stopReason === "error" && assistantMsg.errorMessage) {
 			if (activeGear === "normal") return undefined;
-			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+			const surface = resolveSurfaceId(effModel.provider, effModel.api, effModel.baseUrl);
 			if (isUnsupportedServiceTierError(assistantMsg.errorMessage)) {
 				const failedGear = activeGear;
 				recordRejectedGear(cachePath, {
@@ -1751,18 +1875,6 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				persistGearState();
 				updateUi(ctx);
 				emitServiceTierState("idle");
-				pi.events?.emit("pi:service-tier:changed", {
-					protocol: 1,
-					source: "pi-gear",
-					previousGear: failedGear,
-					gear: "normal",
-					requestedTier: "standard",
-					provider: currentModel.provider,
-					modelId: currentModel.id,
-					reason: "unsupported_service_tier_rejected",
-					incidentCode: code,
-					timestamp: Date.now(),
-				});
 				pi.events?.emit("pi-gear:changed", {
 					protocol: 1,
 					previousGear: failedGear,
@@ -1770,7 +1882,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					reason: "unsupported_service_tier_rejected",
 					incidentCode: code,
 					timestamp: Date.now(),
-				});
+				} satisfies PiGearChangedEvent);
 				const friendly = `⚠︎ gear:${failedGear} rejected by ${currentModel.provider ?? "?"}/${currentModel.id ?? "?"} (unsupported service_tier) — shifted automatically to gear:normal (1×). Resend your message to continue. Incident ${code} logged — run /gear report ${code} --open to report this drift.`;
 				if (ctx.hasUI) ctx.ui.notify(friendly, "warning");
 				else console.log(friendly);
@@ -1837,12 +1949,12 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			};
 		}
 
-		// Emit RFC-0001 Rev 3 per-turn verification telemetry for completed assistant turns
+		// Emit RFC-0001 Rev 6 per-turn verification telemetry for completed assistant turns
 		if (assistantMsg.stopReason !== "aborted") {
 			turnSeq += 1;
 			const config = readEffectiveConfig();
 			const autoCfg = resolveAutonomousConfig(config);
-			const surface = resolveSurfaceId(currentModel.provider, currentModel.api, currentModel.baseUrl);
+			const surface = resolveSurfaceId(effModel.provider, effModel.api, effModel.baseUrl);
 			const rawVerification = computeVerificationState(activeGear, turnTier, surface);
 			const verification: Exclude<PiServiceTierVerification, "idle" | "armed"> =
 				rawVerification === "engaged" || rawVerification === "slipped" ? rawVerification : "unverified";
@@ -1867,19 +1979,19 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				billedMultiplier >= 0.95 &&
 				billedMultiplier <= 1.05
 			) {
-				const slipKey = `silent-bill-slip:${surface ?? currentModel.provider ?? "?"}:${currentModel.id ?? "?"}:${activeGear}`;
+				const slipKey = `silent-bill-slip:${surface ?? effModel.provider ?? "?"}:${effModel.id ?? "?"}:${activeGear}`;
 				if (!loggedSilentDriftKeys.has(slipKey)) {
 					loggedSilentDriftKeys.add(slipKey);
 					logGearIncident(
 						{
 							kind: "silent_billing_slip",
-							provider: currentModel.provider ?? "?",
+							provider: effModel.provider ?? "?",
 							surface,
-							modelId: currentModel.id ?? "?",
+							modelId: effModel.id ?? "?",
 							requestedGear: activeGear,
 							...(turnTier ? { servedTier: turnTier } : {}),
 							strict: false,
-							detail: `Non-strict gear:slow billed at ${billedMultiplier.toFixed(3)}× sticker (servedTier=${turnTier ?? "unverified"}, slipCause=${turnSlipCause ?? slipCause}).`,
+							detail: `Non-strict gear:slow billed at ${billedMultiplier.toFixed(3)}× sticker (servedTier=${turnTier ?? "unverified"}, slipCause=${turnSlipCause ?? mapSlipCauseToWire(slipCause)}).`,
 							...(lastSafeResponseHeaders ? { safeResponseHeaders: lastSafeResponseHeaders } : {}),
 						},
 						errorsPath,
@@ -1926,16 +2038,20 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			const turnEvent: PiServiceTierTurnEvent = {
 				protocol: 1,
 				source: "pi-gear",
-				provider: currentModel.provider,
-				modelId: currentModel.id,
+				provider: effModel.provider,
+				modelId: effModel.id,
+				...(turnPhysicalModel && currentModel.api === "pi-virtual" && currentModel.id
+					? { virtualModelId: currentModel.id }
+					: {}),
 				...(currentSessionId ? { sessionId: currentSessionId } : {}),
 				turnSeq,
 				...(assistantMsg.responseId ? { responseId: assistantMsg.responseId } : {}),
 				...(typeof assistantMsg.timestamp === "number" ? { messageTimestamp: assistantMsg.timestamp } : {}),
 				requestedTier: gearToServiceTier(activeGear),
+				attribution: computeActiveAttribution(),
 				...(turnTier ? { servedTier: turnTier } : {}),
 				verification,
-				...(verification === "slipped" ? { slipCause: turnSlipCause ?? slipCause } : {}),
+				...(verification === "slipped" ? { slipCause: turnSlipCause ?? mapSlipCauseToWire(slipCause) } : {}),
 				...(billedMultiplier !== undefined ? { billedMultiplier } : {}),
 				...(expectedMultiplier !== undefined ? { expectedMultiplier } : {}),
 				timestamp: Date.now(),
@@ -2112,7 +2228,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					cachePath,
 					errorsPath,
 					liveRefresh: Boolean(parsed.doctorLive),
-					peerActiveTiers,
+					peerActiveTiers: getSessionPeers(),
 					bearingsActive,
 					piEvents: pi.events,
 					nowMs: nowFn(),
@@ -2661,19 +2777,6 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			persistGearState();
 			updateUi(ctx);
 			emitServiceTierState();
-			pi.events?.emit("pi:service-tier:changed", {
-				protocol: 1,
-				source: "pi-gear",
-				previousGear: prevGear,
-				gear: parsedTarget,
-				requestedTier: gearToServiceTier(parsedTarget),
-				provider: currentModel.provider,
-				modelId: currentModel.id,
-				attribution: "model",
-				...(wantUnlock ? { unlockArmed: true } : {}),
-				reason: (params.reason ?? "").trim(),
-				timestamp: nowFn(),
-			});
 			pi.events?.emit("pi-gear:changed", {
 				protocol: 1,
 				previousGear: prevGear,
@@ -2682,7 +2785,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				...(wantUnlock ? { unlockArmed: true } : {}),
 				reason: (params.reason ?? "").trim(),
 				timestamp: nowFn(),
-			});
+			} satisfies PiGearChangedEvent);
 
 			const unlockMsg = wantUnlock
 				? " Unlock armed: pre-unlock outbound encrypted reasoning will be omitted on the next turn (saved session history intact; expect a 1-turn cache rebuild)."
@@ -2834,7 +2937,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				cachePath,
 				errorsPath,
 				liveRefresh: Boolean(params.liveRefresh),
-				peerActiveTiers,
+				peerActiveTiers: getSessionPeers(),
 				bearingsActive,
 				piEvents: pi.events,
 				nowMs: nowFn(),
