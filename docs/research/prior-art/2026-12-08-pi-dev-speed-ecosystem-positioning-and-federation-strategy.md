@@ -206,13 +206,13 @@ Dividing the `pi.dev` landscape cleanly along its natural joints (*diaeresis*):
   CATEGORY 1                               CATEGORY 2                               CATEGORY 3
   Request-Tier Controllers                 Empirical Observers & Routers            Provider Compat Shims
   ────────────────────────                 ─────────────────────────────            ─────────────────────
-  1A. Fast-Only Toggles                    2A. Pure Speedometers (ALLIES)           • pi-openai-codex-compat (7.9K/mo)
+  1A. Fast-Only Toggles                    2A. Pure Speedometers (COMPANIONS)       • pi-openai-codex-compat (7.9K/mo)
       • pi-faster (1.1K/mo)                    • pi-token-speed (32.5K/mo)          • @zgltyq/pi-provider-kimi-code
       • pi-fast-lane (319/mo)                  • pi-gauge (championswimmer)         • pi-wallaby-provider
       • pi-llm-speed (361/mo)
-      • pi-openai-codex-fast (3.6K/mo)     2B. Model-Swapping Failover (ANTIPODE)
+      • pi-openai-codex-fast (3.6K/mo)     2B. Model-Switching Failover Routers
   1B. Flex-Only Toggle                         • pi-model-speed (1.1K/mo,
-      • pi-flex-processing (2.8K/mo)             unpublished Dec 8 — swaps models!)
+      • pi-flex-processing (2.8K/mo)             unpublished Dec 8 — model failover)
   1C. Partial Multi-Tier Controllers
       • @richardgill/pi-speed (993/mo)
       • pi-service-tier (940/mo)
@@ -292,50 +292,10 @@ interface PiGearTurnVerifiedEvent {
 
 ---
 
-## 6. Maintainer-by-Maintainer Outreach & Federation Strategy
+## 6. Ecosystem Interoperability & Next Steps
 
-**Guiding Ethos**: Zero ego, generous prior-art attribution in `pi-gear`'s `README.md`, **lead with a genuinely helpful technical gift** (verified wire findings from our Model Council / Pi SDK audit) before ever asking for an integration or cross-link.
-
-| Priority | Maintainer & Package | Relationship | Concrete Gift to Lead With | Collegial Federation Ask / Next Step |
-|---|---|---|---|---|
-| **P1 (Ally)** | **Gabriel Sanhueza (`gsanhueza`)** — `pi-token-speed` (`32.5K/mo`) | Pure speedometer ally | Praise the clean `TokenSpeedEngine` + `providerOverrides` + stall-compensated sliding window; note `pi-gear` README recommends `pi-token-speed` as its companion speedometer. | Open a lightweight GitHub Discussion/Issue proposing optional zero-dep listener on `pi-gear:state` / `pi:service-tier` so `/slow` economy turns don't show alarming red "Slow" thresholds and users can tag/compare TTFT & TPS per gear. |
-| **P1 (Cousin + Ecosystem Hub)** | **Matthias Vallentin (`mavam`)** — `pi-service-tier` (`940/mo`), `pi-fancy-footer`, `pi-agents` | Closest multi-provider cousin + protocol author | Gift 3 verified wire catches from `pi-service-tier/domain.ts`: (1) Anthropic `service_tier: "auto"` vs. interactive `speed: "fast"`, (2) Vertex `X-Vertex-AI-LLM-Request-Type: shared` + Gemini 4 `flex` exclusion, (3) `openai-codex` / OpenAI Direct `gpt-6.2` sync `flex` status. | Confirm `pi-fancy-footer` (`protocol: 1`) and `pi-agents:hooks:discover` (`protocol: 1`) integration specs so `pi-gear` supports both out of the box; explore whether `pi-service-tier` and `pi-gear` can share a vendor-neutral `pi:service-tier` event schema. |
-| **P1 (Cousin + Cockpit Triad)** | **Arnav Gupta (`championswimmer`)** — `pi-faster` (`1.1K/mo`), `pi-gauge`, `pi-cache-graph` | Fast-mode cousin + telemetry ally | Thank him for setting the gold standard on `pi.dev` card presentation (`pi.image` banner) and declarative `fast-config.json`; share our Vertex PayGo dual-header nuance (PT vs. PayGo-only accounts). | Propose zero-dep `pi-gear:state` event interop with **`pi-gauge`** (tag TTFT/TPS by gear) and **`pi-cache-graph`** (mark gear-shift cache-pool transitions on the cache timeline); cross-credit `pi-faster` in `pi-gear`'s `README.md`. |
-| **P2 (Runtime Partner)** | **Kaan Ozdokmeci (`kaanozdokmeci`)** — `pi-openai-codex-compat` (`7.9K/mo`), `pi-openai-codex-fast` (`3.6K/mo`) | Deep Codex/OpenAI runtime partner | Compliment the extraordinary Codex `0.149.1` wire fidelity (`x-codex-routing-hint` propagation, raw WS/SSE `provider_stream_event` forwarding, `FooterComponent` status passthrough, and `gpt-6.2` 3×/6× ultrafast pricing). Share that we fixed `pi-gear`'s `resolveSurfaceId` so it never interferes with `pi-openai-codex-fast`. | Confirm a shared convention for `before_provider_request` `service_tier` ownership (e.g., if `speed` in `/codex-settings` is `"standard"`, `pi-gear` drives `service_tier`; document clean composition in both READMEs). |
-| **P2 (Cousin)** | **Richard Gill (`richardgill`)** — `@richardgill/pi-speed` (`993/mo`) | Multi-tier cousin | Praise his `servedOtherTier()` stream check and host-based step-down (`unavailable`); gift 3 wire catches (`gpt-6.2` OpenAI Direct `flex` removal, `claude-opus-5` beta header + `claude-mythos-5-2`, and `gpt-6.2` 3× ultrafast promo pricing through Feb 28, 2027). | Acknowledge `@richardgill/pi-speed` in `pi-gear`'s `README.md` prior art; exchange notes on `provider_stream_event` served-tier verification across providers. |
-| **P3 (Cousin)** | **`doccker` / `sprinng`** — `pi-fast-lane` (`319/mo`) | Fast-mode cousin | Credit his `AnthropicFastCostTracker` (`usage.speed` stream verification) as standout prior art; share a friendly heads-up that `claude-opus-4-8` fast mode is retired and `opus-5-5` / `fable-5-2` / `mythos-5-2` no longer need the beta header. | Prior-art acknowledgment in `README.md`. |
-| **P3 (Cousin)** | **`WangTingYeYe` (`jiadun.wt`)** — `pi-llm-speed` (`361/mo`) | Codex toggle cousin | Credit his clean zero-network `${CODEX_HOME}/models_cache.json` capability reader and `ctx.isProjectTrusted()` project-scope gating; gently note `package.json` currently publishes as `UNLICENSED` on npm. | Prior-art acknowledgment in `README.md`. |
-| **P3 (Flex Pioneer)** | **Laxman Patel (`laxman-patel`)** — `pi-flex-processing` (`2.8K/mo`) | Economy-tier pioneer | Credit `pi-flex-processing` as the first Pi extension to bring 50%-off `flex` mode to Pi chat UI; offer an updated OpenAI `gpt-6.1`/`o3` vs. `gpt-6.2` eligibility note if he wants to refresh `SUPPORTED_FLEX_MODELS` (or link users needing multi-provider/OpenRouter `flex` to `pi-gear`). | Prior-art acknowledgment in `README.md`; optional friendly PR/issue with updated model table. |
-| **P3 (Provider Shims)** | **Wallaby (`Dawncoral`)** (`pi-wallaby-provider`) & **Leechael (`ZGltYQ`)** (`@zgltyq/pi-provider-kimi-code`) | Custom Kimi providers | Confirm `pi-gear` composes as a 100% clean no-op with their providers today. | Ask whether `kimi-k3.1-pro` ↔ `kimi-k3.1-pro-highspeed` (Wallaby) and `kimi-for-coding` ↔ `kimi-for-coding-highspeed` (Kimi Code) serve identical model weights — if attested, offer to add first-class `/fast` bridging via `pi-gear`'s verified same-checkpoint table (`ADR-0004 Option B`). |
-| **Observe Only** | **Qinghuan Xia (`xuqianhui` / `xiaquwan1001`)** — `pi-model-speed` *(unpublished Dec 8)* | Philosophical foil | No unsolicited outreach while package is unpublished and `pi-extras` archived; cite respectfully in `pi-gear` design docs if contrasting *model failover* vs. *same-model gear shifting*. | Monitor `xiaquwan1001/pi-plugins` if a successor publishes. |
+The interoperability proposals from §5 evolved into [`docs/rfcs/0001-pi-service-tier-event-protocol.md`](../../rfcs/0001-pi-service-tier-event-protocol.md) (`RFC-0001`, `pi:service-tier` `protocol: 1`) and [`docs/adr/0006-ecosystem-interoperability-dual-channel-event-protocol-and-gallery-positioning.md`](../../adr/0006-ecosystem-interoperability-dual-channel-event-protocol-and-gallery-positioning.md), implemented with zero runtime dependencies in `pi-gear`.
 
 ---
 
-## 7. `pi.dev/packages` Card Anatomy & Positioning Inputs for Mint 5
-
-Direct inspection of `docs/research/prior-art/2026-12-08-pi-dev-package-cards.png` and live `pi.dev/packages/*` pages establishes exact physical constraints for `pi-gear`'s gallery card:
-
-1. **Card Description Budget (`package.json` `"description"`)**:
-   - `pi.dev` renders roughly **3 lines (~140–150 chars)** before ellipsizing (`pi-model-speed` clips at char ~148: `"...route a virtual..."`; `pi-faster` fits comfortably on 2 lines at **103 chars**).
-   - **Sweet spot**: **110–138 characters** — never clipped, scans in 2 seconds next to `pi-faster` and `pi-service-tier`.
-   - **Current `pi-gear` description (`package.json`)**: `145 chars` (*"Universal four-gear inference control (async, slow/flex -50%, normal, fast/priority) and engine-order telegraph verification for the Pi coding-agent harness."* — right on the clipping edge, and breaks Mint 5's Strike №147 rule against promising `-50%` as universal or leaking `flex` before engagement!).
-2. **Card Image (`package.json` `"pi.image"`)**:
-   - Confirmed from `pi-faster` and `pi-checklist`: `pi.dev/packages` pulls the card thumbnail directly from `"pi": { "image": "https://raw.githubusercontent.com/jlumbroso/pi-gear/main/assets/banner.png" }` (1200×630 dark banner — currently in progress with Pinion 4!). Without `pi.image`, `pi.dev` shows a generic empty grid box (as seen on `pi-model-speed`).
-3. **What Makes a Scroller Stop on `pi-gear` vs. Every Other Card**:
-   - Every sibling card says either *"toggle `/fast`"* (`pi-faster`, `pi-fast-lane`, `pi-llm-speed`) or *"service-tier controls"* (`pi-service-tier`, `@richardgill/pi-speed`).
-   - Only `pi-gear` can truthfully claim in one crisp breath:
-     - **Four gears, both directions**: economy (`slow`/`async`) **and** speed (`fast`/`ultrafast`) — same model, never swapped.
-     - **15 surfaces + OpenRouter** (no other card mentions OpenRouter).
-     - **Verified served tier** (engine-order telegraph: requested vs. served + receipt) + **no-FP4 / privacy-clean** routing.
-
----
-
-## 8. Generative Doubts Surfaced (Second Directive)
-
-1. **Should `pi-gear`'s gallery card even mention the word "diaeresis"?** *Doubt*: "Diaeresis" is deeply clarifying inside `README.md` and ADRs, where readers have 30 seconds to appreciate the Platonic/orthographic metaphor. On a 125-char `pi.dev/packages` card, an unfamiliar Greek word could cost scannability — better to let the card speak plain concrete craft (*same model, 4 gears, 15 surfaces + OpenRouter, verified served tier, no-FP4 / no-training*) and let `README.md` unpack *Diaeresis* in section 2! (Routing directly to Mint 5 for strike!)
-2. **Should `pi-gear` also add `service-tier`, `flex`, `slow`, `speed`, `openrouter`, `zdr` to `package.json` `"keywords"`?** *Evidence*: Jérémie found the prior art via `https://pi.dev/packages?name=speed`. `pi-gear`'s current `package.json` keywords do **not** include `"speed"` or `"slow"`! Adding `"speed"`, `"slow"`, `"priority"`, `"zdr"` (alongside existing `"pi-package"`, `"service-tier"`, `"flex"`, `"fast-mode"`, `"openrouter"`) ensures `pi-gear` surfaces on *both* `name=speed` and `name=flex` searches on `pi.dev/packages`! (Flagging for Pinion 4 / Graphite 4!)
-3. **Shared `pi:service-tier` event channel vs. `pi-gear:*`?** *Doubt*: Emitting `pi-gear:state` works immediately, but if `mavam` (`pi-service-tier`), `championswimmer` (`pi-faster`/`pi-gauge`), and `gsanhueza` (`pi-token-speed`) are open to a shared vendor-neutral `pi:service-tier:state` (`protocol: 1`) channel, the whole Pi ecosystem gets one universal gearbox↔speedometer bus. Worth offering both (`pi-gear:state` now, co-authoring `pi:service-tier` with `mavam` + `gsanhueza` if they're game).
-
----
-
-*Verified against primary sources on 2026-12-08 using `scripts/ephemeral/2026-12-08-inspect-pi-packages.py`.*
+*Verified against primary sources on 2026-12-08 using `scripts/ephemeral/2026-12-08-inspect-pi-packages.py` (public edition scrubbed of internal strategy notes on 2026-12-16).*
