@@ -1346,10 +1346,15 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	});
 
 	pi.on("session_compact", async () => {
-		// Compaction replaces encrypted message history with a plain summary
+		// Compaction replaces encrypted message history with a plain summary; persist cleared
+		// watermark immediately so /reload or --resume never resurrects a stale pre-compaction index.
+		const hadUnlockState = unlockPending || unlockWatermark !== undefined;
 		unlockPending = false;
 		unlockWatermark = undefined;
 		autoUnlockRearmCount = 0;
+		if (hadUnlockState) {
+			persistGearState();
+		}
 	});
 
 	pi.on("session_shutdown", async () => {
@@ -1673,6 +1678,17 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 					}
 				}
 			}
+		}
+
+		// Guard against stale/out-of-bounds watermark after compaction, /tree rewind, or context shrink:
+		// an array index strictly greater than messages.length would strip 100% of current live turns!
+		if (
+			unlockWatermark !== undefined &&
+			Array.isArray(payloadObj.messages) &&
+			unlockWatermark > payloadObj.messages.length
+		) {
+			unlockWatermark = undefined;
+			persistGearState();
 		}
 
 		// Resolve watermark on the first outbound turn after /gear unlock (Fathom fix: bind exact message

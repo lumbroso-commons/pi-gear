@@ -720,6 +720,14 @@ export function extractBranchGearState(branchEntries: ReadonlyArray<unknown>): G
 	for (const raw of branchEntries) {
 		if (!raw || typeof raw !== "object") continue;
 		const entry = raw as Record<string, unknown>;
+		if (entry.type === "compaction" || entry.type === "branch_summary") {
+			// Compaction / branch summary replaces encrypted message history and resets message array indices
+			if (restored) {
+				restored.unlockPending = false;
+				restored.unlockWatermark = undefined;
+			}
+			continue;
+		}
 		if (entry.type === "custom" && entry.customType === CUSTOM_ENTRY_TYPE) {
 			const data = entry.data as Partial<GearStateEntry> | undefined;
 			if (data?.gear && VALID_GEARS.has(data.gear)) {

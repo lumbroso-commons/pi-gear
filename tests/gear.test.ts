@@ -21,6 +21,7 @@ import piGearExtension, {
 	classifyServedTier,
 	estimateCacheRebuildCostUsd,
 	evaluateRuleEligibility,
+	extractBranchGearState,
 	extractModelVersion,
 	extractServedTier,
 	extractStreamProvider,
@@ -3800,5 +3801,100 @@ describe("ADR-0009 v0.7.0 autonomous agent gear-shifting (set_gear) & autoSlowWi
 			attribution: "human",
 			verification: "engaged",
 		});
+	});
+
+	it("Regression (Graphite 4 consulate compaction bug): clears stale unlockWatermark across compaction, persists on session_compact, and clamps out-of-bounds watermarks", async () => {
+		// 1. extractBranchGearState MUST clear pre-compaction unlockWatermark/unlockPending on compaction or branch_summary
+		const restored = extractBranchGearState([
+			{ type: "custom", customType: "pi-gear.state", data: { gear: "slow", unlockPending: true, unlockWatermark: 693 } },
+			{ type: "compaction", summary: "Compacted history", firstKeptEntryId: "m1", tokensBefore: 500_000 },
+		]);
+		expect(restored).toBeDefined();
+		expect(restored?.gear).toBe("slow");
+		expect(restored?.unlockWatermark).toBeUndefined();
+		expect(restored?.unlockPending).toBe(false);
+
+		// A fresh unlock armed AFTER compaction IS preserved
+		const postCompact = extractBranchGearState([
+			{ type: "custom", customType: "pi-gear.state", data: { gear: "slow", unlockWatermark: 693 } },
+			{ type: "compaction", summary: "Compacted history", firstKeptEntryId: "m1", tokensBefore: 500_000 },
+			{ type: "custom", customType: "pi-gear.state", data: { gear: "slow", unlockWatermark: 4 } },
+		]);
+		expect(postCompact?.unlockWatermark).toBe(4);
+
+		// 2. session_compact persists cleared watermark to branch AND runtime before_provider_request
+		// drops stale out-of-bounds watermark (> messages.length) before stripping live reasoning_details!
+		const dir = makeTempDir();
+		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
+		const appendedEntries: Array<any> = [];
+		const branch: Array<any> = [
+			{ type: "custom", customType: "pi-gear.state", data: { gear: "slow", unlockWatermark: 693 } },
+		];
+
+		piGearExtension(
+			{
+				registerFlag() {},
+				getFlag: () => undefined,
+				on(name: string, fn: (event: any, ctx: any) => any) {
+					const arr = handlers.get(name) ?? [];
+					arr.push(fn);
+					handlers.set(name, arr);
+				},
+				registerCommand() {},
+				registerTool() {},
+				appendEntry(customType: string, data: any) {
+					appendedEntries.push({ type: "custom", customType, data });
+				},
+			} as any,
+			{
+				cachePath: join(dir, "gear-cache.json"),
+				errorsPath: join(dir, "gear-errors.jsonl"),
+				configPath: join(dir, "gear.json"),
+				jobsDir: join(dir, "gear-jobs"),
+				ledgerPath: join(dir, "gear-ledger.jsonl"),
+				settingsPath: join(dir, "settings.json"),
+				sessionsDir: join(dir, "sessions"),
+			},
+		);
+
+		const ctx = {
+			hasUI: false,
+			cwd: dir,
+			model: {
+				provider: "openrouter",
+				id: "google/gemini-4-carbon",
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+			},
+			sessionManager: { getBranch: () => branch, getSessionId: () => "sess-consulate-1" },
+		};
+
+		// Restore pre-compaction state with watermark=693, then simulate a shrunk 3-message payload (e.g. /tree rewind or resume)
+		await handlers.get("session_start")![0]({}, ctx);
+		const liveBlob = [{ type: "reasoning.encrypted", data: "live-window5-thought-sig" }];
+		const res = await handlers.get("before_provider_request")![0](
+			{
+				payload: {
+					model: "google/gemini-4-carbon",
+					messages: [
+						{ role: "user", content: "turn 1" },
+						{ role: "assistant", tool_calls: [], reasoning_details: liveBlob },
+						{ role: "tool", tool_call_id: "t1", content: "ok" },
+					],
+				},
+			},
+			ctx,
+		);
+		// Out-of-bounds watermark=693 MUST be cleared instead of stripping live message index 1!
+		expect(res?.messages?.[1]?.reasoning_details).toEqual(liveBlob);
+		expect(appendedEntries.at(-1)?.data?.unlockWatermark).toBeUndefined();
+
+		// Now verify session_compact persists cleared watermark when unlockWatermark was active
+		branch.push({ type: "custom", customType: "pi-gear.state", data: { gear: "slow", unlockWatermark: 10 } });
+		await handlers.get("session_start")![0]({}, ctx);
+		appendedEntries.length = 0;
+		await handlers.get("session_compact")![0]({}, ctx);
+		expect(appendedEntries.at(-1)?.data).toMatchObject({ gear: "slow", unlockPending: false });
+		expect(appendedEntries.at(-1)?.data?.unlockWatermark).toBeUndefined();
 	});
 });
