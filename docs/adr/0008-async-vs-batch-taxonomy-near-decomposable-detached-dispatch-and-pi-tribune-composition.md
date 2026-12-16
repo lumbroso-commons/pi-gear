@@ -104,7 +104,9 @@ Options:
 **ANS:** (by Jérémie Lumbroso)
 Yes, Option A. This is the right decoupling to make: There are definitely many ways in which we would want to automatically post-process the result of a batch job; but that post-processing belongs to other extensions, agents and workflows. From the perspective of `pi-gear` our job is to abstract the wire/LLM-provider part of the extension.
 
-I think this is the exact right barrier of abstraction, and I would say that right interface to enable composition is to have events triggered such that later decoupled plugins, etc., can pick up where we leave off.
+I think this is the exact right barrier of abstraction, and I would say that right interface to enable composition is to have events triggered such that later decoupled plugins, etc., can pick up where we leave off. The naming authority remarked the following:
+
+> **The real catch — your ANS 2 and the hardened contract are in quiet tension:** you ruled "the right interface… is to have events triggered such that later decoupled plugins can pick up where we leave off" — but Iteration 2's spool invariant №2 (Shipwright/Plenum) is pull-only: "the ticket survives; the callback never does." Implementers reading both inherit a contradiction. The reconciliation exists and should be written into the COD before v0.6.0: a local, in-process `pi-gear:batch:completed` broadcast emitted at the moment completion is observed (at a status-check or session-start poll) — the provider boundary stays pull-only exactly as invariant 2 demands, while composing plugins get their event the instant the spool learns the truth. One sentence in the contract saves a design fight in the diff.
 
 In practice, I don't yet know who will be the biggest user of `async`, humans or models. I've noticed that with Perplexity MCP being the only connected tool, that Graphite 4 and Pinion 4 rely a lot on the Perplexity tool (and the agents behind the scenes) to summarize web pages. It seems like the `async` mode is potentially a similar tool (in researching topics without affecting the calling agents' context), but over all the available models and with cost efficiency.
 
