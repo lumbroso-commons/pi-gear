@@ -194,7 +194,7 @@ describe("ADR-0013 /gear doctor & gear_doctor tool", () => {
 		expect(report.checks[5]!.status).toBe("warn"); // active collision with pi-faster while activeGear === "slow"
 		expect(report.checks[5]!.summary).toContain("pi-faster");
 		const rendered = formatGearDoctorReport(report);
-		expect(rendered).toContain("pi-gear doctor v0.9.0");
+		expect(rendered).toContain("PI-GEAR DOCTOR v0.9.0");
 	});
 
 	it("exposes /gear doctor --fix confirmation flow and gear_doctor tool respecting disableModelDoctorFix", async () => {

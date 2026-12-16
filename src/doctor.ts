@@ -1,9 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { resolveAutonomousConfig } from "./autonomous.ts";
 import { readGearCache } from "./cache.ts";
-import { describeOpenRouterTiers, findSwitchableProviderPreference, getEndpointQuantizationStatus } from "./openrouter.ts";
+import {
+	describeOpenRouterTiers,
+	findSwitchableProviderPreference,
+	getEndpointQuantizationStatus,
+	inferVendorZdrToggleLabel,
+	isBannedQuantizationEndpoint,
+} from "./openrouter.ts";
 import { hasBranchEncryptedReasoning } from "./payload.ts";
 import { readGearIncidents } from "./report.ts";
 import {
@@ -373,11 +380,25 @@ export async function runGearDoctor(options: {
 		if (res.support === "supported") supportedGears.push(g);
 	}
 	const authLabel = options.currentModel.isUsingOAuth ? "Subscription OAuth" : "API key / metered";
-	const modelDetails: string[] = [
-		`Model: ${options.currentModel.provider ?? "?"}/${options.currentModel.id ?? "?"} (surface: ${surface ?? "generic"}, auth: ${authLabel})`,
-		`Supported gears on this route: ${supportedGears.length > 0 ? supportedGears.join(", ") : "normal"}`,
-	];
+	const modelDetails: string[] = [];
 	let modelStatus: DoctorCheckStatus = "pass";
+	if (surface === "openrouter" && options.currentModel.id) {
+		const cache = readGearCache(cachePath);
+		const eps = cache.models[options.currentModel.id]?.endpoints ?? [];
+		const openRouterSupported: GearMode[] = ["async", "normal"];
+		if (eps.some((ep) => !isBannedQuantizationEndpoint(ep) && ep.service_tier?.toLowerCase() === "flex")) {
+			openRouterSupported.push("slow");
+		}
+		if (eps.some((ep) => !isBannedQuantizationEndpoint(ep) && ep.service_tier?.toLowerCase() === "priority")) {
+			openRouterSupported.push("fast");
+		}
+		if (eps.some((ep) => !isBannedQuantizationEndpoint(ep) && ep.service_tier?.toLowerCase() === "ultrafast")) {
+			openRouterSupported.push("ultrafast");
+		}
+		modelDetails.push(`Supported gears on this route: ${openRouterSupported.join(", ")}`);
+	} else {
+		modelDetails.push(`Supported gears on this route: ${supportedGears.length > 0 ? supportedGears.join(", ") : "normal"}`);
+	}
 	if (!supportedGears.includes("slow")) {
 		const slowAssessment = assessStaticGearCapability("slow", options.currentModel.provider, options.currentModel.id, {
 			api: options.currentModel.api,
@@ -387,7 +408,9 @@ export async function runGearDoctor(options: {
 			cachePath,
 			nowMs,
 		});
-		modelDetails.push(`/slow status: ${slowAssessment.support} (${slowAssessment.reason})`);
+		if (surface !== "openrouter") {
+			modelDetails.push(`/slow status: ${slowAssessment.support} (${slowAssessment.reason})`);
+		}
 		const altHint = formatSameModelAlternateRouteHint(options.currentModel.id, surface, "slow", nowMs);
 		if (altHint) modelDetails.push(altHint);
 		if (options.currentModel.isUsingOAuth) modelStatus = "info";
@@ -403,21 +426,61 @@ export async function runGearDoctor(options: {
 	// 3. OpenRouter Privacy, BAN FP4, & Switchable Domain
 	let check3: DoctorCheckResult;
 	if (surface === "openrouter" && options.currentModel.id) {
-		const tierDesc = await describeOpenRouterTiers(options.currentModel.id, Boolean(options.liveRefresh), cachePath);
+		await describeOpenRouterTiers(options.currentModel.id, Boolean(options.liveRefresh), cachePath);
 		const cache = readGearCache(cachePath);
-		const eps = cache.models[options.currentModel.id]?.endpoints ?? [];
+		const modelCache = cache.models[options.currentModel.id];
+		const eps = modelCache?.endpoints ?? [];
 		const zdrTags = cache.zdr?.tagsByModel[options.currentModel.id];
+		const zdrSet = zdrTags ? new Set(zdrTags) : undefined;
 		const bannedCount = eps.filter((ep) => getEndpointQuantizationStatus(ep) === "banned-fp4").length;
 		const switchPref = findSwitchableProviderPreference(eps, zdrTags, options.config.zdrRequired);
 		const branchHasPin =
 			options.branchEntries && options.unlockWatermark === undefined && !options.unlockPending
 				? hasBranchEncryptedReasoning(options.branchEntries)
 				: false;
+		const fmtRate = (perTok: string | undefined): string => {
+			const v = Number(perTok);
+			return Number.isFinite(v) ? `$${(v * 1_000_000).toFixed(2)}` : "?";
+		};
+		const epRows: string[] = [];
+		const nonZdrTierTags: string[] = [];
+		if (eps.length > 0) {
+			const rawRows = eps.map((ep) => {
+				const tag = ep.tag ?? "?";
+				const tier = `[${ep.service_tier ?? "standard"}]`;
+				const zdr = `[${!zdrSet ? "ZDR?" : zdrSet.has(tag) ? "ZDR" : "non-ZDR"}]`;
+				const qSt = getEndpointQuantizationStatus(ep);
+				const quant =
+					qSt === "banned-fp4"
+						? `[${ep.quantization ?? "fp4"} BANNED]`
+						: qSt === "unverified"
+							? "[unverified]"
+							: `[${ep.quantization ?? "verified"}]`;
+				const rates = `${fmtRate(ep.pricing?.prompt)}/M in · ${fmtRate(ep.pricing?.completion)}/M out`;
+				if (Boolean(ep.service_tier) && zdrSet && ep.tag && !zdrSet.has(ep.tag) && !isBannedQuantizationEndpoint(ep)) {
+					nonZdrTierTags.push(ep.tag);
+				}
+				return { tag, tier, zdr, quant, rates };
+			});
+			const wTag = Math.max(...rawRows.map((r) => r.tag.length), 16);
+			const wTier = Math.max(...rawRows.map((r) => r.tier.length), 10);
+			const wZdr = Math.max(...rawRows.map((r) => r.zdr.length), 9);
+			const wQuant = Math.max(...rawRows.map((r) => r.quant.length), 12);
+			for (const r of rawRows) {
+				epRows.push(
+					`  • ${r.tag.padEnd(wTag)}  ${r.tier.padEnd(wTier)}  ${r.zdr.padEnd(wZdr)}  ${r.quant.padEnd(wQuant)}  ${r.rates}`,
+				);
+			}
+		}
 		const orDetails = [
 			`Privacy: blockHumanReview=${options.config.blockHumanReview !== false} (data_collection="deny") · zdrRequired=${Boolean(options.config.zdrRequired)}`,
-			`BAN FP4: ${bannedCount} 4-bit endpoint(s) excluded · Turn-1 switchable family: ${switchPref ? `${switchPref.standardTag} (${switchPref.providerName ?? switchPref.prefix})` : "none / ZDR"}`,
-			`Encrypted pin: unlockWatermark=${options.unlockWatermark ?? "unset"}, unlockPending=${options.unlockPending}${branchHasPin ? " (branch carries pre-unlock encrypted pin — see docs/UNLOCK-AND-ENCRYPTED-REASONING.md or run /slow unlock)" : ""}`,
-			`Endpoints ${tierDesc}`,
+			`Pin state: unlockWatermark=${options.unlockWatermark ?? "unset"} · unlockPending=${options.unlockPending}${branchHasPin ? " (branch carries pre-unlock encrypted pin — run /slow unlock)" : ""}`,
+			...(epRows.length > 0 ? ["Endpoints (cached):", ...epRows] : ["Endpoints: (not cached / offline)"]),
+			...(nonZdrTierTags.length > 0
+				? [
+						`ZDR note: ${nonZdrTierTags.join(", ")} are [non-ZDR] (disabled if ${inferVendorZdrToggleLabel(options.currentModel.id)} is ON at openrouter.ai/settings/privacy; pi-gear keeps data_collection="deny").`,
+					]
+				: []),
 		];
 		check3 = {
 			id: "openrouter_readiness",
@@ -590,20 +653,37 @@ export async function runGearDoctor(options: {
 }
 
 export function formatGearDoctorReport(report: DoctorReport): string {
-	const icon = (s: DoctorCheckStatus): string =>
-		s === "pass" ? "✓" : s === "warn" ? "⚠︎" : s === "fail" ? "✗" : "●";
+	const home = homedir();
+	const shorten = (s: string): string => (home ? s.replaceAll(home, "~") : s);
+	const statusTag = (s: DoctorCheckStatus): string =>
+		s === "pass" ? "✓ PASS" : s === "warn" ? "⚠︎ WARN" : s === "fail" ? "✗ FAIL" : "● INFO";
+	const rule = "──────────────────────────────────────────────────────────────────────────────";
 	const lines: string[] = [
-		`pi-gear doctor v${report.version} (${report.checks.length} checks · status: ${report.overallStatus.toUpperCase()}):`,
+		`PI-GEAR DOCTOR v${report.version}  ·  ${report.checks.length} CHECKS  ·  OVERALL: ${report.overallStatus.toUpperCase()}`,
+		rule,
 	];
+
 	for (let i = 0; i < report.checks.length; i++) {
 		const c = report.checks[i]!;
-		lines.push(`  ${i + 1}. ${icon(c.status)} ${c.title}: ${c.summary}`);
-		for (const d of c.details) {
-			lines.push(`       ${d}`);
+		const badge = `[${statusTag(c.status)}]`;
+		const header = `${i + 1}. ${c.title.toUpperCase()}`;
+		const pad = Math.max(2, 54 - header.length);
+		lines.push(`${header}${" ".repeat(pad)}${badge}`);
+		lines.push(`   ${shorten(c.summary)}`);
+		for (const rawDetail of c.details) {
+			for (const subLine of rawDetail.split("\n")) {
+				lines.push(`   ${shorten(subLine)}`);
+			}
+		}
+		if (i < report.checks.length - 1) {
+			lines.push("");
 		}
 	}
+
 	if (report.settingsPatch.needsFix && report.settingsPatch.parseableJson) {
-		lines.push("", `Run \`/gear doctor --fix\` to preview and apply the Pi settings.json patch safely.`);
+		lines.push(rule, `ACTION: Run \`/gear doctor --fix\` to preview and apply the Pi settings.json patch.`);
+	} else {
+		lines.push(rule);
 	}
 	return lines.join("\n");
 }
