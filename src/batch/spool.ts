@@ -126,7 +126,7 @@ export function estimateColdBatchCostUsd(
 	return Math.round(usd * 1_000_000) / 1_000_000;
 }
 
-function expandCandidatePath(rawPath: string, cwd: string): string {
+export function resolveExpandCandidatePath(rawPath: string, cwd: string): string {
 	let p = rawPath.trim();
 	if (p.startsWith("~/")) {
 		p = join(homedir(), p.slice(2));
@@ -172,7 +172,7 @@ function expandCandidatePath(rawPath: string, cwd: string): string {
 
 export function isGearJobsProtectedPath(targetPath: string, jobsDir: string, cwd = process.cwd()): boolean {
 	if (!targetPath) return false;
-	const normTarget = expandCandidatePath(targetPath, cwd);
+	const normTarget = resolveExpandCandidatePath(targetPath, cwd);
 	let normJobs = normalize(resolve(jobsDir));
 	try {
 		if (existsSync(normJobs)) normJobs = realpathSync(normJobs);

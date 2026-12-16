@@ -159,6 +159,7 @@ export interface GearJobRecord {
 	resultsUrl?: string;
 	customIdMap?: Record<string, string>;
 	inputCustomIds?: string[];
+	ledgerRecorded?: boolean;
 	error?: string;
 	items?: PiBatchCollectedItem[];
 }

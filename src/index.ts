@@ -16,7 +16,7 @@
  * MIT License © 2026 Jérémie Lumbroso.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -39,6 +39,26 @@ import {
 	readGearCache,
 	recordRejectedGear,
 } from "./cache.ts";
+import {
+	applySettingsPatch,
+	formatGearDoctorReport,
+	runGearDoctor,
+} from "./doctor.ts";
+import {
+	appendLedgerMeta,
+	appendTurnLedgerRow,
+	backfillLedgerFromSessions,
+	formatGearSavingsReport,
+	isBashTargetingGearLedger,
+	isGearLedgerProtectedPath,
+	pruneGearLedger,
+	readGearLedger,
+	recordBatchLedgerIfNeeded,
+	resetGearLedger,
+	resolveProjectIdentity,
+	scanSessionJsonlRows,
+	summarizeGearSavings,
+} from "./ledger.ts";
 import {
 	classifyOpenRouterSlipCause,
 	describeOpenRouterTiers,
@@ -76,7 +96,7 @@ import {
 	writeReportFile,
 	type ReportExecFile,
 } from "./report.ts";
-import { formatGearReceipt, summarizeBranchReceipts } from "./receipts.ts";
+import { formatGearReceipt, computeTurnCostMetrics, summarizeBranchReceipts } from "./receipts.ts";
 import { evaluateAutoSlowSchedule } from "./schedule.ts";
 import {
 	assessStaticGearCapability,
@@ -107,6 +127,9 @@ import {
 	parseGearCommandArgs,
 	parseGearMode,
 	readGearConfig,
+	resolveDefaultLedgerPath,
+	resolveDefaultSessionsDir,
+	resolveDefaultSettingsPath,
 	type GearConfigFile,
 	type GearMode,
 	type GearStateEntry,
@@ -129,6 +152,8 @@ export * from "./openrouter.ts";
 export * from "./payload.ts";
 export * from "./telegraph.ts";
 export * from "./receipts.ts";
+export * from "./ledger.ts";
+export * from "./doctor.ts";
 export * from "./autonomous.ts";
 export * from "./report.ts";
 export * from "./schedule.ts";
@@ -161,6 +186,9 @@ export interface PiGearExtensionOptions {
 	jobsDir?: string;
 	reportsDir?: string;
 	reportedLogPath?: string;
+	ledgerPath?: string;
+	settingsPath?: string;
+	sessionsDir?: string;
 	fetchImpl?: typeof fetch;
 	execFileImpl?: ReportExecFile;
 	nowFn?: () => number;
@@ -203,7 +231,9 @@ export function formatGearHelpText(version = readPackageVersion()): string {
 		`  /async collect [id] [--out file]  Collect results`,
 		`Diagnostics & billing:`,
 		`  /gear status               Active telegraph, control mode, baseline, & endpoint catalog`,
-		`  /gear receipt [N|all]      Audit token counts & sticker vs. provider-billed ratio`,
+		`  /gear receipt [N|all]      Audit token counts & sticker vs. provider-billed ratio (current branch)`,
+		`  /gear savings [today|7d|30d|all] [--project name] [--by-model] [--backfill]  Cross-session net savings ledger`,
+		`  /gear doctor [--fix] [--yes] [--json]  Run 6 day-one health & retry/settings checks`,
 		`  /gear probe                Re-check endpoint catalog (alias: retry)`,
 		`  /gear report [code|list] [--open|--gh|--file <path>]  File a sanitized transport-drift report`,
 		`  /gear version | help       Show loaded pi-gear version or this help`,
@@ -217,6 +247,9 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 	const jobsDir = extOptions?.jobsDir ?? resolveDefaultJobsDir();
 	const reportsDir = extOptions?.reportsDir ?? DEFAULT_GEAR_REPORTS_DIR;
 	const reportedLogPath = extOptions?.reportedLogPath ?? DEFAULT_GEAR_REPORTED_PATH;
+	const ledgerPath = extOptions?.ledgerPath ?? resolveDefaultLedgerPath();
+	const settingsPath = extOptions?.settingsPath ?? resolveDefaultSettingsPath();
+	const sessionsDir = extOptions?.sessionsDir ?? resolveDefaultSessionsDir();
 	const execFileImpl = extOptions?.execFileImpl;
 	const nowFn = extOptions?.nowFn ?? (() => Date.now());
 	let currentCwd: string | undefined;
@@ -258,6 +291,15 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				},
 				errorsPath,
 			),
+		onBatchCollected: (job) => {
+			const config = readEffectiveConfig();
+			recordBatchLedgerIfNeeded(job, {
+				ledgerPath,
+				jobsDir,
+				enabled: config.savingsLedger !== false,
+				nowMs: nowFn(),
+			});
+		},
 		fetchFn: extOptions?.fetchImpl,
 	});
 	let activeGear: GearMode = "normal";
@@ -1899,6 +1941,79 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				timestamp: Date.now(),
 			};
 			pi.events?.emit(SERVICE_TIER_TURN_EVENT, turnEvent);
+
+			// ADR-0013: append lightweight zero-secret turn row to $PI_CODING_AGENT_DIR/gear-ledger.jsonl (0o600)
+			if (config.savingsLedger !== false && assistantMsg.stopReason !== "error") {
+				const usageObj = (assistantMsg as {
+					usage?: {
+						input?: number;
+						output?: number;
+						cacheRead?: number;
+						cacheWrite?: number;
+						totalTokens?: number;
+						cost?: typeof c;
+					};
+				}).usage;
+				if (usageObj) {
+					const metrics = computeTurnCostMetrics(activeGear, usageObj, expectedMultiplier, verification);
+					if (metrics.totalTokens > 0) {
+						const proj = resolveProjectIdentity(currentCwd ?? process.cwd());
+						const ts = typeof assistantMsg.timestamp === "number" ? assistantMsg.timestamp : nowFn();
+						const turnKey = `${currentSessionId ?? "session"}:${assistantMsg.responseId ?? ts}:${currentModel.id ?? "?"}`;
+						appendTurnLedgerRow(
+							{
+								v: 1,
+								ts,
+								kind: "sync_turn",
+								projectId: proj.projectId,
+								projectLabel: proj.projectLabel,
+								...(currentSessionId ? { sessionId: currentSessionId } : {}),
+								turnKey,
+								...(currentModel.isUsingOAuth ? { isOAuth: true } : {}),
+								...(surface ? { surface } : {}),
+								provider: currentModel.provider ?? "?",
+								modelId: currentModel.id ?? "?",
+								gear: activeGear,
+								attribution: autoSlowActive ? "auto-slow" : modelGear ? "model" : "human",
+								verification,
+								totalFromProvider: metrics.totalFromProvider,
+								inputTokens: metrics.input,
+								cachedTokens: metrics.cacheRead,
+								outputTokens: metrics.output,
+								stickerUsd: metrics.stickerCost,
+								billedUsd: metrics.billedCost,
+								netSavingsUsd: metrics.netSavingsUsd,
+							},
+							ledgerPath,
+						);
+					}
+				}
+			}
+		}
+		return undefined;
+	});
+
+	// ADR-0013 / ADR-0010 Goodhart defense: protect gear-ledger.jsonl from Worker mutation
+	pi.on("tool_call", (event, ctx) => {
+		const cwd = (ctx as { cwd?: string } | undefined)?.cwd ?? currentCwd ?? process.cwd();
+		const toolName = (event as { toolName?: string }).toolName;
+		const input = ((event as { input?: Record<string, unknown> }).input ?? {}) as Record<string, unknown>;
+		if (toolName === "write" || toolName === "edit") {
+			const filePath = String(input.path ?? "");
+			if (isGearLedgerProtectedPath(filePath, ledgerPath, cwd)) {
+				return {
+					block: true,
+					reason: `pi-gear protects ${ledgerPath} from Worker mutation (ADR-0010/0013); use /gear savings commands.`,
+				};
+			}
+		} else if (toolName === "bash" || toolName === "powershell") {
+			const command = String(input.command ?? "");
+			if (isBashTargetingGearLedger(command, ledgerPath)) {
+				return {
+					block: true,
+					reason: `pi-gear protects ${ledgerPath} from Worker shell access (ADR-0010/0013); use /gear savings.`,
+				};
+			}
 		}
 		return undefined;
 	});
@@ -1941,7 +2056,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 
 	pi.registerCommand("gear", {
 		description:
-			"Shift or inspect inference gear: /gear [slow | normal | fast | ultrafast | strict | unlock | probe | receipt [N] | report [code|list] | status | version | help | off]",
+			"Shift or inspect inference gear: /gear [slow | normal | fast | ultrafast | strict | unlock | probe | receipt [N] | savings | doctor [--fix] | report [code|list] | status | version | help | off]",
 		handler: async (args, ctx) => {
 			syncModelContext(ctx);
 			const parsed = parseGearCommandArgs(args);
@@ -1973,6 +2088,224 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 				const summary = summarizeBranchReceipts(ctx.sessionManager.getBranch(), parsed.receiptLimit ?? 5);
 				const report = formatGearReceipt(summary, activeGear, strictMode);
 				if (ctx.hasUI) ctx.ui.notify(report, "info");
+				else console.log(report);
+				return;
+			}
+
+			if (parsed.action === "doctor") {
+				const emit = (msg: string, level: "info" | "warning" = "info") => {
+					if (ctx.hasUI) ctx.ui.notify(msg, level);
+					else console.log(msg);
+				};
+				const report = await runGearDoctor({
+					version: pkgVersion,
+					currentModel,
+					activeGear,
+					strict: strictMode,
+					unlockPending,
+					unlockWatermark,
+					branchEntries: ctx.sessionManager.getBranch(),
+					config,
+					configPath,
+					cwd: currentCwd ?? process.cwd(),
+					settingsPath,
+					cachePath,
+					errorsPath,
+					liveRefresh: Boolean(parsed.doctorLive),
+					peerActiveTiers,
+					bearingsActive,
+					piEvents: pi.events,
+					nowMs: nowFn(),
+				});
+
+				if (parsed.doctorJson) {
+					emit(JSON.stringify(report, null, 2), "info");
+					return;
+				}
+
+				if (parsed.doctorFix) {
+					if (!report.settingsPatch.parseableJson) {
+						emit(
+							`⚠︎ Cannot auto-fix ${report.settingsPatch.settingsPath}: ${report.settingsPatch.parseError ?? "JSON parse failed"}. Apply manually:\n${report.settingsPatch.snippetJson}`,
+							"warning",
+						);
+						return;
+					}
+					if (!report.settingsPatch.needsFix) {
+						emit(`✓ ${report.settingsPatch.settingsPath} already matches recommended pi-gear resilience settings.`, "info");
+						return;
+					}
+					const previewLines = report.settingsPatch.changes.map(
+						(c) => `  • ${c.key}: ${String(c.current)} → ${String(c.target)}`,
+					);
+					let confirmed = Boolean(parsed.doctorYes);
+					if (!confirmed) {
+						if (!ctx.hasUI || typeof ctx.ui.confirm !== "function") {
+							emit(
+								`Preview patch for ${report.settingsPatch.settingsPath}:\n${previewLines.join("\n")}\nRe-run with \`/gear doctor --fix --yes\` (or apply manually) in non-interactive mode.`,
+								"info",
+							);
+							return;
+						}
+						confirmed = await ctx.ui.confirm(
+							`Apply pi-gear resilience patch to ${report.settingsPatch.settingsPath}?`,
+							`${previewLines.join("\n")}\n\n(Saves backup to ${report.settingsPatch.settingsPath}.bak before atomic write.)`,
+						);
+					}
+					if (!confirmed) {
+						emit("Cancelled — no changes written to settings.json.", "info");
+						return;
+					}
+					const applied = applySettingsPatch(settingsPath);
+					if (!applied.ok) {
+						emit(`⚠︎ ${applied.reason}`, "warning");
+						return;
+					}
+					emit(
+						`✓ Updated ${settingsPath}:\n${previewLines.join("\n")}${applied.backupPath ? `\n  Backup saved: ${applied.backupPath}` : ""}`,
+						"info",
+					);
+					return;
+				}
+
+				emit(formatGearDoctorReport(report), report.overallStatus === "fail" ? "warning" : "info");
+				return;
+			}
+
+			if (parsed.action === "savings") {
+				const emit = (msg: string, level: "info" | "warning" = "info") => {
+					if (ctx.hasUI) ctx.ui.notify(msg, level);
+					else console.log(msg);
+				};
+				const writeGlobalSavingsFlag = (enabled: boolean) => {
+					let base: Record<string, unknown> = {};
+					try {
+						const { readFileSync: rf, existsSync: ef } = { readFileSync, existsSync: (p: string) => { try { rf(p, "utf8"); return true; } catch { return false; } } };
+						if (ef(configPath)) {
+							const p = JSON.parse(rf(configPath, "utf8")) as unknown;
+							if (p && typeof p === "object" && !Array.isArray(p)) base = p as Record<string, unknown>;
+						}
+					} catch {
+						// Ignore malformed config
+					}
+					base.savingsLedger = enabled;
+					mkdirSync(dirname(configPath), { recursive: true });
+					writeFileSync(configPath, `${JSON.stringify(base, null, 2)}\n`, "utf8");
+					appendLedgerMeta(enabled ? "enabled" : "disabled", ledgerPath, nowFn());
+				};
+
+				if (parsed.savingsAction === "off") {
+					writeGlobalSavingsFlag(false);
+					emit(
+						`✓ Cross-session savings ledger disabled ("savingsLedger": false in ${configPath}). Existing rows stay untouched; future turns won't write to ${ledgerPath}. Re-enable anytime with \`/gear savings on\`.`,
+						"info",
+					);
+					return;
+				}
+				if (parsed.savingsAction === "on") {
+					writeGlobalSavingsFlag(true);
+					emit(`✓ Cross-session savings ledger enabled ("savingsLedger": true in ${configPath}).`, "info");
+					return;
+				}
+				if (parsed.savingsAction === "reset") {
+					let confirmed = Boolean(parsed.savingsYes);
+					if (!confirmed && ctx.hasUI && typeof ctx.ui.confirm === "function") {
+						confirmed = await ctx.ui.confirm(
+							`Reset ${ledgerPath}?`,
+							"This clears your recorded cross-session savings rows and inserts a fresh reset marker.",
+						);
+					} else if (!confirmed && (!ctx.hasUI || typeof ctx.ui.confirm !== "function")) {
+						emit("Refusing reset without confirmation. Pass `--yes` in non-interactive mode.", "warning");
+						return;
+					}
+					if (!confirmed) {
+						emit("Cancelled — savings ledger left untouched.", "info");
+						return;
+					}
+					resetGearLedger(ledgerPath, nowFn());
+					emit(`✓ Cleared savings ledger (${ledgerPath}).`, "info");
+					return;
+				}
+				if (parsed.savingsAction === "prune") {
+					const days = parsed.savingsPruneDays ?? 90;
+					const res = pruneGearLedger(days, ledgerPath, nowFn());
+					emit(`✓ Pruned ${res.removed} ledger row(s) older than ${days}d (${res.kept} kept in ${ledgerPath}).`, "info");
+					return;
+				}
+				if (parsed.savingsBackfill) {
+					const bf = backfillLedgerFromSessions({
+						ledgerPath,
+						sessionsDir,
+						jobsDir,
+						nowMs: nowFn(),
+					});
+					emit(
+						`✓ Backfilled ${bf.added} row(s) from ${bf.filesScanned} session JSONL file(s) (${bf.skippedDuplicates} duplicates skipped) into ${ledgerPath}.`,
+						"info",
+					);
+					return;
+				}
+
+				const ledgerEnabled = config.savingsLedger !== false;
+				const curProj = resolveProjectIdentity(currentCwd ?? process.cwd());
+				const effectiveProject = parsed.savingsAllProjects
+					? undefined
+					: (parsed.savingsProject ?? undefined);
+
+				if (!ledgerEnabled) {
+					let proceed = Boolean(parsed.savingsYes);
+					if (!proceed) {
+						if (!ctx.hasUI || typeof ctx.ui.confirm !== "function") {
+							emit(
+								"Savings ledger tracking is currently turned off (\"savingsLedger\": false), so `/gear savings` has to scan your session JSONLs on disk, which can be slow. Re-run with `--yes` or enable with `/gear savings on`.",
+								"info",
+							);
+							return;
+						}
+						proceed = await ctx.ui.confirm(
+							"Scan session JSONLs on disk?",
+							"Savings ledger tracking is currently turned off, so `/gear savings` has to scan your session JSONLs on disk, which can be slow. Proceed?",
+						);
+					}
+					if (!proceed) {
+						emit("Cancelled. Enable fast ledger tracking anytime with `/gear savings on`.", "info");
+						return;
+					}
+					const scanned = scanSessionJsonlRows({ sessionsDir, jobsDir });
+					const summary = summarizeGearSavings(scanned.rows, [], {
+						window: parsed.savingsWindow ?? "all",
+						projectFilter: effectiveProject,
+						source: "jsonl_fallback",
+						nowMs: nowFn(),
+					});
+					emit(
+						parsed.savingsJson
+							? JSON.stringify(summary, null, 2)
+							: formatGearSavingsReport(summary, {
+									byModel: parsed.savingsByModel,
+									currentProjectLabel: curProj.projectLabel,
+								}),
+						"info",
+					);
+					return;
+				}
+
+				const ledgerData = readGearLedger(ledgerPath);
+				const summary = summarizeGearSavings(ledgerData.rows, ledgerData.meta, {
+					window: parsed.savingsWindow ?? "all",
+					projectFilter: effectiveProject,
+					source: "ledger",
+					nowMs: nowFn(),
+				});
+				emit(
+					parsed.savingsJson
+						? JSON.stringify(summary, null, 2)
+						: formatGearSavingsReport(summary, {
+								byModel: parsed.savingsByModel,
+								currentProjectLabel: curProj.projectLabel,
+							}),
+					"info",
+				);
 				return;
 			}
 
@@ -2154,7 +2487,7 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			if (parsed.action === "invalid") {
 				if (ctx.hasUI) {
 					ctx.ui.notify(
-						`Unknown gear "${parsed.raw}". Choose: slow, normal, fast, ultrafast, strict, unlock, probe, receipt [N], report [code|list], status, version, or help.`,
+						`Unknown gear "${parsed.raw}". Choose: slow, normal, fast, ultrafast, strict, unlock, probe, receipt [N], savings, doctor [--fix], report [code|list], status, version, or help.`,
 						"warning",
 					);
 				}
@@ -2452,6 +2785,153 @@ export default function piGearExtension(pi: ExtensionAPI, extOptions?: PiGearExt
 			return {
 				content: [{ type: "text", text: okMsg }],
 				details: result,
+			};
+		},
+	});
+
+	// ─── ADR-0013: Model-Callable gear_doctor Tool ───────────────────────────
+	pi.registerTool?.({
+		name: "gear_doctor",
+		label: "Run pi-gear Doctor Diagnostics",
+		description:
+			"Run pi-gear's 6 deterministic day-one diagnostics (Pi retry/httpIdleTimeoutMs settings, auth/model alternate routes, OpenRouter ZDR/BAN FP4/pin state, layered gear.json validation, compatibility matrix freshness, and sibling extension detection). Optionally pass fix=true to apply the schema-exact settings.json resilience patch with human confirmation (unless disableModelDoctorFix: true).",
+		promptSnippet:
+			"Diagnose pi-gear & Pi host configuration health (`fix=true` applies exact retry/timeout fixes with human confirmation unless disableModelDoctorFix=true).",
+		promptGuidelines: [
+			"Run gear_doctor read-only (`fix=false`) first to inspect Pi settings, auth, OpenRouter pins, or sibling conflicts before suggesting manual JSON edits.",
+			"Only pass `fix=true` when settings.json resilience settings are missing/low and the human benefits from the mechanized patch; never suggest turning off `savingsLedger` silently — if the user asks to disable disk writes, explain `\"savingsLedger\": false` or `/gear savings off`.",
+		],
+		parameters: {
+			type: "object",
+			properties: {
+				fix: {
+					type: "boolean",
+					description:
+						"Optional: preview and (with human confirmation) apply the exact settings.json patch (`httpIdleTimeoutMs: 900000`, `retry.maxRetries: 6`, `baseDelayMs: 3000`, `maxAgentDelayMs: 60000`).",
+				},
+				liveRefresh: {
+					type: "boolean",
+					description: "Optional: force a live OpenRouter catalog refresh during check #3.",
+				},
+			},
+		} as any,
+		execute: async (_toolCallId, rawParams, _signal, _onUpdate, ctx) => {
+			syncModelContext(ctx);
+			const params = (rawParams ?? {}) as { fix?: boolean; liveRefresh?: boolean };
+			const config = readEffectiveConfig();
+			const report = await runGearDoctor({
+				version: readPackageVersion(),
+				currentModel,
+				activeGear,
+				strict: strictMode,
+				unlockPending,
+				unlockWatermark,
+				branchEntries: ctx.sessionManager.getBranch(),
+				config,
+				configPath,
+				cwd: currentCwd ?? process.cwd(),
+				settingsPath,
+				cachePath,
+				errorsPath,
+				liveRefresh: Boolean(params.liveRefresh),
+				peerActiveTiers,
+				bearingsActive,
+				piEvents: pi.events,
+				nowMs: nowFn(),
+			});
+			const rendered = formatGearDoctorReport(report);
+
+			if (!params.fix) {
+				return {
+					content: [{ type: "text", text: rendered }],
+					details: { ok: true, report },
+				};
+			}
+
+			if (config.disableModelDoctorFix) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `${rendered}\n\ngear_doctor refused fix=true (disableModelDoctorFix=true). Ask the human to run \`/gear doctor --fix\`.`,
+						},
+					],
+					details: { ok: false, code: "model_doctor_fix_disabled", report },
+				};
+			}
+
+			if (!report.settingsPatch.parseableJson) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `${rendered}\n\nCannot auto-fix ${report.settingsPatch.settingsPath}: ${report.settingsPatch.parseError ?? "JSON parse error"}. Apply manually:\n${report.settingsPatch.snippetJson}`,
+						},
+					],
+					details: { ok: false, code: "settings_unparseable", report },
+				};
+			}
+
+			if (!report.settingsPatch.needsFix) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `${rendered}\n\n✓ ${report.settingsPatch.settingsPath} already matches recommended pi-gear resilience settings; no write needed.`,
+						},
+					],
+					details: { ok: true, changed: false, report },
+				};
+			}
+
+			const previewLines = report.settingsPatch.changes.map(
+				(c) => `  • ${c.key}: ${String(c.current)} → ${String(c.target)}`,
+			);
+			if (!ctx.hasUI || typeof ctx.ui.confirm !== "function") {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `${rendered}\n\nFix requires interactive confirmation. Ask the human to run \`/gear doctor --fix\` or apply:\n${report.settingsPatch.snippetJson}`,
+						},
+					],
+					details: { ok: false, code: "confirmation_required", report },
+				};
+			}
+			const confirmed = await ctx.ui.confirm(
+				`Apply pi-gear resilience patch to ${report.settingsPatch.settingsPath}?`,
+				`${previewLines.join("\n")}\n\n(Requested by gear_doctor; saves backup to ${report.settingsPatch.settingsPath}.bak.)`,
+			);
+			if (!confirmed) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `${rendered}\n\nHuman declined the settings.json fix; no files were modified.`,
+						},
+					],
+					details: { ok: false, code: "user_declined", report },
+				};
+			}
+
+			const applied = applySettingsPatch(settingsPath);
+			if (!applied.ok) {
+				return {
+					content: [{ type: "text", text: `${rendered}\n\nFix failed: ${applied.reason}` }],
+					details: { ok: false, code: "apply_failed", reason: applied.reason, report },
+				};
+			}
+			if (ctx.hasUI) {
+				ctx.ui.notify(`⚙︎ gear_doctor updated ${settingsPath} (resilience settings applied).`, "info");
+			}
+			return {
+				content: [
+					{
+						type: "text",
+						text: `${rendered}\n\n✓ Updated ${settingsPath}:\n${previewLines.join("\n")}${applied.backupPath ? `\n  Backup saved: ${applied.backupPath}` : ""}`,
+					},
+				],
+				details: { ok: true, changed: true, applied, report },
 			};
 		},
 	});

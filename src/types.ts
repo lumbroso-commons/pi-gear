@@ -261,6 +261,12 @@ export interface GearConfigFile {
 	allowAutonomousTransportReports?: boolean;
 	/** Rolling 24-hour cap on autonomous model-initiated reports (default 3). */
 	autonomousReportMaxPer24h?: number;
+
+	// ─── ADR-0013 /gear doctor & Granular /gear savings Ledger ───────────────
+	/** Default true: record lightweight zero-secret turn/batch savings rows to `$PI_CODING_AGENT_DIR/gear-ledger.jsonl` (0o600). Set false to disable disk writes. */
+	savingsLedger?: boolean;
+	/** Default false: set true to prevent models from applying fixes via the `gear_doctor` tool (read-only diagnostics remain available). */
+	disableModelDoctorFix?: boolean;
 }
 
 export interface GearStateEntry {
@@ -402,6 +408,23 @@ export const DEFAULT_GEAR_ERRORS_PATH = join(homedir(), ".pi", "agent", "gear-er
 export const DEFAULT_GEAR_REPORTED_PATH = join(homedir(), ".pi", "agent", "gear-reported.jsonl");
 export const DEFAULT_GEAR_CONFIG_PATH = join(homedir(), ".pi", "agent", "gear.json");
 
+export function resolveDefaultAgentDir(): string {
+	const envDir = process.env.PI_CODING_AGENT_DIR?.trim();
+	return envDir || join(homedir(), ".pi", "agent");
+}
+
+export function resolveDefaultLedgerPath(): string {
+	return join(resolveDefaultAgentDir(), "gear-ledger.jsonl");
+}
+
+export function resolveDefaultSettingsPath(): string {
+	return join(resolveDefaultAgentDir(), "settings.json");
+}
+
+export function resolveDefaultSessionsDir(): string {
+	return join(resolveDefaultAgentDir(), "sessions");
+}
+
 const GEAR_ALIASES: Record<string, GearMode> = {
 	async: "async",
 	batch: "async",
@@ -429,7 +452,7 @@ export function parseGearMode(raw: string | undefined): GearMode | undefined {
 }
 
 export interface ParsedGearCommand {
-	action: "status" | "retry" | "receipt" | "report" | "version" | "help" | "shift" | "invalid";
+	action: "status" | "retry" | "receipt" | "report" | "doctor" | "savings" | "version" | "help" | "shift" | "invalid";
 	gear?: GearMode;
 	strict?: boolean;
 	unlock?: boolean;
@@ -439,6 +462,19 @@ export interface ParsedGearCommand {
 	reportOpen?: boolean;
 	reportGh?: boolean;
 	reportFile?: string;
+	doctorFix?: boolean;
+	doctorYes?: boolean;
+	doctorJson?: boolean;
+	doctorLive?: boolean;
+	savingsAction?: "summary" | "off" | "on" | "reset" | "prune";
+	savingsWindow?: "today" | "7d" | "30d" | "all";
+	savingsProject?: string;
+	savingsAllProjects?: boolean;
+	savingsByModel?: boolean;
+	savingsJson?: boolean;
+	savingsBackfill?: boolean;
+	savingsYes?: boolean;
+	savingsPruneDays?: number;
 	raw?: string;
 }
 
@@ -482,6 +518,110 @@ export function parseGearCommandArgs(args: string | undefined): ParsedGearComman
 			...(reportOpen ? { reportOpen } : {}),
 			...(reportGh ? { reportGh } : {}),
 			...(reportFile ? { reportFile } : {}),
+		};
+	}
+
+	if (tokens[0]!.toLowerCase() === "doctor") {
+		let doctorFix = false;
+		let doctorYes = false;
+		let doctorJson = false;
+		let doctorLive = false;
+		for (let i = 1; i < tokens.length; i++) {
+			const lower = tokens[i]!.toLowerCase();
+			if (lower === "--fix" || lower === "fix") doctorFix = true;
+			else if (lower === "--yes" || lower === "-y" || lower === "yes") doctorYes = true;
+			else if (lower === "--json") doctorJson = true;
+			else if (lower === "--live") doctorLive = true;
+			else return { action: "invalid", raw: trimmed };
+		}
+		return {
+			action: "doctor",
+			...(doctorFix ? { doctorFix } : {}),
+			...(doctorYes ? { doctorYes } : {}),
+			...(doctorJson ? { doctorJson } : {}),
+			...(doctorLive ? { doctorLive } : {}),
+		};
+	}
+
+	if (tokens[0]!.toLowerCase() === "savings" || tokens[0]!.toLowerCase() === "saving") {
+		let savingsAction: "summary" | "off" | "on" | "reset" | "prune" = "summary";
+		let savingsWindow: "today" | "7d" | "30d" | "all" | undefined;
+		let savingsProject: string | undefined;
+		let savingsAllProjects = false;
+		let savingsByModel = false;
+		let savingsJson = false;
+		let savingsBackfill = false;
+		let savingsYes = false;
+		let savingsPruneDays: number | undefined;
+
+		for (let i = 1; i < tokens.length; i++) {
+			const tok = tokens[i]!;
+			const lower = tok.toLowerCase();
+			if (lower === "off" || lower === "disable") {
+				savingsAction = "off";
+			} else if (lower === "on" || lower === "enable") {
+				savingsAction = "on";
+			} else if (lower === "reset" || lower === "clear") {
+				savingsAction = "reset";
+			} else if (lower === "prune") {
+				savingsAction = "prune";
+				const nextTok = tokens[i + 1];
+				if (nextTok && /^\d+$/.test(nextTok)) {
+					savingsPruneDays = Number(nextTok);
+					i++;
+				}
+			} else if (lower === "today" || lower === "1d" || lower === "day") {
+				savingsWindow = "today";
+			} else if (lower === "7d" || lower === "week") {
+				savingsWindow = "7d";
+			} else if (lower === "30d" || lower === "month") {
+				savingsWindow = "30d";
+			} else if (lower === "all" || lower === "all-time") {
+				savingsWindow = "all";
+			} else if (lower === "--all-projects" || lower === "all-projects") {
+				savingsAllProjects = true;
+			} else if (lower === "--by-model" || lower === "by-model") {
+				savingsByModel = true;
+			} else if (lower === "--json") {
+				savingsJson = true;
+			} else if (lower === "--backfill" || lower === "backfill") {
+				savingsBackfill = true;
+			} else if (lower === "--yes" || lower === "-y" || lower === "yes") {
+				savingsYes = true;
+			} else if (lower === "--project" || lower === "-p") {
+				const nextTok = tokens[i + 1];
+				if (!nextTok || nextTok.startsWith("--")) {
+					return { action: "invalid", raw: trimmed };
+				}
+				savingsProject = nextTok;
+				i++;
+			} else if (lower.startsWith("--project=")) {
+				const val = tok.slice("--project=".length).trim();
+				if (!val) return { action: "invalid", raw: trimmed };
+				savingsProject = val;
+			} else if (lower === "--days") {
+				const nextTok = tokens[i + 1];
+				if (!nextTok || !/^\d+$/.test(nextTok)) {
+					return { action: "invalid", raw: trimmed };
+				}
+				savingsPruneDays = Number(nextTok);
+				i++;
+			} else {
+				return { action: "invalid", raw: trimmed };
+			}
+		}
+
+		return {
+			action: "savings",
+			savingsAction,
+			...(savingsWindow ? { savingsWindow } : {}),
+			...(savingsProject ? { savingsProject } : {}),
+			...(savingsAllProjects ? { savingsAllProjects } : {}),
+			...(savingsByModel ? { savingsByModel } : {}),
+			...(savingsJson ? { savingsJson } : {}),
+			...(savingsBackfill ? { savingsBackfill } : {}),
+			...(savingsYes ? { savingsYes } : {}),
+			...(savingsPruneDays !== undefined ? { savingsPruneDays } : {}),
 		};
 	}
 

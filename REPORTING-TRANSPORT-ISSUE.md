@@ -71,7 +71,7 @@ When opted in, the `report_transport_issue` tool enforces five safety rails:
 
 Before anything is written to disk, encoded into a GitHub URL, or passed to `gh issue create`, `pi-gear`'s `sanitizeReportText()` strips:
 
-- **Zero prompts or code**: Conversation messages, tool outputs, system prompts, and file contents are **never** collected.
+- **Zero prompts, code, or local savings ledger**: Conversation messages, tool outputs, system prompts, file contents, and `~/.pi/agent/gear-ledger.jsonl` (`/gear savings` data) are **never** collected or uploaded.
 - **Zero credentials**: API keys (`sk-or-v1-*`, `sk-ant-*`, `sk-proj-*`, `sk-*`, `AIza*`, `gsk_*`, `csk-*`, `fw_*`, `xai-*`, `ghp_*`, `gho_*`, `github_pat_*`), `Authorization: Bearer ...`, `x-api-key`, `x-goog-api-key`, and JWTs (`eyJ...`) are replaced with `[REDACTED]`.
 - **Zero proxy URL secrets**: Custom `baseUrl` values emit **hostname only** (never query parameters or secret path tokens).
 - **Allowlisted tier headers only**: Only three non-correlatable tier/retry response headers (`x-gemini-service-tier`, `x-vertex-ai-llm-shared-request-type`, `retry-after`) are ever captured — never request/trace/account IDs (`x-request-id`, `cf-ray`, cookies, or remaining-quota counters).

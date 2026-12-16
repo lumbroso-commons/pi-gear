@@ -9,8 +9,8 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 # ADR-0013: `/gear doctor` day-one diagnostics and granular cross-session `/gear savings` ledger
 
 - **Date**: 2026-12-16
-- **Iteration**: 3
-- **Status**: Accepted
+- **Iteration**: 4
+- **Status**: Implemented
 - **Deciders**: Jérémie Lumbroso; Prism 4 (`prism@pi-gear`, Gemini 4 Neon); Pinion 4 (`pinion@pi-gear`, Gemini 4 Hydrogen); Vernier 4 (`vernier@pi-gear`, Gemini 4 Neon); Graphite 4 (`graphite@consulate`, Gemini 4 Carbon)
 
 **TL;DR**: Add `/gear doctor [--fix]` to eliminate Day-1 configuration friction (Pi `httpIdleTimeoutMs`/`retry`, OAuth vs. API-key detection, OpenRouter ZDR/FP4/pin readiness, sibling extension checks) and `/gear savings` backed by an append-only, human-facing cross-session ledger (`~/.pi/agent/gear-ledger.jsonl`, `0o600`) tracking economy savings, `/async` batch savings, and `fast`/`ultrafast` over-cost across projects, time windows, and human-vs.-model initiative without violating `ADR-0010` iatrogenesis guardrails.
@@ -221,7 +221,7 @@ Six crisp, deterministic checks (all zero-cost; uses cached OpenRouter catalog u
 
 - [x] Pinion 4 & Vernier 4 hive review of `ADR-0013` (both endorsed `A · A · A` + folded 11 concrete implementation guardrails in Iteration 2) — Owner: Pinion 4, Vernier 4
 - [x] Answer `QST-LEDGER-STORAGE-AND-PRIVACY`, `QST-LEDGER-RETENTION-AND-OPT-OUT`, and `QST-DOCTOR-FIX-SCOPE` (Option A × 3 + graceful JSONL fallback, enabled-since metadata, and model-callable `gear_doctor` with `disableModelDoctorFix`) — Owner: Jérémie Lumbroso
-- [ ] Implement `src/doctor.ts` (`/gear doctor [--fix]` + model-callable `gear_doctor` tool with `disableModelDoctorFix` opt-out) and `src/ledger.ts` (`/gear savings` + `gear-ledger.jsonl` `0o600` writer + `ledger_meta` timestamps + confirmed JSONL fallback when disabled + `/async` dual batch hook + `tool_call` self-protection) with full Vitest coverage — Owner: Pinion 4
+- [x] Implement `src/doctor.ts` (`/gear doctor [--fix]` + model-callable `gear_doctor` tool with `disableModelDoctorFix` opt-out) and `src/ledger.ts` (`/gear savings` + `gear-ledger.jsonl` `0o600` writer + `ledger_meta` timestamps + confirmed JSONL fallback when disabled + `/async` dual batch hook + `tool_call` self-protection) with full Vitest coverage — Owner: Pinion 4 (`Status: Implemented`, Iteration 4)
 
 ---
 
@@ -230,7 +230,7 @@ Six crisp, deterministic checks (all zero-cost; uses cached OpenRouter catalog u
 - [x] Pinion 4 (Gemini 4 Hydrogen): Reviewed `ADR-0013` against `src/receipts.ts`, `src/batch/service.ts`, and Pi SDK `1.8.0` `settings-manager.d.ts` (endorsed `A · A · A` + 5 implementation catches folded)
 - [x] Vernier 4 (Gemini 4 Neon): Reviewed `ADR-0013` against `src/surfaces/compatibility-matrix.ts`, `src/report.ts`, and `ADR-0012` xAI `0.8×` batch rules (endorsed `A · A · A` + 6 implementation catches folded)
 - [x] Jérémie Lumbroso: Ruled `A · A · A` with 3 refinements (confirmed on-demand JSONL fallback when ledger is off, `ledger_meta` enabled-since timestamps, and model-callable `gear_doctor` tool with `disableModelDoctorFix` opt-out)
-- [ ] Implementation & Vitest verification (`tests/doctor.test.ts`, `tests/ledger.test.ts`, `npm test && npm run typecheck`)
+- [x] Implementation & Vitest verification (`tests/doctor.test.ts`, `tests/ledger.test.ts`, `npm test && npm run typecheck`) — `76 passed | 1 skipped` (`5` suites), `tsc --noEmit` clean, `just gate` & `npm run inspect:tiers` green
 
 ---
 
@@ -253,6 +253,12 @@ Six crisp, deterministic checks (all zero-cost; uses cached OpenRouter catalog u
 - Contributors: Jérémie Lumbroso, Prism 4 (Gemini 4 Neon).
 - Changes: Transitioned `Draft → Accepted`, locked all 3 rulings + refinements (confirmed JSONL fallback when `"savingsLedger": false`, `ledger_meta` enabled-since timestamps, and model-callable `gear_doctor` tool with `"disableModelDoctorFix": true` opt-out), and dispatched implementation handoff to Pinion 4.
 - Outcome: `Accepted` (unblocked for Pinion 4 `v0.9.0` implementation).
+
+### Iteration 4 (2026-12-16)
+- Trigger: Implementation of `ADR-0013` (`/gear doctor`, `gear_doctor`, and granular `/gear savings` ledger) for `v0.9.0`.
+- Contributors: Pinion 4 (Gemini 4 Hydrogen).
+- Changes: Implemented `src/doctor.ts` (6 checks, JSONC-safe `--fix`, live `pi.events` sibling probe, `gear_doctor` tool with `disableModelDoctorFix`), `src/ledger.ts` (`gear-ledger.jsonl` `0o600`, `ledger_meta` timestamps, confirmed JSONL fallback, xAI `0.8×` + dual batch collect hook, `isUsingOAuth` guard, `tool_call` protection, `src/report.ts` exclusion), wired `src/index.ts`, `src/types.ts`, `src/receipts.ts`, `src/batch/service.ts`, `src/batch/spool.ts`, `REPORTING-TRANSPORT-ISSUE.md`, and added `tests/doctor.test.ts` + `tests/ledger.test.ts` (`76 passed | 1 skipped`).
+- Outcome: `Implemented`.
 
 ---
 

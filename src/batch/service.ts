@@ -59,6 +59,7 @@ export interface BatchServiceDependencies {
 		strict: boolean;
 		detail: string;
 	}) => string;
+	onBatchCollected?: (job: GearJobRecord) => void;
 	fetchFn?: typeof fetch;
 }
 
@@ -539,6 +540,7 @@ export function createBatchService(deps: BatchServiceDependencies) {
 			}
 			job.collectedAt = job.collectedAt ?? Date.now();
 			writeGearJob(deps.jobsDir, job);
+			deps.onBatchCollected?.(job);
 			req.reply!({
 				ok: true,
 				status: "completed",
@@ -720,6 +722,7 @@ export function createBatchService(deps: BatchServiceDependencies) {
 
 			job.collectedAt = Date.now();
 			writeGearJob(deps.jobsDir, job);
+			deps.onBatchCollected?.(job);
 
 			const currentHead = resolveGitHead(cwd);
 			const driftNote =

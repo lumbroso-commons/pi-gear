@@ -75,6 +75,88 @@ function isSlippedTurn(gear: GearMode, totalFromProvider: boolean, ratio: number
 	return false;
 }
 
+export function computeTurnCostMetrics(
+	gear: GearMode,
+	usage: {
+		input?: number;
+		output?: number;
+		cacheRead?: number;
+		cacheWrite?: number;
+		totalTokens?: number;
+		cost?: {
+			input?: number;
+			output?: number;
+			cacheRead?: number;
+			cacheWrite?: number;
+			total?: number;
+			totalFromProvider?: boolean;
+		};
+	},
+	expectedMultiplier?: number,
+	verification?: "engaged" | "slipped" | "unverified",
+): {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	totalTokens: number;
+	cacheHitPct: number;
+	stickerCost: number;
+	billedCost: number;
+	totalFromProvider: boolean;
+	ratio?: number;
+	slippedToStandard: boolean;
+	netSavingsUsd: number;
+} {
+	const input = typeof usage.input === "number" ? usage.input : 0;
+	const output = typeof usage.output === "number" ? usage.output : 0;
+	const cacheRead = typeof usage.cacheRead === "number" ? usage.cacheRead : 0;
+	const cacheWrite = typeof usage.cacheWrite === "number" ? usage.cacheWrite : 0;
+	const totalTokens =
+		typeof usage.totalTokens === "number" && usage.totalTokens > 0
+			? usage.totalTokens
+			: input + output + cacheRead + cacheWrite;
+	const cost = usage.cost ?? {};
+	const cIn = typeof cost.input === "number" ? cost.input : 0;
+	const cOut = typeof cost.output === "number" ? cost.output : 0;
+	const cCr = typeof cost.cacheRead === "number" ? cost.cacheRead : 0;
+	const cCw = typeof cost.cacheWrite === "number" ? cost.cacheWrite : 0;
+	const stickerCost = cIn + cOut + cCr + cCw;
+	const totalFromProvider = cost.totalFromProvider === true;
+	let billedCost: number;
+	if (totalFromProvider && typeof cost.total === "number") {
+		billedCost = cost.total;
+	} else if (typeof cost.total === "number" && cost.total !== stickerCost) {
+		billedCost = cost.total;
+	} else if (verification === "slipped" || gear === "normal") {
+		billedCost = stickerCost;
+	} else if (expectedMultiplier !== undefined && expectedMultiplier !== 1) {
+		billedCost = stickerCost * expectedMultiplier;
+	} else {
+		billedCost = typeof cost.total === "number" ? cost.total : stickerCost;
+	}
+	const denom = input + cacheRead;
+	const cacheHitPct = denom > 0 ? (cacheRead / denom) * 100 : 0;
+	const ratio = totalFromProvider && stickerCost > 0 ? billedCost / stickerCost : undefined;
+	const slippedToStandard = verification === "slipped" || isSlippedTurn(gear, totalFromProvider, ratio);
+	const rawDiff = stickerCost - billedCost;
+	const netSavingsUsd = Math.abs(rawDiff) < 0.00005 ? 0 : rawDiff;
+	return {
+		input,
+		output,
+		cacheRead,
+		cacheWrite,
+		totalTokens,
+		cacheHitPct,
+		stickerCost,
+		billedCost,
+		totalFromProvider,
+		ratio,
+		slippedToStandard,
+		netSavingsUsd,
+	};
+}
+
 export function summarizeBranchReceipts(
 	branchEntries: ReadonlyArray<unknown>,
 	recentLimit = 5,
@@ -107,44 +189,24 @@ export function summarizeBranchReceipts(
 		const usage = msg.usage as Record<string, unknown> | undefined;
 		if (!usage) continue;
 
-		const input = typeof usage.input === "number" ? usage.input : 0;
-		const output = typeof usage.output === "number" ? usage.output : 0;
-		const cacheRead = typeof usage.cacheRead === "number" ? usage.cacheRead : 0;
-		const cacheWrite = typeof usage.cacheWrite === "number" ? usage.cacheWrite : 0;
-		const totalTokens =
-			typeof usage.totalTokens === "number" && usage.totalTokens > 0
-				? usage.totalTokens
-				: input + output + cacheRead + cacheWrite;
-		if (totalTokens <= 0) continue;
-
-		const cost = (usage.cost as Record<string, unknown> | undefined) ?? {};
-		const cIn = typeof cost.input === "number" ? cost.input : 0;
-		const cOut = typeof cost.output === "number" ? cost.output : 0;
-		const cCr = typeof cost.cacheRead === "number" ? cost.cacheRead : 0;
-		const cCw = typeof cost.cacheWrite === "number" ? cost.cacheWrite : 0;
-		const stickerCost = cIn + cOut + cCr + cCw;
-		const billedCost = typeof cost.total === "number" ? cost.total : stickerCost;
-		const totalFromProvider = cost.totalFromProvider === true;
-		const denom = input + cacheRead;
-		const cacheHitPct = denom > 0 ? (cacheRead / denom) * 100 : 0;
-		const ratio = totalFromProvider && stickerCost > 0 ? billedCost / stickerCost : undefined;
-		const slippedToStandard = isSlippedTurn(currentGear, totalFromProvider, ratio);
+		const metrics = computeTurnCostMetrics(currentGear, usage as Parameters<typeof computeTurnCostMetrics>[1]);
+		if (metrics.totalTokens <= 0) continue;
 
 		const turn: ReceiptTurnItem = {
 			gear: currentGear,
 			attribution: currentAttribution,
-			slippedToStandard,
+			slippedToStandard: metrics.slippedToStandard,
 			model: typeof msg.model === "string" ? msg.model : "?",
-			input,
-			output,
-			cacheRead,
-			cacheWrite,
-			totalTokens,
-			cacheHitPct,
-			stickerCost,
-			billedCost,
-			totalFromProvider,
-			ratio,
+			input: metrics.input,
+			output: metrics.output,
+			cacheRead: metrics.cacheRead,
+			cacheWrite: metrics.cacheWrite,
+			totalTokens: metrics.totalTokens,
+			cacheHitPct: metrics.cacheHitPct,
+			stickerCost: metrics.stickerCost,
+			billedCost: metrics.billedCost,
+			totalFromProvider: metrics.totalFromProvider,
+			ratio: metrics.ratio,
 		};
 		allTurns.push(turn);
 		addTurnToBucket(total, turn);
