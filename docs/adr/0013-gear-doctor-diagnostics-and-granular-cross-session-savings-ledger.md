@@ -60,7 +60,7 @@ adr teaching map: the example is not the teaching — these are the up-links fro
 ## Questions
 
 ### QST-LEDGER-STORAGE-AND-PRIVACY: How should `/gear savings` identify projects and store cross-session cost records in `$PI_CODING_AGENT_DIR/gear-ledger.jsonl`?
-- Status: unanswered
+- Status: answered
 - Why asking: Per-project breakdowns require storing a project key per ledger row. Storing raw absolute filesystem paths (`/Users/alice/clients/secret-project`) could leak private path names if a user ever shares ledger exports or diagnostics, whereas hashing alone makes `--project` unreadable in `/gear savings` output.
 - Need: pick a letter (or override — any shape answers)
 
@@ -74,12 +74,12 @@ Options:
 **A — repo-basename-plus-short-hash-0600-local.** *Rationale*: Scanning hundreds of multi-megabyte session JSONLs on demand (**C**) becomes O(gigabytes) slow and loses deleted/compacted branches, while storing raw absolute paths (**B**) needlessly puts local usernames and client folder hierarchies on disk; pairing `projectLabel` (basename/git repo name) with a short path hash `projectId` (**A**) gives instant O(milliseconds) queries, disambiguates two repos with the same basename, works identically across sync turns and `/async` batch jobs, and keeps every row zero-secret under `0o600`. *Confidence*: 0.90 — because `gear-jobs/` (`ADR-0008`) and `gear-errors.jsonl` (`ADR-0002`) already prove this exact `0o600` local-ledger pattern in Pi. *If wrong*: if users want `--project` filtering by full path or want retroactive backfill of sessions from *before* upgrading to `v0.9.0`, add an explicit one-shot `/gear savings --backfill` command that imports historical session JSONLs into `gear-ledger.jsonl` rather than switching to **C**.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, Option A, but this is a feature that nobody might use, or that some people might not use at all, so creating this ledger purely for this purpose, when it might not be used, because recomputing it is inefficient, is not a good reason. We should make this an option, and I think the right move is to make this opt-out: `pi-gear`'s entire purpose is to provide fluid token inference speed control, and the ledger is a log of that happening (or not), and we should make it easy to turn off (and the models should know how to do it), but it should be turn off-able in case the humans don't want the disk writes. In that case, it can degrade gracefully to computing them from the JSONLs maybe? but after confirmation, "You don't have the savings ledger tracking turned on, so we have to recompute and it is a bit slow, are you sure you want to proceed?" Since the savings ledger tracking can be turned off, when it is turned back on, we should record when that was so we can tell the user, I think?
 
 ---
 
 ### QST-LEDGER-RETENTION-AND-OPT-OUT: Should the cross-session savings ledger record automatically by default (with opt-out), or require opt-in in `gear.json`?
-- Status: unanswered
+- Status: answered
 - Why asking: If `/gear savings` is empty the first time a user runs it after two weeks of using `pi-gear`, the feature misses its biggest "aha!" moment; conversely, writing a local JSONL file on every turn touches disk (`~220 bytes/turn`) and should respect users who want zero persistent local accounting.
 - Need: pick a letter (or override — any shape answers)
 
@@ -92,12 +92,12 @@ Options:
 **A — enabled-by-default-with-config-opt-out.** *Rationale*: `pi-gear` already writes `gear-cache.json` and `gear-errors.jsonl` locally under `$PI_CODING_AGENT_DIR` (`0o600`); recording `~220 bytes` of zero-secret numeric usage metadata per turn means every user who runs `/gear savings` after their first week immediately sees real, verified savings + upshift over-cost without pre-configuring a flag, while `"savingsLedger": false` cleanly respects strict zero-disk-footprint users. *Confidence*: 0.88 — grounded in `pi-gear`'s existing `$PI_CODING_AGENT_DIR` file conventions (`ADR-0002`, `ADR-0008`). *If wrong*: if Pi maintainers or privacy-sensitive users object to any default append-only local telemetry file, this flips to **B** with `/gear doctor` offering a 1-keystroke enable.
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, reasonable reasoning for Option A. And as you saw in the previous question/answer, that's what I would have indepdendently argued!
 
 ---
 
 ### QST-DOCTOR-FIX-SCOPE: What should `/gear doctor --fix` be permitted to modify automatically?
-- Status: unanswered
+- Status: answered
 - Why asking: `/gear doctor` inspects both Pi's global `~/.pi/agent/settings.json` (`httpIdleTimeoutMs`, `retry`) and `pi-gear`'s own `~/.pi/agent/gear.json` / `<cwd>/.pi/gear.json`. Auto-editing Pi's host `settings.json` silently could surprise users or violate user-state consent (`CONVENTIONS.md` §4), whereas forcing manual JSON editing leaves most new users stuck on Pi's 14-second retry default.
 - Need: pick a letter (or override — any shape answers)
 
@@ -111,7 +111,7 @@ Options:
 **A — interactive-confirm-with-exact-diff-for-settings-json.** *Rationale*: Respects informed consent (`CONVENTIONS.md` §4 — never silently clobber host user settings, unlike **C**), preserves safe zero-side-effect default `/gear doctor`, and still gives new users a 1-keystroke fix for the single most common `flex` congestion failure (Pi's 14s retry / 5m idle default) instead of forcing manual JSON editing (**B**). *Confidence*: 0.90 — grounded in `CONVENTIONS.md` §4 and live `v0.5.3` `MALFORMED_RESPONSE` field reports. *If wrong*: if modifying `~/.pi/agent/settings.json` from an extension causes race conditions with Pi's own `/settings` writer, this flips to **B** (pure advisory doctor).
 
 **ANS:** (by Jérémie Lumbroso)
-[Fill this in]   <!-- literal placeholder — parser-significant, do not paraphrase -->
+Yes, Option A is great. I want to note that, the mechanized fix we provide is more likely to be correct because we know the format, etc., so this mechanized fix should make things more reliable for everyone. I think the model should be allowed to call the doctor (and maybe with opt-out "disableModelDoctorFix" or something).
 
 ---
 

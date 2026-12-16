@@ -9,5 +9,19 @@
     "history": [],
     "totalOccurrences": 1,
     "source": "panel"
+  },
+  {
+    "key": "lumbroso-commons-pi-gear:10::89b7ff5c8672::0",
+    "adrPath": "docs/adr/0010-model-attributed-savings-tracking-slow-earned-fast-budgets-and-iatrogenesis-guardrails.md",
+    "adrNumber": 10,
+    "questionText": "How should a future `pi-meditation` / `pi-freetime` idle-initiative package compose with `pi-gear`?",
+    "draftText": "OK, let's shelve this idea for now. (Deferred until a dedicated sibling package is scoped; `Option A` zero-dep `pi.events` separation preserved as standing design note.)",
+    "updatedAt": "2026-12-16T19:58:23.909Z",
+    "history": [
+      "Ok, let's shelve this idea for now. (Deferred until a dedicated sibling package is scoped; `Option A` zero-dep `pi.events` separation preserved as standing design note.)",
+      "O, let's shelve this idea for now. (Deferred until a dedicated sibling package is scoped; `Option A` zero-dep `pi.events` separation preserved as standing design note.)"
+    ],
+    "totalOccurrences": 1,
+    "source": "panel"
   }
 ]

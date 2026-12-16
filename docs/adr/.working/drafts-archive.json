@@ -500,5 +500,91 @@
     "source": "panel",
     "archivedAt": "2026-12-15T21:20:41.808Z",
     "reason": "promoted"
+  },
+  {
+    "key": "lumbroso-commons-pi-gear:12::2c9dcb0c4c74::0",
+    "adrPath": "docs/adr/0012-near-decomposable-provider-surface-registry-xai-batch-kimi-and-glm-surfaces.md",
+    "adrNumber": 12,
+    "questionText": "Should `BAN FP4` stay absolute across all OpenRouter endpoints, or exempt verified native first-party `mxfp4` weights (like Moonshot's own `moonshotai/mxfp4` & `moonshotai/highspeed` for Kimi K3.1 Pro)?",
+    "draftText": "OK, Option A. (It would not make sense that a natively quantized model be banned because forced quantization is something we reject to models that are not so!)",
+    "updatedAt": "2026-12-15T23:26:07.865Z",
+    "history": [
+      "OK, Option A.",
+      "OK, Option A. ",
+      "OK, Option A. (It would not make sense that a natively quantie"
+    ],
+    "totalOccurrences": 1,
+    "source": "panel",
+    "archivedAt": "2026-12-15T23:26:08.017Z",
+    "reason": "promoted"
+  },
+  {
+    "key": "lumbroso-commons-pi-gear:13::aacbae4221e2::0",
+    "adrPath": "docs/adr/0013-gear-doctor-diagnostics-and-granular-cross-session-savings-ledger.md",
+    "adrNumber": 13,
+    "questionText": "How should `/gear savings` identify projects and store cross-session cost records in `$PI_CODING_AGENT_DIR/gear-ledger.jsonl`?",
+    "draftText": "Yes, Option A, but this is a feature that nobody might use, or that some people might not use at all, so creating this ledger purely for this purpose, when it might not be used, because recomputing it is inefficient, is not a good reason. We should make this an option, and I think the right move is to make this opt-out: `pi-gear`'s entire purpose is to provide fluid token inference speed control, and the ledger is a log of that happening (or not), and we should make it easy to turn off (and the models should know how to do it), but it should be turn off-able in case the humans don't want the disk writes. In that case, it can degrade gracefully to computing them from the JSONLs maybe? but after confirmation, \"You don't have the savings ledger tracking turned on, so we have to recompute and it is a bit slow, are you sure you want to proceed?\" Since the savings ledger tracking can be turned off, when it is turned back on, we should record when that was so we can tell the user, I think?",
+    "updatedAt": "2026-12-16T19:55:29.295Z",
+    "history": [
+      "Yes, Option A, but this is a feature that nobody might use, or that some people might not use at all, so creating this ledger purely for this purpose, when it might not be used, because recomputing it is inefficient, is not a good reason. We should make this an option, and I think the right move is to make this opt-out: `pi-gear`'s entire purpose is to provide fluid token inference speed control, and the ledger is a log of that happening (or not), and we should make it easy to turn off (and the models should know how to do it), but it should be turn off-able in case the humans don't want the disk writes. In that case, it can degrade gracefully to computing them from the JSONLs maybe? but after confirmation, \"You don't have the savings ledger tracking turned on, ",
+      "Yes, Option A, but this is a feature that nobody might use, or that some people might not use at all, so creating this ledger purely for this purpose, when it might not be used, because recomputing it is inefficient, is not a good reason. We should make this an option, and I think the right move is to make this opt-out: `pi-gear`'s entire purpose is to provide fluid token inference speed control, and the ledger is a log of that happening (or not), and we should make it easy to turn off (and the models should know how to do it), but it should be turn off-able in case the humans don't want the disk writes. In that case, it can degrade gracefully to computing them from the JSONLs maybe? but after confirmation, \"You don't have the savings ledger tracking turned on,",
+      "Yes, Option A, but this is a feature that nobody might use, or that some people might not use at all, so creating this ledger purely for this purpose, when it might not be used, because recomputing it is inefficient, is not a good reason. We should make this an option, and I think the right move is to make this opt-out: `pi-gear`'s entire purpose is to provide fluid token inference speed control, and the ledger is a log of that happening (or not), and we should make it easy to turn off (and the models should know how to do it), but it should be turn off-able in case the humans don't want the disk writes. In that case, it can degrade gracefully to computing them from the JSONLs maybe? but after confirmation, \"You don't have the savings ledger tracking turned on, so",
+      "Yes, Option A, but this is a feature that nobody might use, or that some people might not use at all, so creating this ledger purely for this purpose, when it might not be used, because recomputing it is inefficient, is not a good reason. We should make this an option, and I think the right move is to make this opt-out: `pi-gear`'s entire purpose is to provide fluid token inference speed control, and the ledger is a log of that happening (or not), and we should make it easy to turn off (and the models should know how to do it), but it should be turn off-able in case the humans don't want the disk writes. In that case, it can degrade gracefully to computing them from the JSONLs maybe? but after confirmation, \"You don't have the savings ledger tracking turned on, so we have to recompute and it is a bit slow",
+      "Yes, Option A, but this is a feature that nobody might use, or that some people might not use at all, so creating this ledger purely for this purpose, when it might not be used, because recomputing it is inefficient, is not a good reason. We should make this an option, and I think the right move is to make this opt-out: `pi-gear`'s entire purpose is to provide fluid token inference speed control, and the ledger is a log of that happening (or not), and we should make it easy to turn off (and the models should know how to do it), but it should be turn off-able in case the humans don't want the disk writes. In that case, it can degrade gracefully to computing them from the JSONLs maybe? but after confirmation, \"You don't have the savings ledger tracking turned on, so we have to recompute and it is a bit slow, are you sure you want to proceed?\"",
+      "Yes, Option A, but this is a feature that nobody might use, or that some people might not use at all, so creating this ledger purely for this purpose, when it might not be used, because recomputing it is inefficient, is not a good reason. We should make this an option, and I think the right move is to make this opt-out: `pi-gear`'s entire purpose is to provide fluid token inference speed control, and the ledger is a log of that happening (or not), and we should make it easy to turn off (and the models should know how to do it), but it should be turn off-able in case the humans don't want the disk writes. In that case, it can degrade gracefully to computing them from the JSONLs maybe? but after confirmation, \"You don't have the savings ledger tracking turned on, so we have to recompute and it is a bit slow, are you sure you want to proceed?\" ",
+      "Yes, Option A, but this is a feature that nobody might use, or that some people might not use at all, so creating this ledger purely for this purpose, when it might not be used, because recomputing it is inefficient, is not a good reason. We should make this an option, and I think the right move is to make this opt-out: `pi-gear`'s entire purpose is to provide fluid token inference speed control, and the ledger is a log of that happening (or not), and we should make it easy to turn off (and the models should know how to do it), but it should be turn off-able in case the humans don't want the disk writes. In that case, it can degrade gracefully to computing them from the JSONLs maybe? but after confirmation, \"You don't have the savings ledger tracking turned on, so we have to recompute and it is a bit slow, are you sure you want to proceed?\" Since the savings ledger tracking can be turned off, when it is turned back on, ",
+      "Yes, Option A, but this is a feature that nobody might use, or that some people might not use at all, so creating this ledger purely for this purpose, when it might not be used, because recomputing it is inefficient, is not a good reason. We should make this an option, and I think the right move is to make this opt-out: `pi-gear`'s entire purpose is to provide fluid token inference speed control, and the ledger is a log of that happening (or not), and we should make it easy to turn off (and the models should know how to do it), but it should be turn off-able in case the humans don't want the disk writes. In that case, it can degrade gracefully to computing them from the JSONLs maybe? but after confirmation, \"You don't have the savings ledger tracking turned on, so we have to recompute and it is a bit slow, are you sure you want to proceed?\" Since the savings ledger tracking can be turned off, when it is turned back on, we should record when that was",
+      "Yes, Option A, but this is a feature that nobody might use, or that some people might not use at all, so creating this ledger purely for this purpose, when it might not be used, because recomputing it is inefficient, is not a good reason. We should make this an option, and I think the right move is to make this opt-out: `pi-gear`'s entire purpose is to provide fluid token inference speed control, and the ledger is a log of that happening (or not), and we should make it easy to turn off (and the models should know how to do it), but it should be turn off-able in case the humans don't want the disk writes. In that case, it can degrade gracefully to computing them from the JSONLs maybe? but after confirmation, \"You don't have the savings ledger tracking turned on, so we have to recompute and it is a bit slow, are you sure you want to proceed?\" Since the savings ledger tracking can be turned off, when it is turned back on, we should record when that was.",
+      "Yes, Option A, but this is a feature that nobody might use, or that some people might not use at all, so creating this ledger purely for this purpose, when it might not be used, because recomputing it is inefficient, is not a good reason. We should make this an option, and I think the right move is to make this opt-out: `pi-gear`'s entire purpose is to provide fluid token inference speed control, and the ledger is a log of that happening (or not), and we should make it easy to turn off (and the models should know how to do it), but it should be turn off-able in case the humans don't want the disk writes. In that case, it can degrade gracefully to computing them from the JSONLs maybe? but after confirmation, \"You don't have the savings ledger tracking turned on, so we have to recompute and it is a bit slow, are you sure you want to proceed?\" Since the savings ledger tracking can be turned off, when it is turned back on, we should record when that was so we can tell the user, I think?)"
+    ],
+    "totalOccurrences": 1,
+    "source": "panel",
+    "archivedAt": "2026-12-16T19:55:31.814Z",
+    "reason": "promoted"
+  },
+  {
+    "key": "lumbroso-commons-pi-gear:13::644a09f093ba::0",
+    "adrPath": "docs/adr/0013-gear-doctor-diagnostics-and-granular-cross-session-savings-ledger.md",
+    "adrNumber": 13,
+    "questionText": "Should the cross-session savings ledger record automatically by default (with opt-out), or require opt-in in `gear.json`?",
+    "draftText": "Yes, reasonable reasoning for Option A. And as you saw in the previous question/answer, that's what I would have indepdendently argued!",
+    "updatedAt": "2026-12-16T19:56:34.797Z",
+    "history": [
+      "Yes, reasonable reasoning ",
+      "Yes, reasonable reasoning for Option A",
+      "Yes, reasonable reasoning for Option A.",
+      "Yes, reasonable reasoning for Option A. ",
+      "Yes, reasonable reasoning for Option A. And a",
+      "Yes, reasonable reasoning for Option A. And as you ",
+      "Yes, reasonable reasoning for Option A. And as you saw in the previous question"
+    ],
+    "totalOccurrences": 1,
+    "source": "panel",
+    "archivedAt": "2026-12-16T19:56:34.936Z",
+    "reason": "promoted"
+  },
+  {
+    "key": "lumbroso-commons-pi-gear:13::e5689ff0869c::0",
+    "adrPath": "docs/adr/0013-gear-doctor-diagnostics-and-granular-cross-session-savings-ledger.md",
+    "adrNumber": 13,
+    "questionText": "What should `/gear doctor --fix` be permitted to modify automatically?",
+    "draftText": "Yes, Option A is great. I want to note that, the mechanized fix we provide is more likely to be correct because we know the format, etc., so this mechanized fix should make things more reliable for everyone. I think the model should be allowed to call the doctor (and maybe with opt-out \"disableModelDoctorFix\" or something).",
+    "updatedAt": "2026-12-16T19:58:15.707Z",
+    "history": [
+      "Yes, Option A is great. I want to note that, beca",
+      "Yes, Option A is great. I want to note that, the mechanized fix we provide is more likely to be correct",
+      "Yes, Option A is great. I want to note that, the mechanized fix we provide is more likely to be correct because we know the format",
+      "Yes, Option A is great. I want to note that, the mechanized fix we provide is more likely to be correct because we know the format, etc., so this mechanized fix should make things more reliable for everyone.",
+      "Yes, Option A is great. I want to note that, the mechanized fix we provide is more likely to be correct because we know the format, etc., so this mechanized fix should make things more reliable for everyone. ",
+      "Yes, Option A is great. I want to note that, the mechanized fix we provide is more likely to be correct because we know the format, etc., so this mechanized fix should make things more reliable for everyone. I think the model should be allowed to call the doctor (and maybe with opt-out",
+      "Yes, Option A is great. I want to note that, the mechanized fix we provide is more likely to be correct because we know the format, etc., so this mechanized fix should make things more reliable for everyone. I think the model should be allowed to call the doctor (and maybe with opt-out \"disableDoctor",
+      "Yes, Option A is great. I want to note that, the mechanized fix we provide is more likely to be correct because we know the format, etc., so this mechanized fix should make things more reliable for everyone. I think the model should be allowed to call the doctor (and maybe with opt-out \"disableDoctorFix\"",
+      "Yes, Option A is great. I want to note that, the mechanized fix we provide is more likely to be correct because we know the format, etc., so this mechanized fix should make things more reliable for everyone. I think the model should be allowed to call the doctor (and maybe with opt-out \"disableDoctorFix\" ",
+      "Yes, Option A is great. I want to note that, the mechanized fix we provide is more likely to be correct because we know the format, etc., so this mechanized fix should make things more reliable for everyone. I think the model should be allowed to call the doctor (and maybe with opt-out \"disableModelDoctorFix\" "
+    ],
+    "totalOccurrences": 1,
+    "source": "panel",
+    "archivedAt": "2026-12-16T19:58:16.095Z",
+    "reason": "promoted"
   }
 ]
