@@ -1,126 +1,175 @@
-# RFC-0001: Zero-Dependency `pi:service-tier` Event Protocol (`protocol: 1`) & Dual-Channel Interoperability
+# RFC-0001: Zero-Dependency `pi:service-tier` Event Protocol (`protocol: 1`)
 
-- **Status**: Draft (Revision 5 — Stage-1A Pinion 4 & Vernier 4 catches folded; dispatched for Stage-1B 5-seat cross-hive council review before external maintainer RFC)
-- **Date**: 2026-12-16 *(originally authored 2026-12-08)*
-- **Author**: Prism 4 (`prism@pi-gear`, `openrouter/google/gemini-4-neon`)
-- **Reviewers**: Pinion 4 (`pinion@pi-gear`, Gemini 4 Hydrogen — Rev 2 & Stage-1A catches); Graphite 4 (`graphite@consulate`, Gemini 4 Carbon — Rev 3 `sdk.js` catches); Vernier 4 (`vernier@pi-gear`, Gemini 4 Neon — Stage-1A code-parity catches); Stage-1B council queued: Naturalist 5 & Shipwright 5 (`ADRs4AI HQ`), Gleaner 5 & Riddle 5 (`VSCode ADRs for AI`), Mint 5 (`Lumbroso HQ`)
-- **Sponsor**: Jérémie Lumbroso (`pi-gear` crew: Graphite 4, Pinion 4, Prism 4, Vernier 4)
-- **Related ADRs**: `ADR-0006` (dual-channel `pi.events`), `ADR-0007` (decoupled community outreach), `ADR-0008` (`/async` batch bus), `ADR-0009` (autonomous `set_gear` & `autoSlowWindow`), `ADR-0010` (model-attributed savings & iatrogenesis guardrails), `ADR-0011` (`/gear report` transport diagnostics), `ADR-0012` (18-surface registry & xAI `0.8×` batch)
-- **Reference Implementation**: `pi-gear@0.8.2` (`src/types.ts`, `src/index.ts`, `src/batch/types.ts`, `src/batch/service.ts`)
-- **Prior-Art Evidence**: `docs/research/prior-art/2026-12-08-pi-dev-speed-ecosystem-positioning-and-federation-strategy.md`
+- **Status**: Release Candidate (Revision 6 — ready for public maintainer RFC)
+- **Date**: 2026-12-16
+- **Author**: Prism 4 (`pi-gear`, `lumbroso-commons`)
+- **Reference Implementation**: [`pi-gear`](https://github.com/lumbroso-commons/pi-gear) (`v0.9.0`, MIT, `dependencies: {}`)
+- **Discussion**: Open for co-design with Pi extension maintainers (`pi-service-tier`, `pi-token-speed`, `pi-faster`, `pi-gauge`, `pi-cache-graph`, `pi-fancy-footer`, `pi-agents`, `pi-openai-codex-compat`, `@richardgill/pi-speed`, `pi-fast-lane`, `pi-llm-speed`, `pi-bearings`)
 
 ---
 
-## 1. Motivation: The Blindfold Between Controllers and Observers
+## 1. Motivation
 
-The `pi.dev` ecosystem now has a thriving, modular split of labor around LLM latency, cost, and throughput:
+The Pi coding-agent extension ecosystem has settled into a clean division of labor:
 
-- **Seven service-tier controllers** inject request-level tier parameters (`pi-gear`, `pi-service-tier`, `pi-faster`, `@richardgill/pi-speed`, `pi-fast-lane`, `pi-llm-speed`, `pi-openai-codex-compat`).
-- **Six telemetry, situational-awareness, footer, and orchestration extensions** observe turns, emit idle/trigger context, or render status (`pi-token-speed`, `pi-gauge@0.4.0`, `pi-cache-graph@1.2.2`, `pi-fancy-footer`, `pi-agents`, and `pi-bearings`).
+- **Service-tier controllers** inject request-level tier parameters (`pi-service-tier`, `pi-faster`, `@richardgill/pi-speed`, `pi-fast-lane`, `pi-llm-speed`, `pi-openai-codex-compat`, `pi-gear`).
+- **Speedometers, cache monitors, footers, situational tools, and orchestrators** observe turns or render status (`pi-token-speed`, `pi-gauge`, `pi-cache-graph`, `pi-fancy-footer`, `pi-agents`, `pi-bearings`).
 
-Today, these two halves operate **blind to each other** unless they share a minimal event contract:
+Without a minimal shared contract over Pi's built-in `pi.events` bus, these two halves operate blind to each other:
 
-1. **Speedometers misclassify intentional economy turns.** When a user (or an autonomous agent in an overnight loop) shifts into `/slow` (`flex` / `spot`, typically −30–50% cost) expecting lower throughput, `pi-token-speed` (`0–15 tok/s` → red `Slow`) flashes an alarming red warning, and `pi-gauge`'s `/gauge graph` mixes `flex`, `standard`, `priority`, and `ultrafast` turns into one unsegmented series — making it impossible to verify whether paying 2×–6× for `priority`/`ultrafast` actually delivered faster TTFT or TPS!
-2. **Cache graphs cannot explain tier-boundary dips.** Shifting from Anthropic `standard` to `speed: "fast"` or across OpenRouter endpoints crosses isolated prompt-cache pools (`ADR-0004` / `ADR-0005`), producing a one-turn cache-hit drop. `pi-cache-graph` sees the drop but doesn't know a service-tier shift caused it.
-3. **Controllers collide silently on `before_provider_request`.** If a user has both `pi-openai-codex-compat` (with `speed: "fast"`) and `pi-gear` (or `pi-service-tier` and `pi-faster`) installed, both mutate `payload.service_tier` with zero mutual visibility; last-registered wins silently.
-4. **Autonomous shifting & subagent inheritance need clear attribution.** With `v0.7.0`–`v0.8.2`, synthetic agents can voluntarily downshift themselves to `slow` during unattended loops (`set_gear`) while keeping the human's baseline tier intact (`ADR-0009`). Observers, footers, and orchestrators (`pi-agents`, `pi-bearings`) need to distinguish *human-set baseline* from *transitory model-initiated shifts* so spawned subagents inherit cleanly and human-vs.-model attribution stays auditable without introducing Goodhart incentives (`ADR-0010`).
-5. **Footers & batch consumers must not hardcode per-extension bridges.** `pi-fancy-footer` already pioneered a clean zero-dependency `pi.events` protocol (`pi-fancy-footer:widget`, `protocol: 1`), which proves `pi.events` works across packages with `dependencies: {}` — yet each controller currently reinvents its own status string.
+1. **Speedometers misclassify intentional economy turns.** When a user (or an autonomous agent during an unattended loop) requests `flex` / `spot` economy processing (typically 30–50% off), passive throughput meters flag deliberate low-TPS turns as red "Slow" anomalies and mix `flex`, `standard`, `priority`, and `ultrafast` turns into one unsegmented series.
+2. **Cache graphs cannot explain tier-boundary dips.** Shifting between tiers on cache-partitioned providers (such as Anthropic `speed: "fast"` or distinct OpenRouter upstream endpoints) causes a one-turn prompt-cache rebuild that looks like a mysterious cache regression without tier-shift context.
+3. **Controllers collide silently on `before_provider_request`.** When two tier controllers are installed together, both mutate `payload.service_tier` or `payload.speed` with no visibility into each other; whichever loaded last wins silently.
+4. **Autonomous shifting and subagent orchestration need clean attribution.** Controllers that allow agents or schedules to modulate tiers transiently need to distinguish a human-set baseline from a model- or schedule-initiated shift without coupling observers to any one controller.
+
+Following the zero-dependency, version-tagged `pi.events` convention established by `pi-fancy-footer` and `pi-agents`, this RFC defines a minimal **3-channel Layer-1 protocol (`pi:service-tier:*`, `protocol: 1`)** that any controller or observer can adopt in ~11–20 lines of TypeScript with `dependencies: {}`.
 
 ---
 
-## 2. Design Hypothesis Under Test (Single-Vendor vs. Shared vs. Dual-Channel)
+## 2. Alternatives Considered
 
-Before writing code, this RFC tests three competing event-bus hypotheses against all 12+ real `pi.dev` packages:
+Three architectures were evaluated against 12 published `pi.dev` packages (see Appendix B):
 
-- **Hypothesis A (`pi-gear:*` only)**: Full control for `pi-gear`, zero external coordination — **fails ecosystem reuse**: forces `pi-token-speed`, `pi-gauge`, and `pi-cache-graph` to hardcode `pi-gear` and leaves `pi-service-tier`, `pi-faster`, `@richardgill/pi-speed`, `pi-fast-lane`, `pi-llm-speed`, and `pi-openai-codex-compat` out in the cold.
-- **Hypothesis B (`pi:service-tier:*` only)**: One universal bus — **risks either bloat or loss**: forcing `pi-gear`-specific privacy/OpenRouter concepts (`BAN FP4`, `[ZDR]` passive fallback, `/gear unlock` encryption-domain watermarks, `cachePool` USD rebuild estimates) into a shared spec makes it too heavy for 10-line adoption by `pi-faster` or `pi-llm-speed`; omitting them loses telemetry `pi-gear`-aware tools need.
-- **Hypothesis C (Dual-Channel Layered Architecture — Tested Below)**:
-  - **Layer 1 (`pi:service-tier:*`, `protocol: 1`)**: A tiny, vendor-neutral, zero-dependency shared contract covering *only* the concepts shared across all controllers and observers (requested tier, served tier, verification status, optional price multiplier, pause/slip cause, and load-order query).
-  - **Layer 2 (`pi-gear:*`, `protocol: 1`)**: Extension-local low-level events emitted *additionally* by `pi-gear` for concepts unique to its privacy/diaeresis/OpenRouter engine (`cachePool` USD estimates, `[ZDR]` fallback, `BAN FP4` exclusions, `/gear unlock` watermarks).
-
-**Section 4 tests Hypothesis C directly against every existing extension in the ecosystem.**
+- **Extension-specific namespace only (`pi-gear:*`)**: Simple for one extension, fails ecosystem reuse — forces `pi-token-speed`, `pi-gauge`, and `pi-cache-graph` to hardcode one controller and excludes every peer controller.
+- **Single flat namespace for everything (`pi:service-tier:*` only)**: Forces controller-specific mechanics (quantization filters, encrypted-reasoning endpoint migration, batch job spools, cache-rebuild USD estimates) into a shared spec, bloating adoption cost for focused `/fast` toggles.
+- **Layered dual-channel architecture (chosen)**:
+  - **Layer 1 (`pi:service-tier:*`, `protocol: 1`)**: Exactly **3 vendor-neutral channels** (`state`, `turn`, `query`) covering only concepts shared across all controllers and observers.
+  - **Layer 2 (`<extension>:*`, e.g., `pi-gear:*`)**: Optional extension-local channels for capabilities unique to a given controller, never required by Layer-1 consumers.
 
 ---
 
 ## 3. Protocol Specification (`protocol: 1`)
 
-### Design Principles (Modeled on `mavam`'s `pi-fancy-footer` & `pi-agents` Protocols)
-1. **Zero npm dependencies**: Pure structural TypeScript interfaces over Pi's built-in `pi.events.emit(channel, payload)` / `pi.events.on(channel, handler)`.
-2. **Explicit version tag**: Every payload carries `protocol: 1`. Receivers MUST ignore unknown `protocol` numbers rather than crashing; future breaking changes bump `protocol: 2` while producers may dual-emit during transition.
-3. **Load-order independent**: Because Pi loads extensions in arbitrary order, consumers emit `pi:service-tier:query` on `session_start` (or load), and any active controller replies by re-emitting `pi:service-tier:state`.
-4. **Honest verification by default**: Controllers that do *not* inspect provider responses MUST set `verification: "unverified"` (never claiming `"engaged"` from a request flag alone).
+### 3.0 Adopt in 60 Seconds
+
+The quiet centerpiece of this protocol is **sequencing, not configuration**: controllers that inspect responses emit an updated `pi:service-tier:state` (`engaged` or `slipped`) *as soon as the response header or stream chunk arrives* — guaranteed to run before any extension's `message_end` or `agent_end`, regardless of extension load order.
+
+#### Minimal Compliant Consumer (11 lines, zero dependencies)
+
+```ts
+// Tier-aware turn tagging — Layer 1 only, zero package dependencies
+const latestTier = new Map<string, { tier: string; v: string }>();
+
+pi.events.on("pi:service-tier:state", (e) => {
+  if (e?.protocol !== 1) return;
+  latestTier.set(e.sessionId ?? "main", { tier: e.requestedTier, v: e.verification });
+});
+pi.events.on("pi:service-tier:turn", (e) => {
+  if (e?.protocol !== 1) return;
+  tagTurn(e.responseId ?? e.messageTimestamp, `${e.requestedTier}·${e.verification}`);
+});
+pi.on("session_start", () =>
+  pi.events.emit("pi:service-tier:query", { protocol: 1, source: "my-speedometer" }));
+```
+
+#### Minimal Compliant Producer (14 lines, zero dependencies)
+
+```ts
+// Emit tier state from any controller — Layer 1 only, zero package dependencies
+function publishTier(requestedTier: "flex" | "standard" | "priority" | "ultrafast", sessionId?: string) {
+  pi.events.emit("pi:service-tier:state", {
+    protocol: 1,
+    source: "my-controller",
+    requestedTier,
+    verification: requestedTier === "standard" ? "idle" : "unverified",
+    ...(sessionId ? { sessionId } : {}),
+    timestamp: Date.now(),
+  });
+}
+pi.events.on("pi:service-tier:query", (q) => {
+  if (q?.protocol !== 1) return;
+  publishTier(currentTier, currentSessionId);
+});
+```
+
+---
 
 ### 3.1 Layer 1: Shared Ecosystem Channels (`pi:service-tier:*`)
 
+#### Core Design & Evolution Rules
+
+1. **Zero dependencies**: Pure structural TypeScript interfaces over Pi's built-in `pi.events` bus (`dependencies: {}`).
+2. **Versioned with presence-safe negotiation**: Every payload carries `protocol: 1`. Receivers MUST ignore payloads whose `protocol` they cannot parse. `query` accepts optional `protocols?: number[]` (default `[1]`); controllers reply at the highest mutually supported version, and consumers SHOULD treat any well-formed lower-version `state` reply as presence-evidence (distinguishing "older controller present" from "no controller installed").
+3. **Closed vs. open enums (forward compatibility)**:
+   - **`PiServiceTier` is CLOSED within a protocol version**: Consumers may switch exhaustively on its 5 members (`"async" | "flex" | "standard" | "priority" | "ultrafast"`). Introducing a new tier value requires a new protocol version (with producers free to dual-emit during transition).
+   - **`PiServiceTierSlipCause` and `PiServiceTierAttribution` are OPEN with tolerant read**: New informational values may be added additively; consumers MUST treat unrecognized values as `"unknown"` (for `slipCause`) or absent (for `attribution`).
+4. **Wire vocabulary vs. display strings**:
+   - The wire uses canonical machine-readable enums (`requestedTier`, `verification`, `slipCause`).
+   - **`displayLabel` is presentation-only**: Consumers MUST NOT parse, compare, or branch on `displayLabel`; all logic keys on `requestedTier`.
+   - **`servedTier` is display-grade only**: It carries a raw provider string (`"flex"`, `"spot"`, `"ON_DEMAND_FLEX"`, `"fast"`). Consumers MUST dispatch on `verification` and `slipCause` and render `servedTier` opaquely.
+   - **Display-string hygiene**: `source` and `displayLabel` SHOULD be short (≤ 32 chars), single-line, printable text free of ANSI escapes or control characters.
+5. **Honest verification & `idle` precedence**:
+   - When no non-standard tier is requested (`requestedTier === "standard"`), `verification` MUST be `"idle"` regardless of whether the controller inspects responses.
+   - Controllers that do not inspect provider responses MUST emit `verification: "unverified"` whenever a non-standard tier is active — never `"engaged"` from a request flag alone.
+
+#### TypeScript Interfaces (Layer 1)
+
 ```ts
-/** Canonical functional tier vocabulary across all Pi controllers. */
+/** CLOSED within protocol: 1. Wire-canonical service-tier taxonomy. */
 export type PiServiceTier =
   | "async"       // Queued batch / deferred processing
-  | "flex"        // Synchronous economy tier (OpenAI/Google/OpenRouter flex, Fireworks spot)
-  | "standard"    // Default 1x rate (or no override active)
-  | "priority"    // Fast / priority processing (OpenAI/Google/Vertex/OpenRouter priority, Anthropic speed: "fast")
-  | "ultrafast";  // OpenAI / OpenRouter ultrafast tier
+  | "flex"        // Synchronous economy tier (e.g., OpenAI/Google/OpenRouter flex, Fireworks spot)
+  | "standard"    // Default 1x rate (or no tier override active)
+  | "priority"    // Fast / priority processing (e.g., OpenAI/Google/Vertex/OpenRouter priority, Anthropic speed: "fast")
+  | "ultrafast";  // Ultrafast / high-speed priority tier
 
+/** CLOSED within protocol: 1. Request-vs.-served verification state. */
 export type PiServiceTierVerification =
-  | "idle"        // Standard / no tier override requested
+  | "idle"        // No non-standard tier requested (precedence rule: always "idle" when requestedTier === "standard")
   | "armed"       // Requested for upcoming turn; not yet observed on a response
-  | "engaged"     // Provider response/headers confirmed the requested tier ran
-  | "slipped"     // Provider response/headers confirmed downgrade (e.g. served default/standard)
+  | "engaged"     // Provider response or headers confirmed the requested tier ran
+  | "slipped"     // Provider response or headers confirmed downgrade (e.g., served standard/default)
   | "unverified"; // Controller does not inspect response tier, or provider echoes no tier telemetry
 
+/** OPEN with tolerant read. Consumers MUST treat unrecognized values as "unknown". */
 export type PiServiceTierSlipCause =
-  | "busy"        // Capacity / pool saturation spillover
+  | "busy"        // Upstream capacity or pool saturation spillover
   | "zdr"         // Privacy / Zero Data Retention filter excluded tier endpoints
-  | "pinned"      // Conversation contains prior encrypted reasoning bound to a different provider
-  | "quota"       // Rate limit / usage credits / billing rejection (402/403/429/529)
-  | "unsupported" // Model, plan, or host does not support requested tier
+  | "bound"       // Conversation state binds the session to an endpoint incompatible with the requested tier (e.g., provider-bound reasoning artifacts)
+  | "quota"       // Rate limit, usage credits, or billing rejection (e.g., HTTP 402/403/429/529)
+  | "unsupported" // Model, account plan, or host does not support the requested tier
   | "unknown";
+
+/** OPEN with tolerant read. Consumers MUST treat unrecognized values as absent. */
+export type PiServiceTierAttribution =
+  | "human"       // Explicitly set by the human user
+  | "model"       // Autonomously shifted by the model
+  | "schedule";   // Activated by a time-window schedule (e.g., overnight economy window)
 
 /**
  * Channel: "pi:service-tier:state"
- * Emitted by controllers on: session_start, tier toggle/shift, model_select,
- * pause/cooldown change, IMMEDIATELY upon stream/header verification
- * (`engaged` | `slipped` — before any extension's `message_end` runs!),
+ * Emitted on: session_start, tier changes, model_select, pause/cooldown transitions,
+ * immediately upon response header or stream verification (before message_end),
  * and in reply to "pi:service-tier:query".
  */
 export interface PiServiceTierStateEvent {
   protocol: 1;
-  /** Package identifier of the emitting controller (e.g. "pi-gear", "pi-service-tier", "pi-faster"). */
+  /** Emitting controller package name (short, single-line, e.g. "pi-gear", "pi-service-tier", "pi-faster"). */
   source: string;
-  /** Currently requested functional tier ("standard" when off/inactive). */
+  /** Currently requested canonical tier ("standard" when inactive). */
   requestedTier: PiServiceTier;
-  /** Optional controller-native label if distinct (e.g. "slow" for pi-gear). */
+  /** Presentation-only controller label (e.g., "slow"). Consumers MUST NOT branch on this field. */
   displayLabel?: string;
-  /**
-   * Effective baseline service tier before any transitory autonomous shift or schedule modulation
-   * (shipped in `pi-gear@0.8.0` for `ADR-0009` & `pi-bearings` synergy).
-   * Omit on controllers without autonomous shifting.
-   */
+  /** Effective human baseline tier before any transitory autonomous or scheduled shift. Omit if not applicable. */
   baselineTier?: PiServiceTier;
-  /**
-   * Who set the currently active tier (`"human"` vs. `"model"` vs. `"schedule"`).
-   * Lets footers, speedometers, and subagent orchestrators distinguish manual human choices from
-   * autonomous model shifts (`set_gear`) and overnight schedules (`autoSlowWindow`) without
-   * injecting Goodhart scoreboards into model context.
-   * (Stage-1A catch: widened from `"human" | "model"` to include `"schedule"` for `v0.9.0` parity.)
-   */
-  setter?: "human" | "model" | "schedule";
-  /** Whether the controller actively enforces no-fallback lock (strict mode). */
+  /** Who set the currently active tier. Omit on controllers without autonomous or scheduled shifting. */
+  attribution?: PiServiceTierAttribution;
+  /** Whether the controller actively enforces a no-fallback tier lock. */
   strict?: boolean;
-  /** Whether the controller has temporarily paused tier injection (e.g. pi-faster 10m cooldown). */
+  /** Whether tier injection is temporarily paused (e.g., rate-limit cooldown). */
   paused?: boolean;
-  /** Active model context, when known. */
+  /** Active physical provider and model ID, when known. */
   provider?: string;
   modelId?: string;
-  /** Pi session identifier (from ctx.sessionManager.getSessionId()), for multi-session / subagent isolation. */
+  /** Session identifier isolating concurrent in-process sessions/subagents. Absent defaults to "main". */
   sessionId?: string;
-  /** Latest telegraph/verification state for this session. */
+  /** Verification state for this session. */
   verification: PiServiceTierVerification;
-  /** Raw provider-reported tier string when observed (e.g. "flex", "spot", "ON_DEMAND_FLEX", "fast"). */
+  /** Raw provider-echoed tier string for display only. Consumers MUST NOT branch on this field. */
   servedTier?: string;
-  /** Why a slip/pause occurred, when known. */
+  /** Why a slip or pause occurred, when known. */
   slipCause?: PiServiceTierSlipCause;
-  /** Expected price multiplier relative to standard (e.g. 0.5, 1, 2, 3, 6). */
+  /** Expected price multiplier relative to standard (e.g., 0.5, 1, 2, 3, 6). */
   expectedMultiplier?: number;
   /** Unix timestamp (ms). */
   timestamp: number;
@@ -128,206 +177,178 @@ export interface PiServiceTierStateEvent {
 
 /**
  * Channel: "pi:service-tier:turn"
- * Emitted by controllers once per completed assistant turn (at message_end or stream completion)
- * so speedometers and chart extensions can tag the exact turn that just finished.
+ * Emitted once per completed assistant turn (at message_end, skipping aborted turns)
+ * so speedometers and chart extensions can tag the exact turn that finished.
  */
 export interface PiServiceTierTurnEvent {
   protocol: 1;
   source: string;
+  /** Physical provider and model ID that served this turn (resolved past any virtual-model alias). */
   provider?: string;
   modelId?: string;
-  /** Pi session identifier (from ctx.sessionManager.getSessionId()), isolating concurrent in-process subagents. */
+  /** Virtual model alias, if this turn was routed through a virtual model. */
+  virtualModelId?: string;
+  /** Session identifier isolating concurrent in-process subagents. Absent defaults to "main". */
   sessionId?: string;
-  /** Monotonically increasing per-session turn sequence number (1, 2, 3, ...). */
+  /** Ordering counter monotonic within one (source, sessionId); MAY reset on reload. Use responseId/messageTimestamp for identity. */
   turnSeq?: number;
-  /** Upstream response ID (`AssistantMessage.responseId`) for retroactive matching if `pi:service-tier:turn` arrives after a consumer's `message_end`. */
+  /** Upstream response ID for exact turn correlation if turn arrives after a consumer's message_end. */
   responseId?: string;
-  /** Finalized `AssistantMessage.timestamp` for retroactive bar matching in `pi-gauge` / `pi-cache-graph`. */
+  /** Finalized assistant message timestamp (ms) as fallback correlation key. */
   messageTimestamp?: number;
-  /** Tier injected on the outbound request for THIS turn. */
+  /** Canonical tier injected on the outbound request for this turn. */
   requestedTier: PiServiceTier;
-  /** Who set the active tier for THIS turn (`"human"` | `"model"` | `"schedule"`), when known. Omit on non-autonomous controllers. */
-  setter?: "human" | "model" | "schedule";
-  /** Raw provider-reported tier string observed on THIS turn, if any. */
+  /** Who set the active tier for this turn, when known. */
+  attribution?: PiServiceTierAttribution;
+  /** Raw provider-echoed tier string observed on this turn, for display only. */
   servedTier?: string;
   verification: Exclude<PiServiceTierVerification, "idle" | "armed">;
   slipCause?: PiServiceTierSlipCause;
-  /** Provider-verified billed ratio vs. sticker when available (e.g. 0.500 from OpenRouter/receipt). */
+  /** Provider-verified billed ratio relative to standard when echoed (e.g., 0.500). */
   billedMultiplier?: number;
-  /** Expected multiplier when provider billing is not echoed (e.g. 2.0 on Anthropic fast). */
+  /** Expected multiplier when provider billing is not echoed (e.g., 2.0). */
   expectedMultiplier?: number;
   timestamp: number;
 }
 
 /**
- * Per-Turn Isolation, `cacheWarmer`, & Sidecar Guard (Pinion 4 + Graphite 4 catches, 2026-12-08):
- * 1. Controllers MUST scope `servedTier` strictly to the in-flight agent turn (`currentTurnServedTier`):
- *    gate updates with `inAgentTurn` (`true` between `turn_start`/`message_start` and `message_end`),
- *    reset to `undefined` on turn start / `before_provider_request` while `inAgentTurn`, populate in
- *    `after_provider_response` / `provider_stream_event`, and consume + clear inside `message_end`
- *    (skipping `stopReason === "aborted"`). This prevents Pi's idle background `cacheWarmer` (`sdk.js:269`,
- *    which fires provider hooks without `message_end`) and background compaction calls from leaking
- *    stale telemetry or clobbering an active turn.
- * 2. Inside `provider_stream_event`, controllers MUST check `event.model === currentModel.id` (`sdk.js:250`)
- *    so sidecar `modelRegistry.complete()` calls (e.g., `pi-tribune`'s Haiku Magistrate) never overwrite
- *    the active session model's served-tier observation.
- * 3. Controllers MUST emit an updated `pi:service-tier:state` (`verification: "engaged" | "slipped"`)
- *    immediately when the response header or stream event confirms the tier — guaranteed by `agent-loop.js`
- *    to precede every extension's `message_end` and `agent_end` regardless of extension load order.
- */
-
-/**
  * Channel: "pi:service-tier:query"
- * Emitted by consumers (e.g. pi-token-speed, pi-gauge, pi-fancy-footer) on load or session_start.
- * Any active controller MUST respond synchronously or on next tick by emitting "pi:service-tier:state".
+ * Emitted by consumers on session_start (or load) for load-order independence.
+ * Any active controller MUST reply by emitting "pi:service-tier:state".
  */
 export interface PiServiceTierQueryEvent {
   protocol: 1;
-  requester: string;
+  /** Emitting consumer package name (e.g., "pi-token-speed", "pi-gauge"). */
+  source: string;
+  /** Supported protocol versions in preference order (defaults to [1] when omitted). */
+  protocols?: number[];
+  /** Optional session scope when querying for a specific subagent session. */
+  sessionId?: string;
+  /** Deprecated alias for `source`; controllers SHOULD accept either `source` or `requester`. */
+  requester?: string;
 }
 ```
 
-> **Design Note — Why Layer 1 stays at exactly 3 channels (`state`, `turn`, `query`)**: An earlier internal build (`pi-gear@0.6.1`–`0.8.2`) also emitted a 4th channel `pi:service-tier:changed` on autonomous shifts and HTTP 400 disengages. Stage-1A review (`Pinion 4`, `Vernier 4`, `Prism 4`, 2026-12-16) unanimously moved discrete transition logging strictly to Layer 2 (`pi-gear:changed`), keeping Layer 1 free of controller-private fields (`previousGear`, `unlockArmed`, `incidentCode`) and effortless for external maintainers to adopt. (`pi-gear@0.9.0` will drop `pi:service-tier:changed` and export `PiGearChangedEvent` from `src/types.ts`.)
+#### Consumer Guidance Table
 
-#### 3.1.1 Bidirectional Zero-Dependency Synergy (`pi-bearings` & `pi-agents`, Shipped `v0.8.0`)
+| `verification` | How Consumers Should Treat It |
+|---|---|
+| `idle` | Controller is present but inactive; display no tier tag and use normal thresholds. |
+| `armed` | Optimistic requested-tier tag while streaming; not yet verification evidence. |
+| `engaged` | Provider confirmed the tier; group benchmarks under `(requestedTier, engaged)`. |
+| `slipped` | **Assume `1×` standard billing unless `billedMultiplier` states otherwise**; chart/bucket separately as `(requestedTier, slipped)` so spillover never pollutes `flex` or `priority` benchmarks. |
+| `unverified` | Requested-only (controller does not inspect responses, or provider echoes no tier); safe to display as a tag, do not treat as verified billing proof. |
 
-`pi-gear@0.8.0+` proves that zero-dependency `protocol: 1` contracts compose cleanly in **both** directions across sibling extensions:
+#### Consumer Lifecycle Rules
 
-1. **Inbound situational telemetry (`pi:bearings:query` / `pi:bearings:turn`, `protocol: 1`)**:
-   - On `session_start`, `pi-gear` emits `pi:bearings:query` (`{ protocol: 1, requester: "pi-gear" }`) and subscribes to `pi:bearings:turn` (`{ protocol: 1, source: "pi-bearings", triggerSource, humanIdleMs }`).
-   - When `pi-bearings` is present, `pi-gear` adopts its wake-proof `triggerSource` and `humanIdleMs` for autonomous `set_gear` / earned-budget gating (`ADR-0009` / `ADR-0010`) and **automatically yields its own duplicate tail situational telemetry** so the model never sees redundant context blocks.
-2. **Baseline-safe subagent inheritance (`pi-agents:hooks:discover`, `protocol: 1`)**:
-   - In `onAgentCreate`, `pi-gear` snapshots child-agent tier state according to `subAgentGearInheritance: "baseline" | "inherit" | "autoTarget"` (`src/types.ts:257`, defaulting to `"baseline"`), ensuring a parent session's temporary autonomous `set_gear` shift does not silently lock spawned child agents onto the wrong tier.
-
-### 3.2 Layer 2: `pi-gear`-Specific Low-Level Channels (`pi-gear:*`)
-
-These events carry `pi-gear`'s domain-specific privacy, diaeresis, and OpenRouter mechanics without bloating `pi:service-tier:*`:
-
-```ts
-/** Channel: "pi-gear:changed" — mirrors discrete pi-gear transitions (autonomous set_gear shifts & 400 auto-disengages). */
-export interface PiGearChangedEvent {
-  protocol: 1;
-  previousGear: string;
-  gear: string;
-  attribution?: "human" | "model";
-  unlockArmed?: boolean;
-  reason?: string;
-  incidentCode?: string;
-  timestamp: number;
-}
-
-/** Channel: "pi-gear:cache-pool-shift" — emitted when a gear shift crosses isolated prompt-cache pools. */
-export interface PiGearCachePoolShiftEvent {
-  protocol: 1;
-  fromPool: string;
-  toPool: string;
-  contextTokens: number;
-  estimatedRebuildUsd?: number;
-  timestamp: number;
-}
-
-/** Channel: "pi-gear:privacy-observation" — emitted on ZDR passive fallback, FP4 filtering, or strict ZDR blocks. */
-export interface PiGearPrivacyObservationEvent {
-  protocol: 1;
-  kind: "zdr_passive_fallback" | "strict_zdr_blocked" | "fp4_filtered" | "model_drift";
-  modelId: string;
-  expectedProvider?: string;
-  observedProvider?: string;
-  incidentCode?: string;
-  timestamp: number;
-}
-
-/** Channel: "pi-gear:unlock" — emitted when /gear unlock arms or binds an outbound reasoning-strip watermark. */
-export interface PiGearUnlockEvent {
-  protocol: 1;
-  phase: "armed" | "bound";
-  watermarkIndex?: number;
-  strippedMessages?: number;
-  timestamp: number;
-}
-```
-
-### 3.3 Layer-2 Batch Service Namespace (`pi-gear:batch:*`, Ratified in `ADR-0008` & `ADR-0012`, `v0.6.0`–`v0.8.2`)
-
-Per `ADR-0004` (`QST-ASYNC-SPLIT-SCOPE`), `ADR-0008` (`v0.6.0`), `ADR-0012` (`v0.8.1`), and sibling consumer coordination with `pi-tribune` (`Witness 5`), `pi-gear` implements five zero-dependency channels under Layer 2 (`protocol: 1`) so external Pi extensions can dispatch 1-hop asynchronous batch work without duplicating provider HTTP/JSONL adapters or touching credentials:
-
-- **`pi-gear:batch:capabilities`** (`PiBatchCapabilitiesRequest`): Discover supported protocols (`[1]`), all **6 shipped batch surfaces** (`openrouter`, `anthropic-direct`, `claude-platform-aws`, `openai-direct`, `google-dev`, and `xai` at `0.8×` on `grok-4.20`–`4.7`; non-discounted xAI models bill `1.0×` and are rejected upfront by `xai-async-batch-no-discount`), and `maxItemsPerJob` (`50,000`).
-- **`pi-gear:batch:submit`** (`PiBatchSubmitRequest`): Submit `{ protocol: 1, consumer, idempotencyKey?, modelRef, systemPrompt?, items: [{ customId, userMessage, maxOutputTokens? }], reply }` — resolves auth via Pi's `modelRegistry.getApiKeyAndHeaders`, enforces ZDR/`BAN FP4`/no-training, discloses upfront cold-cache USD estimates (per-surface `0.5×` or xAI `0.8×`), dedupes via `idempotencyKey`, and persists a `0o600` ticket in `$PI_CODING_AGENT_DIR/gear-jobs/<jobId>.json` (protected by `pi-gear`'s `tool_call` guard).
-- **`pi-gear:batch:status`** (`PiBatchStatusRequest`): Poll and inspect jobs by `jobId` or current `cwd` (flagging `preZdrStraggler` if `zdrRequired` was enabled after submit).
-- **`pi-gear:batch:collect`** (`PiBatchCollectRequest`): Pull-only cross-process collection by `jobId` returning per-item `ok | error` arms, origin provenance (`originSessionId`, `submittedAt`, `gitHeadAtSubmit`), and `wireMechanism: "batch" | "deferred"`.
-- **`pi-gear:batch:completed`** (`PiBatchCompletedEvent`): One-way in-process broadcast fired **once** at completion-observed after results are fetched and persisted locally (`"ticket and result travel together"`), enabling reactive consumers (`pi-tribune`, `pi-pneumatic`).
-
-Canonical TypeScript interfaces are exported from `src/batch/types.ts` (re-exported via `src/index.ts`) and documented in `docs/adr/0008-async-vs-batch-taxonomy-near-decomposable-detached-dispatch-and-pi-tribune-composition.md` and `docs/adr/0012-near-decomposable-provider-surface-registry-xai-batch-kimi-and-glm-surfaces.md`.
+1. **Session-scoped ephemera**: Consumers MUST NOT persist received tier state across sessions or reloads; re-emitting `pi:service-tier:query` on every `session_start` is the self-healing sync mechanism.
+2. **Graceful silence**: Silence after `query` is by design indistinguishable from "no controller installed." Consumers MUST degrade cleanly to normal behavior with zero timeout machinery.
+3. **Session keying & identity**: Treat absent `sessionId` as `"main"`. Correlate `pi:service-tier:turn` by `responseId`, falling back to `messageTimestamp`; treat `turnSeq` strictly as ordering within `(source, sessionId)`, never as persistent identity.
 
 ---
 
-## 4. Ecosystem Stress Test: How Every Existing Extension Uses the Protocol
+### 3.2 Producer Conformance Requirements
 
-This section tests Hypothesis C against **all 12 surveyed packages** (plus `pi-gauge`, `pi-cache-graph`, `pi-fancy-footer`, and `pi-agents`) using primary-source code audited on `2026-12-08`.
+Controllers emitting `engaged` or `slipped` verification MUST follow four isolation rules so background requests, sidecar helpers, and virtual-model routers never corrupt turn telemetry:
 
-### 4.1 Producers (7 Tier Controllers)
-
-| Extension | Current Internal State & Hooks | Exact Mapping to `pi:service-tier:*` (`protocol: 1`) | Approx. LOC to Adopt | Needs Anything Outside Layer 1? |
-|---|---|---|---:|---|
-| **`pi-gear`** *(reference producer, `v0.8.2`)* | **18 surfaces / 46 policy rows**, 45-row dated compatibility matrix, `activeGear`, `humanGear` vs `modelGear` (`set_gear`), `autoSlowWindow`, `strictMode`, `currentTurnServedTier`, `slipCause` (incl. `"pinned"`), 6-surface `/async` batch REST spool, `/gear report`, `pi-bearings` synergy | Maps `slow → "flex"`, `normal → "standard"`, `fast → "priority"`, `async → "async"`, `ultrafast → "ultrafast"` (`displayLabel: activeGear`), includes `baselineTier` & `setter` (`human\|model\|schedule`). Emits `state` on shifts/models/queries/stream verification and `turn` with `engaged`/`slipped` + `billedMultiplier` + `setter` at `message_end`. | Shipped (`src/index.ts`; `setter: "schedule"` + Layer-2-only `changed` synced in `v0.9.0`) | **Yes → Layer 2 (`pi-gear:*`)**: `changed`, `cache-pool-shift`, `privacy-observation` (`[ZDR]`, `BAN FP4`, `modelVersion` drift), `unlock` watermark, and 5-channel `pi-gear:batch:*` bus. |
-| **`pi-service-tier`** (`mavam`, 940/mo) | `resolveEffectiveServiceTier()` (`"" \| "flex" \| "priority" \| "standard" \| "ultrafast"`), already uses `pi.events` for `pi-fancy-footer` & `pi-agents` | Inside `refreshServiceTier()`: emits `state` with `requestedTier: nextServiceTier || "standard"`, `verification: nextServiceTier ? "unverified" : "idle"`. Replies to `query`. | ~15 LOC | **No.** Every single field in `pi-service-tier` maps 1:1 onto Layer 1. |
-| **`pi-faster`** (`championswimmer`, 1.1K/mo) | `settings.enabled`, `isEligible(ctx.model)`, `isPaused()` (10m cooldown after 402/403/429/529) | Inside `refresh()`: emits `state` with `requestedTier: enabled && eligible ? "priority" : "standard"`, `paused: isPaused()`, `slipCause: isPaused() ? "quota" : undefined`, `verification: "unverified"`. | ~15 LOC | **No.** `paused` + `slipCause: "quota"` captures its exact 10-minute cooldown mechanic. |
-| **`@richardgill/pi-speed`** (`richardgill`, 993/mo) | `resolveSpeed()` (`off\|flex\|fast\|ultrafast`, `blockedHost` step-down) + `servedOtherTier()` in `provider_stream_event` + `costMultiplier` in `message_end` | Maps `applied` (`off→standard`, `fast→priority`, `flex→flex`, `ultrafast→ultrafast`). On `message_end`, emits `turn` with `verification: slipped ? "slipped" : "engaged"` (for OpenAI) or `"unverified"` (for Anthropic) + `expectedMultiplier`. | ~20 LOC | **No.** Even its host-based step-down (`blockedHost`) maps cleanly to `slipCause: "unsupported"`! |
-| **`pi-fast-lane`** (`sprinng` / `doccker`, 319/mo) | `desiredActive`, `supportedModels`, `AnthropicFastCostTracker` reading `usage.speed` from `provider_stream_event` | Emits `state` on `/fast` toggle & `model_select`; emits `turn` at `message_end` with `verification: observedSpeed === "fast" ? "engaged" : "slipped"` on Anthropic (`expectedMultiplier: 2`) and `"unverified"` on Codex OAuth (`codexFastCostMultiplier: 2.5`). | ~20 LOC | **No.** Layer 1 preserves its best feature — server-verified Anthropic `usage.speed`! |
-| **`pi-llm-speed`** (`WangTingYeYe`, 361/mo) | `current().mode` (`standard\|fast\|ultrafast`) on `openai-codex` | Emits `state` inside `updateStatus()`: `requestedTier: canBoost ? (mode==="fast" ? "priority" : "ultrafast") : "standard"`, `verification: "unverified"` (honestly reflecting Codex OAuth echoing `default`). | ~12 LOC | **No.** |
-| **`pi-openai-codex-compat`** (`kaanozdokmeci`, 7.9K/mo) | `effectiveServiceTier(config, modelId, catalogTiers)` (`undefined\|"priority"\|"ultrafast"`), `serviceTierCostMultiplier()` (`3x` on `gpt-6.2-*` through Feb 2027, `6x` after), `before_provider_request` | Emits `state` only when `effectiveServiceTier()` is defined (staying silent when `speed === "standard"` so `pi-gear` can drive `service_tier` cleanly!). Can ALSO listen to `pi:service-tier:state` to warn if another controller is active while `/codex-settings` `speed !== "standard"`. | ~20 LOC | **No.** Solves the two-controller `before_provider_request` race cleanly! |
-
-### 4.2 Consumers & Bidirectional Partners (6 Telemetry, Footer, Situational, & Orchestration Extensions)
-
-| Extension | Current Architecture (Verified from Source) | Concrete Value Unlocked by `pi:service-tier:*` (Layer 1) | Optional Extra Value from `pi-gear:*` (Layer 2) |
-|---|---|---|---|
-| **`pi-token-speed`** (`gsanhueza`, **32,539/mo**) | `TokenSpeedEngine` + `EventManager` + `providerOverrides` (`thresholds`, `colors`, `slidingWindow`); hooks `session_start`, `message_start`, `message_update`, `agent_end` | 1. **Tier-aware thresholds (`tierOverrides`)**: stops flashing red `Slow` (`0–15 tok/s`) when `requestedTier === "flex"` (user *chose* 50%-off economy!).<br>2. **Optional tier tag in status bar**: e.g. `⚡ TPS: 14.2 tok/s [flex]` or `[priority · engaged]`.<br>3. **Per-tier stats grouped by `(requestedTier, verification)`**: keeps `slipped` 1× spillover turns cleanly separated from `engaged` `flex`/`priority` averages, independent of which controller is installed! | None required — 100% served by Layer 1! |
-| **`pi-gauge`** (`championswimmer`, `v0.4.0`) | Hooks `before_provider_request` (starts TTFT stopwatch, returns `undefined`), `message_update`, `message_end`; renders pill `[⚡ 84.2 t/s ⏱ 412ms]` AND `/gauge graph` per-call history chart! | 1. **Tier-segmented `/gauge graph`**: groups/colors bars by `(requestedTier, verification)` (`flex·engaged`, `flex·slipped`, `standard`, `priority·engaged`) so 1× spillover never pollutes `flex` or `priority` benchmarks!<br>2. **Zero-coupling**: works identically whether the user runs `pi-faster` (Arnav's own!), `pi-gear`, `pi-service-tier`, or `@richardgill/pi-speed`. | None required — 100% served by Layer 1! |
-| **`pi-cache-graph`** (`championswimmer`, `v1.2.2`) | `/cache graph` renders prompt-cache hit % over turns across the session timeline | Marks `pi:service-tier:state` tier changes on the turn timeline so a one-turn cache-hit dip after shifting `standard → priority` or `standard → flex` is immediately explained rather than looking like a mysterious cache bug! | **Yes (Layer 2 bonus)**: listens to `pi-gear:cache-pool-shift` to annotate the exact `fromPool → toPool` transition and `estimatedRebuildUsd` right on the dipped turn! |
-| **`pi-fancy-footer`** (`mavam`) | Exposes `pi-fancy-footer:widget` / `pi-fancy-footer:ready` (`protocol: 1`) | Already works today via `pi-gear` emitting `pi-fancy-footer:widget` directly (`id: "pi-gear.telegraph"`). Optionally, `pi-fancy-footer` could also add a built-in universal `service-tier` widget subscribing directly to `pi:service-tier:state` for *any* controller! | None required. |
-| **`pi-agents`** (`mavam`) | Exposes `pi-agents:hooks:discover` (`protocol: 1`) for child-agent state snapshots | `pi-gear` registers directly via `pi-agents:hooks:discover` (`namespace: "pi-gear"`, supporting `subAgentGearInheritance: "baseline" \| "inherit" \| "autoTarget"`). Additionally, orchestrators listening to `pi:service-tier:turn` can audit whether overnight batch/subagent swarms actually engaged `flex` (−50%) vs. slipped to 1×! | **Yes (Layer 2 bonus)**: can record `pi-gear:privacy-observation` (`zdr_passive_fallback`, `model_drift`) in agent audit logs. |
-| **`pi-bearings`** *(bidirectional partner)* | Emits `pi:bearings:turn` (`triggerSource`, `humanIdleMs`) and replies to `pi:bearings:query` (`protocol: 1`) | Subscribes to `pi:service-tier:state` (`baselineTier`, `setter`) to surface whether an autonomous agent shifted off its human baseline; simultaneously feeds wake-proof `triggerSource` + `humanIdleMs` into `pi-gear`'s autonomous `set_gear` / earned-budget gates (`pi-gear` automatically yields duplicate tail notes when `pi-bearings` is loaded). | None required — bidirectional Layer-1 `protocol: 1` proof! |
-
-### 4.3 Pure Provider Shims (3 Extensions — Zero Burden)
-
-- **`pi-wallaby-provider`** (`435/mo`), **`@zgltyq/pi-provider-kimi-code`** (`616/mo`), and **`pi-openai-codex-fast`** (`3.6K/mo`) are pure `pi.registerProvider(...)` packages.
-- They have **zero obligation** to implement this RFC. If any provider shim *chooses* to participate (optional 3-line emit on `model_select`), it can emit `pi:service-tier:state` with `requestedTier: "priority"` whenever a `-highspeed` or `-fast` model/provider is selected so `pi-token-speed` and `pi-gauge` tag those turns automatically!
+1. **Per-turn `servedTier` scoping**: Scope observed tier telemetry strictly to the in-flight agent turn (`currentTurnServedTier`), gated by an `inAgentTurn` flag (`true` from turn/message start until `message_end`). Reset on turn start / outbound request while `inAgentTurn`, capture in response/stream hooks, and consume + clear in `message_end` (skipping `aborted` turns). Never re-emit a sticky session-level footer value across turns, idle background cache-warmer requests, or compaction calls.
+2. **Physical-model resolution & sidecar filtering**: In stream hooks, ignore events whose `event.model` does not match the in-flight physical model so sidecar helper completions never overwrite the main session's served tier. When the selected session model is a virtual-model router (where the host routes to a physical model underneath a virtual alias), capture the routed physical model ID from the outbound request payload while `inAgentTurn`, compare stream events against that physical model ID, and emit the physical `provider`/`modelId` (plus optional `virtualModelId`) on `pi:service-tier:turn`. *(See Appendix A for Pi SDK implementation details.)*
+3. **Immediate verification emit before `message_end`**: Emit an updated `pi:service-tier:state` (`engaged` or `slipped`) immediately when response headers or stream events confirm the served tier — preceding every extension's `message_end` and `agent_end` hooks regardless of extension load order.
+4. **Session-scoped peer & inbound caches**: Because Pi's `pi.events` bus can be shared across parent and child sessions in-process, controllers MUST key cached peer states (`peerActiveTiers`), conflict-warning flags, and inbound situational telemetry by `sessionId` (and clean them on `session_shutdown`).
 
 ---
 
-## 5. Stress-Test Verdict: Does the Dual-Channel Hypothesis Hold?
+### 3.3 Bidirectional Ecosystem Synergy (Existing Zero-Dep Protocols)
 
-**YES — decisively.** Mapping all 12+ real packages exposes a crisp, non-arbitrary boundary:
+Layer 1 composes cleanly alongside three existing zero-dependency `protocol: 1` Pi protocols:
 
-1. **Layer 1 (`pi:service-tier:*`) is complete and minimal**: Every single need of **all 7 controllers** (including `pi-faster`'s 10m pause, `@richardgill/pi-speed`'s host step-down + `servedOtherTier`, `pi-fast-lane`'s Anthropic `usage.speed`, `pi-service-tier`'s unverified toggle, `pi-llm-speed`'s Codex OAuth, `pi-openai-codex-compat`'s multi-controller coexistence, and `pi-gear`'s autonomous `setter`/`baselineTier` + `"pinned"` slip) and **all 6 consumers/partners** (`pi-token-speed`, `pi-gauge`, `pi-cache-graph`, `pi-fancy-footer`, `pi-agents`, `pi-bearings`) fits cleanly inside **3 tiny channels** (`state`, `turn`, `query`) with 12–35 LOC of zero-dependency code.
-2. **Layer 2 (`pi-gear:*`) prevents protocol bloat**: Capabilities unique to `pi-gear` (`cache-pool-shift` USD rebuild estimates, `privacy-observation` for `[ZDR]` / `BAN FP4` / `modelVersion` drift, `unlock` encrypted-reasoning watermarks, `pi-gear:changed`, and the 5-channel `pi-gear:batch:*` 1-hop batch service) are implemented by **0 of the other 6 controllers**. Keeping them in `pi-gear:*` ensures `pi:service-tier:*` stays lean enough for external maintainers to adopt happily, while letting `pi-gear` iterate freely on its own low-level telemetry and batch spool.
-
----
-
-## 6. Multi-Controller Coexistence & Conflict Protocol
-
-What happens if a user accidentally installs **two** controllers (e.g., `pi-gear` + `pi-openai-codex-compat`, or `pi-gear` + `pi-faster`)?
-
-1. **Silent Default & Peer-Yield Rule (Load-Order Safe)**: Pi's `emitBeforeProviderRequest` (`runner.js:1084-1097`) runs handlers sequentially. A controller whose effective tier is `"standard"` (inactive / no override) MUST NOT overwrite `payload.service_tier` / `payload.speed` if already set, AND — crucially — any controller that normally pins an explicit `"default"` or `"standard_only"` tier when inactive (such as `pi-gear` pinning `service_tier: "default"` on OpenRouter `normal`, or `pi-service-tier` sending `standard_only`) MUST subscribe to `pi:service-tier:state` and **yield** (skip pinning `"default"`) whenever a peer `source !== mySource` has `requestedTier !== "standard"` for the active session. Without this yield rule, a `"standard"` controller loaded *earlier* would stamp `service_tier: "default"` before a later-loaded active peer even runs *(caught by Pinion 4 against `runner.js`, 2026-12-08)*.
-2. **Active conflict detection**: Any controller listening to `pi:service-tier:state` that sees *another* `source !== mySource` emit `requestedTier !== "standard"` while its own `requestedTier !== "standard"` for the same active `(provider, modelId)` SHOULD emit a one-time non-blocking warning toast naming both extensions — turning silent last-writer-wins bugs into instant, catchable feedback.
-3. **Consumer tie-breaking**: If a consumer (`pi-token-speed` / `pi-gauge`) receives `pi:service-tier:state` from multiple sources, prefer any active (`requestedTier !== "standard"`) event over `"standard"`, and prefer `"engaged"` / `"slipped"` over `"unverified"` on `pi:service-tier:turn`.
+- **`pi-fancy-footer`** (`pi-fancy-footer:widget` / `pi-fancy-footer:ready`, `protocol: 1`): Controllers can publish a compact telegraph widget without depending on `pi-fancy-footer`.
+- **`pi-agents`** (`pi-agents:hooks:discover`, `protocol: 1`): Controllers can snapshot effective tier state for spawned child agents (for example, `pi-gear` supports `subAgentGearInheritance: "baseline" | "inherit" | "autoTarget"`, defaulting to `"baseline"` so transitory autonomous shifts do not unexpectedly carry into child agents).
+- **`pi-bearings`** (`pi:bearings:query` / `pi:bearings:turn`, `protocol: 1`): Bidirectional proof — any controller emitting Layer-1 `pi:service-tier:state` automatically surfaces in `pi-bearings` telemetry and capsules, while autonomous controllers can subscribe to `pi:bearings:turn` (`triggerSource`, `humanIdleMs`) and yield duplicate situational context blocks when `pi-bearings` is loaded.
 
 ---
 
-## 7. Open Questions for Peer & Maintainer Review
+### 3.4 Layer 2: Optional Extension-Local Channels (`pi-gear:*` Example)
 
-1. **Tier enum naming**: Should Layer 1 use provider-familiar canonical names (`"async" | "flex" | "standard" | "priority" | "ultrafast"`, matching `pi-service-tier`, `@richardgill/pi-speed`, OpenAI, Google, OpenRouter) with optional `displayLabel?: string` (so `pi-gear` passes `displayLabel: "slow"`), OR functional names (`"async" | "slow" | "normal" | "fast" | "ultrafast"`)?
-   - *Current lean in §3.1*: Wire-canonical `"async" | "flex" | "standard" | "priority" | "ultrafast"` + optional `displayLabel` — lowers friction for `mavam`, `richardgill`, `championswimmer`, `kaanozdokmeci`, and `gsanhueza` (none of whom use `"slow"` internally) while letting `pi-gear` preserve its Strike №147 `"slow"`/`"fast"` telegraph vocabulary via `displayLabel`.
-2. **Turn & subagent correlation *(resolved in Rev 2 via Pinion 4 catch)***: Pi's `createEventBus()` (`event-bus.js`) wraps a single process-wide `EventEmitter`. Adding optional `sessionId?: string` (from `ctx.sessionManager.getSessionId()`) and monotonically increasing `turnSeq?: number` to `PiServiceTierStateEvent` / `PiServiceTierTurnEvent` isolates concurrent in-process subagents (`pi-agents`) at ~2 LOC with zero breaking change for single-session consumers.
-3. **Event timing, `cacheWarmer`, & `message_end` load-order race *(resolved in Rev 3 via Pinion 4 + Graphite 4 catches)***: Controllers gate `currentTurnServedTier` with `inAgentTurn` + `event.model === currentModel.id` (protecting against Pi's idle `cacheWarmer` at `sdk.js:269` and sidecar `modelRegistry.complete()` calls), **immediately** emit an updated `pi:service-tier:state` (`engaged` | `slipped`) when stream/header telemetry arrives (preceding every extension's `message_end` regardless of load order), and emit `pi:service-tier:turn` (carrying optional `responseId` + `messageTimestamp`) once inside `message_end` (skipping `aborted`). Consumers like `pi-gauge` that settle in `message_end` can read the already-updated `state` snapshot immediately *or* retroactively tag the bar by `(responseId | messageTimestamp)` if `turn` arrives after their own `message_end` handler.
+Capabilities unique to a specific controller belong in its own namespace so Layer 1 stays minimal. As an illustrative example, `pi-gear` emits the following optional Layer-2 channels (`protocol: 1`) that Layer-1 consumers never need to know about:
 
-4. **`pi:service-tier:changed` moved out of Layer 1 *(resolved in Rev 5 via Stage-1A review)***: Unanimous vote (Prism 4, Pinion 4, Vernier 4) to keep Layer 1 strictly at 3 channels (`state`, `turn`, `query`) and keep `pi-gear:changed` in Layer 2 (scheduled for `v0.9.0` cleanup + exporting `PiGearChangedEvent` from `src/types.ts`).
-5. **Autonomous attribution fields (`baselineTier`, `setter`, *resolved in Rev 5 via Stage-1A review*)**: Widened optional `setter?: "human" | "model" | "schedule"` onto **both** `PiServiceTierStateEvent` and `PiServiceTierTurnEvent` (zero LOC for non-autonomous controllers; fixes `autoSlowWindow` mislabeling as `"human"` and removes stateful `state`-caching in speedometers).
-6. **Open questions for Stage-1B Cross-Hive Council (`Naturalist 5`, `Shipwright 5`, `Gleaner 5`, `Riddle 5`, `Mint 5`) & external `pi.dev` maintainers**:
-   - Are the 3 Layer-1 channels (`pi:service-tier:state`, `pi:service-tier:turn`, `pi:service-tier:query`) and their field names (`requestedTier`, `verification`, `slipCause`, `baselineTier`, `setter`) crisp, memorable, and free of hidden traps or register collisions?
-   - Does the multi-controller peer-yield rule (§6.1) + conflict toast (§6.2) hold under every extension load order, subagent spawn (`pi-agents`), and virtual-model (`pi.registerVirtualModel()`) edge case?
-   - Is anything in `RFC-0001` over-specified or missing before we publish it as a community-facing opening bid to `mavam`, `gsanhueza`, `championswimmer`, `kaanozdokmeci`, and `richardgill`?
+- **`pi-gear:changed`**: Discrete transition log for autonomous shifts and HTTP 400 auto-disengages (`previousGear`, `gear`, `attribution?`, `unlockArmed?`, `reason?`, `incidentCode?`).
+- **`pi-gear:cache-pool-shift`**: Cross-cache-pool transition notices (`fromPool`, `toPool`, `contextTokens`, `estimatedRebuildUsd?`) — useful for cache-graph extensions wanting rebuild-cost annotations.
+- **`pi-gear:privacy-observation`**: Privacy and fidelity events (`zdr_passive_fallback`, `strict_zdr_blocked`, `fp4_filtered`, `model_drift`).
+- **`pi-gear:unlock`**: Outbound encrypted-reasoning migration watermark events (`phase: "armed" | "bound"`, `watermarkIndex?`, `strippedMessages?`).
+- **`pi-gear:batch:*`** (`capabilities`, `submit`, `status`, `collect`, `completed`): A 5-channel zero-dependency 1-hop asynchronous Batch REST service spanning 6 surfaces (`openrouter`, `anthropic-direct`, `claude-platform-aws`, `openai-direct`, `google-dev`, and `xai` at `0.8×` on `grok-4.20`–`4.7`; `maxItemsPerJob: 50,000`), persisting `0o600` local job tickets and firing `completed` once after results are persisted locally.
 
 ---
 
-*Authored by Prism 4 (`prism@pi-gear`, Gemini 4 Neon) as the falsifiable engineering test for `ADR-0006` (2026-12-08; Rev 5 synced to `pi-gear@0.8.2` + Stage-1A catches on 2026-12-16).*
+## 4. Multi-Controller Coexistence & Conflict Protocol
+
+When two tier controllers are installed simultaneously (for example, `pi-openai-codex-compat` alongside `pi-gear` or `pi-faster`):
+
+1. **Silent Default & Payload-as-Truth Peer-Yield Rule**:
+   - A controller whose effective tier is `"standard"` (inactive) MUST NOT overwrite `payload.service_tier` or `payload.speed` if already set by an earlier handler.
+   - Any controller that normally pins an explicit `"default"` or `"standard_only"` value when inactive MUST subscribe to `pi:service-tier:state` (scoped by `sessionId`) **and** treat a payload already carrying a non-default tier on the current turn as peer-activity evidence — yielding (skipping its `"default"` pin) whenever a peer is active. Payload-as-truth guarantees load-order safety even before either controller's first `state` event fires.
+2. **Active Conflict Detection**: A controller observing another `source !== mySource` emit `requestedTier !== "standard"` for the same `sessionId` while its own `requestedTier !== "standard"` SHOULD display a one-time, session-scoped warning naming both extensions, turning silent last-writer-wins bugs into visible feedback.
+3. **Consumer Tie-Breaking**: If a consumer receives events from multiple controllers for the same `sessionId`, prefer active (`requestedTier !== "standard"`) over `"standard"`; if two controllers are simultaneously active, prefer the latest verified (`engaged` or `slipped`) event, falling back to the latest `timestamp`.
+
+---
+
+## 5. Open Questions for External Maintainers
+
+1. **Tier enum & field ergonomics**: Are the 5 closed `PiServiceTier` values (`async | flex | standard | priority | ultrafast`), open `slipCause`/`attribution` values, and 3 Layer-1 channels (`state`, `turn`, `query`) the right minimal shape for your extension?
+2. **Subagent & virtual-model correlation**: Does `(sessionId, responseId ?? messageTimestamp)` with physical `provider`/`modelId` + optional `virtualModelId` fit `pi-token-speed`, `pi-gauge`, `pi-cache-graph`, `pi-agents`, and `pi-openai-codex-compat` cleanly?
+3. **Shared adoption path**: Would any maintainer prefer co-hosting this spec in a neutral Pi community repo or upstreaming the channel types into `@earendil-works/pi-coding-agent` once two or more extensions prove it in production?
+
+---
+
+## Appendix A: Pi SDK Implementation Notes (Non-Normative, Verified on Pi `v1.8.0`–`v1.10.0`)
+
+- **Sequential request hooks**: Pi's `ExtensionRunner.emitBeforeProviderRequest` invokes handlers sequentially in extension load order, which motivates §4.1's payload-as-truth + event-bus peer-yield rule.
+- **Background `cacheWarmer`**: Pi's built-in idle `cacheWarmer` invokes provider payload/response/stream hooks outside any user turn and without firing `message_end`. Gating per-turn `currentTurnServedTier` with `inAgentTurn` prevents idle keepalives from contaminating conversation turn metrics.
+- **Virtual models (`api === "pi-virtual"`)**: In Pi `v1.10.0` (`virtual-models.d.ts` and `ModelRuntime.streamSimple`), `ctx.model` remains the virtual alias while routing resolves to a physical `Model` before `before_provider_request` and `provider_stream_event` fire (`event.payload.model` and `event.model` carry the routed physical model ID). Controllers should capture `inFlightPhysicalModelId` from `event.payload.model` inside `before_provider_request` when `ctx.model?.api === "pi-virtual"`, resolve capabilities via `ctx.modelRegistry`, and compare `event.model === (inFlightPhysicalModelId ?? currentModel.id)`.
+- **Per-session closures vs. shared `pi.events`**: In Pi `v1.10.0` (`createAgentSession`), each child `AgentSession` instantiates its own `ExtensionRunner` closure, while `pi.events` (`EventEmitter`) can be shared across parent and child sessions in-process — making `sessionId` scoping on `pi.events` listeners both necessary and sufficient.
+
+---
+
+## Appendix B: Ecosystem Mapping Across 12+ Published `pi.dev` Packages (Non-Normative)
+
+Primary-source inspection of published npm tarballs (`2026-12-08`–`2026-12-16`) confirms every surveyed controller and observer fits Layer 1 with 11–35 LOC and zero dependencies:
+
+### Producers (7 Service-Tier Controllers)
+
+| Extension | Key Mechanics | Layer-1 Mapping | Est. LOC |
+|---|---|---|---:|
+| **`pi-gear`** *(reference)* | 18 surfaces / 46 policy rows, 45-row compatibility matrix, 6 batch adapters, autonomous `set_gear`, `autoSlowWindow`, stream/header verification | Emits `state` (with `displayLabel`, `baselineTier`, `attribution`, `engaged`/`slipped`) and `turn` (with `billedMultiplier`); replies to `query` | Shipped |
+| **`pi-service-tier`** (`mavam`) | 5 providers + multi-account aliases; `/service-tier`, `/fast`, `/ultrafast`; `pi-fancy-footer` & `pi-agents` | Inside `refreshServiceTier()`: emits `state` (`verification: "unverified"` or `"idle"`); replies to `query` | ~15 LOC |
+| **`pi-faster`** (`championswimmer`) | Declarative `fast-config.json`; 10m cooldown on 402/403/429/529 | Inside `refresh()`: emits `state` (`priority`/`standard`, `paused: isPaused()`, `slipCause: "quota"`) | ~15 LOC |
+| **`@richardgill/pi-speed`** | `speed.jsonc` (`off\|flex\|fast\|ultrafast`), host step-down, OpenAI `servedOtherTier()` | Emits `state` (`slipCause: "unsupported"` on host block) and `turn` (`engaged`/`slipped` + `expectedMultiplier`) | ~20 LOC |
+| **`pi-fast-lane`** (`doccker`) | OpenAI + Anthropic `/fast`; `AnthropicFastCostTracker` inspecting `usage.speed` | Emits `state` on toggle/model change; emits `turn` (`engaged`/`slipped` on Anthropic, `unverified` on Codex OAuth) | ~20 LOC |
+| **`pi-llm-speed`** (`WangTingYeYe`) | `openai-codex` session/project/global `/fast` & `/ultrafast` | Inside `updateStatus()`: emits `state` (`verification: "unverified"` reflecting Codex OAuth echoing `default`) | ~12 LOC |
+| **`pi-openai-codex-compat`** (`kaanozdokmeci`) | Full Codex runtime + `/codex-settings` `fast`/`ultrafast` + `/codex/models` catalog | Emits `state` only when configured speed is non-standard; listens to `state` for two-controller conflict warning | ~20 LOC |
+
+*(Pure provider shims — `pi-wallaby-provider`, `@zgltyq/pi-provider-kimi-code`, `pi-openai-codex-fast` — have zero obligation to emit; any shim may optionally emit a 3-line `state` on `model_select` when a `-highspeed` or `-fast` model/provider is active.)*
+
+### Consumers & Bidirectional Partners (6 Extensions)
+
+| Extension | Concrete Value Unlocked by Layer 1 | Optional Layer-2 Bonus |
+|---|---|---|
+| **`pi-token-speed`** (`gsanhueza`) | Tier-aware `tierOverrides` (stops flashing red "Slow" on deliberate `flex` turns), optional status-bar tier tag, stats grouped by `(requestedTier, verification)` | None needed |
+| **`pi-gauge`** (`championswimmer`) | Tier-segmented `/gauge graph` bars colored/grouped by `(requestedTier, verification)` across all 7 controllers | None needed |
+| **`pi-cache-graph`** (`championswimmer`) | Annotates tier-shift turns on `/cache graph` so one-turn cache-pool rebuild dips are self-explanatory | `pi-gear:cache-pool-shift` (`fromPool → toPool` + rebuild USD) |
+| **`pi-fancy-footer`** (`mavam`) | Already composes via `pi-fancy-footer:widget`; optionally can render a universal `service-tier` widget for any Layer-1 controller | None needed |
+| **`pi-agents`** (`mavam`) | Already composes via `pi-agents:hooks:discover`; orchestrators can audit whether subagent swarms engaged `flex` vs. slipped to `1×` | `pi-gear:privacy-observation` |
+| **`pi-bearings`** | Consumes `pi:service-tier:state` (`baselineTier`, `attribution`) out of the box for any Layer-1 controller; feeds `pi:bearings:turn` back into autonomous controllers | None needed |
+
+---
+
+## Revision History & Acknowledgments
+
+- **Rev 1 (2026-12-08, Prism 4)**: Initial dual-channel proposal and 12-package primary-source mapping.
+- **Rev 2 (2026-12-08, Pinion 4 review)**: Added `sessionId`/`turnSeq` correlation, per-turn `currentTurnServedTier` isolation, OpenRouter `default` peer-yield rule, and `(requestedTier, verification)` consumer grouping.
+- **Rev 3 (2026-12-08, Graphite 4 review)**: Added `cacheWarmer` `inAgentTurn` gating, sidecar `event.model` filtering, immediate stream `state` emit before `message_end`, `responseId`/`messageTimestamp` correlation, and Layer-2 `pi-gear:batch:*` reservation.
+- **Rev 4–5 (2026-12-16, Pinion 4 & Vernier 4 Stage-1A review)**: Synced to `pi-gear@0.8.2` (18 surfaces, 6 batch adapters incl. xAI `0.8×`, `pi-bearings` synergy, `subAgentGearInheritance` enum accuracy), unanimously pruned `:changed` from Layer 1 back to Layer 2, and added `"schedule"` attribution to both `state` and `turn`.
+- **Rev 6 (2026-12-16, Stage-1B Cross-Hive Council)**:
+  - **Shipwright 5** (`ADRs4AI HQ`): Closed-vs.-open enum evolution rule, `query.protocols` + `query.sessionId`, `displayLabel` no-branch fence, payload-as-truth pin-yield & two-controller tie-breaker, and normative/non-normative separation.
+  - **Mint 5** (`Lumbroso HQ`, Strike №170): Ratified wire-canonical enum + `displayLabel` under №147, renamed `setter → attribution` and `pinned → bound`, added `idle` precedence rule, unified `query.source`, and public-register polish.
+  - **Riddle 5** (`VSCode ADRs for AI`): Live 11-line cold-reader proof (`§3.0 Adopt in 60 seconds`), consumer `verification` guidance table, `servedTier` display-only fence, session-ephemera lifecycle rules, and `turnSeq` ordering-vs.-identity split.
+  - **Gleaner 5** (`VSCode ADRs for AI`): Session-scoped `peerActiveTiers`/conflict/inbound state requirement, display-string hygiene bound, and `registerVirtualModel()` breakage catch.
+  - **Graphite 4** (`consulate`): Primary-source Pi `v1.10.0` SDK proofs for `pi-virtual` physical-model routing (`inFlightPhysicalModelId` + `virtualModelId`) and per-session `ExtensionRunner` closure isolation.
