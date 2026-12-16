@@ -161,7 +161,7 @@ Synchronous gears (`slow`, `normal`, `fast`, `ultrafast`) and asynchronous queue
 ![pi-gear slow strict engaged footer](https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/docs/assets/pi-gear-slow-strict-engaged.png)
 ![pi-gear slipped footer](https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/docs/assets/pi-gear-slipped.png)
 
-**Encrypted-Reasoning Pin Detection & Session Migration (`/gear unlock`)** — explains mid-session cross-endpoint pins clearly instead of misdiagnosing them as ZDR:
+**Encrypted-Reasoning Pin Detection & Session Migration (`/gear unlock`)** — explains mid-session cross-endpoint pins clearly instead of misdiagnosing them as ZDR (full technical mechanics & disk-immutability guarantees in [`docs/UNLOCK-AND-ENCRYPTED-REASONING.md`](https://github.com/lumbroso-commons/pi-gear/blob/main/docs/UNLOCK-AND-ENCRYPTED-REASONING.md)):
 
 ![pi-gear encrypted reasoning pin notice](https://raw.githubusercontent.com/lumbroso-commons/pi-gear/main/docs/assets/pi-gear-encrypted-thinking-switch-warning.png)
 

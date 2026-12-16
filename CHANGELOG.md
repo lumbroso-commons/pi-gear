@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-16
+
+### Added
+- **Internal dated `MODEL_COMPATIBILITY_MATRIX`, alternate-route hints, & generated `docs/COMPATIBILITY-MATRIX.md` (`src/surfaces/compatibility-matrix.ts`, `scripts/inspect-provider-tiers.mjs`)**:
+  - Shipped a dated internal model × source matrix (`44` rows across 18 surfaces) that powers ADR-0002-compliant same-model alternate-route hints on unsupported shifts, adds `matrixDiagnostics` to `/gear report` (`pi-gear-report/v1`), and generates both `docs/COMPATIBILITY-MATRIX.md` and the staleness-checked **Half-Price `/slow` Models** callout at the top of `README.md` (`npm run inspect:tiers -- --matrix --write`).
+- **Cross-endpoint unlock & encrypted-reasoning guide (`docs/UNLOCK-AND-ENCRYPTED-REASONING.md`)**:
+  - Documents OpenRouter `Filter by Encrypted Payload Endpoint` pinning, Turn-1 prevention, exact in-memory outbound stripping semantics (`idx < unlockWatermark`), `$PI_SESSION_FILE` disk immutability, KV-cache impact, and auto-re-arm recovery.
+
+### Fixed
+- **Auto-re-arm `/gear unlock` on stale persisted watermarks & spillover re-pins (fixes #1 / `5VDLT6HH`, `src/index.ts`)**:
+  - When a post-unlock turn still slips as `pinned` and residual encrypted reasoning blobs remain at `idx >= unlockWatermark` (e.g., from a pre-`v0.8.0` persisted watermark or a single slipped Vertex turn), `pi-gear` now logs `unlock_pin_persisted` (with `outboundMessageCount` & `turnHasOutboundEncryptedPin` in `routingContext`) and auto-re-arms `unlockPending = true` (capped at 2 auto-re-arms per session, reset on `engaged` / `session_compact` / explicit shift) so the next turn advances `unlockWatermark` cleanly.
+- **Transport report rendering & OpenRouter verdict polish (`src/report.ts`, `.github/ISSUE_TEMPLATE/transport-issue.yml`, fixes #1)**:
+  - Removed `render: markdown` from the GitHub YAML form's `diagnostics` textarea so headings and fenced ` ```json ` bundles render natively without broken nested code fences.
+  - Resolved OpenRouter `policyVerdict` from cached endpoints (`assessOpenRouterEndpoints`) instead of reporting `"unknown"`.
+  - Switched browser prefill URLs (`buildGitHubIssueUrl`) to compact JSON while keeping pretty-printed 2-space JSON in saved `0o600` local files, keeping full reports (including `matrixDiagnostics`) untruncated under `7,200` chars.
+- **`ADR-0012` Iteration 2 (`QST-NATIVE-MXFP4-ALLOWLIST`)**: Ratified keeping `BAN FP4` strict across OpenRouter endpoints today while recording the forced-vs.-native quantization principle.
+
 ## [0.8.1] - 2026-12-15
 
 ### Added
