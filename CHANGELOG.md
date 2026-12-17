@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-17
+
+### Added
+- **Day-one diagnostics (`/gear doctor` + `gear_doctor` tool, `ADR-0013`, `src/doctor.ts`)**:
+  - Runs 6 deterministic onboarding & health checks with ALL-CAPS section headers, aligned status badges, and columnar OpenRouter endpoint pricing: Pi `settings.json` resilience (`httpIdleTimeoutMs >= 900000`, `retry.maxRetries >= 6`, `baseDelayMs >= 3000`, `maxAgentDelayMs >= 60000`), active model/OAuth vs. metered surface + `ADR-0002` same-model alternate-route hints, OpenRouter privacy/`BAN FP4`/Turn-1 switchable/pin status, layered `gear.json` key validation, compatibility matrix & incident health, and live `pi.events` + `packages` sibling/collision detection.
+  - Read-only by default; `/gear doctor --fix` previews the exact minimal JSON patch for `~/.pi/agent/settings.json`, refuses to clobber JSONC/commented files, saves a `.bak` backup, and writes atomically after explicit confirmation (or `--yes`).
+  - Exposes the model-callable `gear_doctor` tool (allowing confirmed mechanized fixes unless `"disableModelDoctorFix": true` is set in `gear.json`).
+- **Granular cross-session `/gear savings` ledger (`ADR-0013`, `src/ledger.ts`, `src/receipts.ts`, `src/batch/service.ts`)**:
+  - Persists zero-secret, `0o600` rows in `$PI_CODING_AGENT_DIR/gear-ledger.jsonl` keyed by repo basename + 12-char SHA-256 `projectId` (never storing prompts or raw paths, excluded from `src/report.ts`, protected from Worker `tool_call` mutation, and strictly invisible to model `context` telemetry per `ADR-0010`).
+  - Slices net impact across **time windows** (`today` | `7d` | `30d` | `all`), **projects** (`--project <name>` | `--all-projects`), **models** (`--by-model`), and **initiative** (`human`, `model`, `auto-slow`, `batch`), separating `slow` economy savings, `/async` batch savings (dual collect hook + xAI `0.8×` vs. `0.5×`), and `fast`/`ultrafast` over-cost while skipping synthetic USD on flat-rate OAuth sessions.
+  - Supports `/gear savings [on | off | reset | prune [days]]` and `--backfill`, records `ledger_meta` active-since/paused-gap timestamps, and gracefully degrades to a confirmation-gated on-demand session-JSONL scan when `"savingsLedger": false`.
+
+### Changed
+- **`RFC-0001 Rev 7` Release Candidate code parity (`docs/rfcs/0001-pi-service-tier-event-protocol.md`, `src/types.ts`, `src/index.ts`)**:
+  - Adopted `attribution?: "human" | "model" | "schedule"` (replacing `setter` and fixing `autoSlowWindow` `"schedule"` attribution), renamed wire `slipCause` `"pinned"` → `"bound"`, enforced `idle` precedence when `requestedTier === "standard"`, and pruned `pi:service-tier:changed` out of Layer 1 (exporting `PiGearChangedEvent` cleanly for Layer 2).
+  - Updated `PiServiceTierQueryEvent` (`source`, `protocols`, `sessionId`), omitted `pi:service-tier:turn` on inactive `normal` turns to prevent speedometer double-counting, added 10-minute staleness TTL on cached peer states + payload-as-truth peer-yield, isolated peer/conflict/bearings caches by `sessionId`, and added `pi.registerVirtualModel()` (`api === "pi-virtual"`) physical-model resolution (`virtualModelId`).
+
+### Fixed
+- **Compaction + `/reload` `unlockWatermark` resurrection causing Gemini `<thought>` leakage (`src/types.ts`, `src/index.ts`)**:
+  - `extractBranchGearState()` now clears pre-compaction `unlockWatermark` / `unlockPending` across `compaction` and `branch_summary` entries, `session_compact` persists the cleared watermark immediately, and `before_provider_request` drops any stale out-of-bounds `unlockWatermark > payload.messages.length` before stripping outbound reasoning (`docs/vignettes/2026-12-17-ghost-watermarks-and-compaction-amnesia.md`).
+
 ## [0.8.2] - 2026-12-16
 
 ### Added
@@ -184,7 +205,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live endpoint & pricing inspector (`/gear status`)**: Queries OpenRouter's `/api/v1/models/{id}/endpoints` catalog to display available service tiers and per-million-token (`$ / 1M`) input/output pricing for the active model.
 - **Branch-aware session persistence**: Stores gear shifts in Pi `CustomEntry` (`pi-gear.state`) entries so active gears restore cleanly across `/resume`, `/tree`, and `/fork` without polluting LLM context.
 
-[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/lumbroso-commons/pi-gear/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.8.2...v0.9.0
+[0.8.2]: https://github.com/lumbroso-commons/pi-gear/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/lumbroso-commons/pi-gear/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/lumbroso-commons/pi-gear/compare/v0.7.1...v0.7.2

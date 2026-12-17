@@ -217,7 +217,7 @@ export function readPackageVersion(): string {
 	} catch {
 		// Fall back if bundled without package.json adjacent
 	}
-	return "0.8.0";
+	return "0.9.0";
 }
 
 export function formatGearHelpText(version = readPackageVersion()): string {

@@ -32,7 +32,7 @@
 
   <!-- Pine & Copper pill badges top-right -->
   <rect x="866" y="46" width="142" height="30" rx="6" fill="#173D25" stroke="#2B7C47" stroke-width="1"/>
-  <text x="937" y="66" text-anchor="middle" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#8CE2A9">v0.8.1 · MIT</text>
+  <text x="937" y="66" text-anchor="middle" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#8CE2A9">v0.9.0 · MIT</text>
   <rect x="1020" y="46" width="132" height="30" rx="6" fill="#352112" stroke="#A85820" stroke-width="1"/>
   <text x="1086" y="66" text-anchor="middle" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#F0B17E">pi-package</text>
 
@@ -98,7 +98,7 @@
   <rect x="428" y="156" width="346" height="390" rx="10" fill="#101B16" stroke="#284B3A" stroke-width="1.5"/>
   <rect x="428" y="156" width="346" height="42" rx="10" fill="#173424"/>
   <rect x="428" y="184" width="346" height="14" fill="#173424"/>
-  <text x="448" y="182" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#9DE3B6">2. 15 SURFACES &amp; DIAERESIS</text>
+  <text x="448" y="182" font-family="Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700" fill="#9DE3B6">2. 18 SURFACES &amp; DIAERESIS</text>
 
   <g font-family="Menlo, Monaco, Consolas, monospace">
     <!-- Surface tags -->
