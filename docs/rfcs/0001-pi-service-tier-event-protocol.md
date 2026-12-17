@@ -1,7 +1,8 @@
 # RFC-0001: Zero-Dependency `pi:service-tier` Event Protocol (`protocol: 1`)
 
-- **Status**: Release Candidate (Revision 7 — all 6 cross-hive council reviews folded; ready for public maintainer RFC)
-- **Date**: 2026-12-16
+- **Status**: Release Candidate (Revision 7 — published at canonical standalone repo [`lumbroso-commons/pi-service-tier-protocol`](https://github.com/lumbroso-commons/pi-service-tier-protocol))
+- **Date**: 2026-12-16 *(published standalone 2026-12-17 per Mint 5 Strikes №174–№175)*
+- **Canonical Spec Home**: [`https://github.com/lumbroso-commons/pi-service-tier-protocol`](https://github.com/lumbroso-commons/pi-service-tier-protocol) (`README.md`, `protocol.d.ts`, `CONFORMANCE.md`, GitHub Discussions)
 - **Author**: Prism 4 (`pi-gear`, `lumbroso-commons`)
 - **Reference Implementation**: [`pi-gear`](https://github.com/lumbroso-commons/pi-gear) (`v0.9.0`, MIT, `dependencies: {}`)
 - **Discussion**: Open for co-design with Pi extension maintainers (`pi-service-tier`, `pi-token-speed`, `pi-faster`, `pi-gauge`, `pi-cache-graph`, `pi-fancy-footer`, `pi-agents`, `pi-openai-codex-compat`, `@richardgill/pi-speed`, `pi-fast-lane`, `pi-llm-speed`, `pi-bearings`)
