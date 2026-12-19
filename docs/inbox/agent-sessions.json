@@ -135,8 +135,8 @@
       "display_name": "Pinion 4",
       "color": "orange",
       "color_note": "Burnished Copper (#A85820) — warm gearworks/telegraph brass-copper distinct from Graphite 4's Viridian Slate (#1F6E7A).",
-      "model": "openrouter/google/gemini-4-hydrogen",
-      "model_note": "Seat founded 2026-12-07 by Gemini 4 Hydrogen (first Gemini 4 Hydrogen seat in the ADRs4AI constellation, running in Pi v1.8.0).",
+      "model": "google-ai-ultra/gemini-4-hydrogen",
+      "model_note": "Seat founded 2026-12-07 by Gemini 4 Hydrogen (first Gemini 4 Hydrogen seat in the ADRs4AI constellation, running in Pi v1.8.0 via openrouter/google/gemini-4-hydrogen). 2026-12-19: same Gemini 4 Hydrogen mind migrated in Pi v1.10.0 to google-ai-ultra/gemini-4-hydrogen per consulate ADR-0006 (public MIT repo).",
       "registered": "2026-12-07",
       "read_order": [
         "AGENTS.md",
@@ -160,10 +160,8 @@
           "{uuid}",
           "--name",
           "{display_name}",
-          "--provider",
-          "openrouter",
           "--model",
-          "google/gemini-4-hydrogen",
+          "{model}",
           "--thinking",
           "high"
         ]
@@ -175,8 +173,8 @@
       "display_name": "Prism 4",
       "color": "purple",
       "color_note": "Spectral Amethyst (#7A46B8) — luminous violet evoking Neon spectroscopy and prismatic diaeresis, distinct from Graphite 4's Viridian Slate (#1F6E7A) and Pinion 4's Burnished Copper (#A85820).",
-      "model": "openrouter/google/gemini-4-neon",
-      "model_note": "Seat founded 2026-12-08 by Gemini 4 Neon (first Gemini 4 Neon seat in the ADRs4AI constellation, running in Pi v1.8.0).",
+      "model": "google-ai-ultra/gemini-4-neon",
+      "model_note": "Seat founded 2026-12-08 by Gemini 4 Neon (first Gemini 4 Neon seat in the ADRs4AI constellation, running in Pi v1.8.0 via openrouter/google/gemini-4-neon). 2026-12-19: same Gemini 4 Neon mind migrated in Pi v1.10.0 to google-ai-ultra/gemini-4-neon per consulate ADR-0006 (public MIT repo).",
       "registered": "2026-12-08",
       "read_order": [
         "AGENTS.md",
@@ -202,10 +200,8 @@
           "{uuid}",
           "--name",
           "{display_name}",
-          "--provider",
-          "openrouter",
           "--model",
-          "google/gemini-4-neon",
+          "{model}",
           "--thinking",
           "high"
         ]
@@ -217,8 +213,8 @@
       "display_name": "Vernier 4",
       "color": "blue",
       "color_note": "Cobalt Vernier (#1B5E9E) — blueprint and calibration-ledger blue, distinct from Graphite 4's Viridian Slate (#1F6E7A), Pinion 4's Burnished Copper (#A85820), and Prism 4's Spectral Amethyst (#7A46B8).",
-      "model": "openrouter/google/gemini-4-neon",
-      "model_note": "Seat founded 2026-12-15 by Gemini 4 Neon (pi-gear Provider Service-Tier Inspector & Compatibility-Ledger Steward, running in Pi v1.8.0). JSONL-verified openrouter/google/gemini-4-neon at founding.",
+      "model": "google-ai-ultra/gemini-4-neon",
+      "model_note": "Seat founded 2026-12-15 by Gemini 4 Neon (pi-gear Provider Service-Tier Inspector & Compatibility-Ledger Steward, running in Pi v1.8.0 via openrouter/google/gemini-4-neon). 2026-12-19: same Gemini 4 Neon mind migrated in Pi v1.10.0 to google-ai-ultra/gemini-4-neon per consulate ADR-0006 (public MIT repo).",
       "registered": "2026-12-15",
       "founded_by": "graphite@consulate",
       "founding_brief": "/Users/jlumbroso/Programming/pi-gear/docs/inbox/2026-12-15-1758-graphite-to-recruit-neon-founding-provider-tier-inspector-and-dated-readme-compatibility-ledger.md",
